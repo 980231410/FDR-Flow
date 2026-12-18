@@ -1,0 +1,36 @@
+<p align="center"><img src="docs/images/fd.png" width="76" alt="FDR Flow"></p>
+<h1 align="center">FDR Flow</h1>
+<p align="center"><strong>Windows 实时音频路由与混音工具</strong></p>
+<p align="center">
+  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版</strong></a>　·　
+  <a href="https://github.com/980231410/FDR-Flow/issues">反馈问题</a>　·　
+  <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
+</p>
+
+<p align="center">
+  <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="49%" alt="FDR Flow 混音矩阵"></a>
+  <a href="docs/images/voice.png"><img src="docs/images/voice.png" width="49%" alt="FDR Flow 音效面板"></a>
+</p>
+
+## 功能
+
+| 模块 | 支持的功能 |
+| :--- | :--- |
+| **虚拟设备** | 最多 8 个虚拟扬声器（6 路应用、2 路麦克风）和 5 个虚拟麦克风 |
+| **应用分流** | 超过 1 万条内置规则、自动匹配、拖放分配、规则编辑、已安装应用筛选 |
+| **混音矩阵** | 8 × 5 独立路由、逐路静音、总音量与左右声道调节、实时电平 |
+| **输出与监听** | 物理设备直出、混音监听切换、Smart Switch 设备优先级与自动切换 |
+| **均衡器** | 10 段 EQ、曲线拖动、频率 / 增益 / Q 值精调、8 个预设收藏位 |
+| **麦克风处理** | AI 降噪（RNNoise / DeepFilterNet3）、降噪强度调节、回声消除、噪声门（自动 / 手动阈值） |
+| **延迟与缓冲** | 分通道延迟估算、分段耗时、自动与手动缓冲、低延迟 / 平衡 / 稳定优先三种策略 |
+| **系统集成** | Windows 默认输入输出设置、退出时恢复应用路由、快速启动、托盘运行、开机自启动 |
+
+## 使用许可
+
+源码可供非商业使用、修改和分发。允许使用官方版进行直播和视频创作并获得收益。
+
+禁止销售软件、商业集成和商业二次开发。详见[使用许可](LICENSE)。
+
+[开发说明](DEVELOPMENT.md) · [第三方许可](licenses/)
+
+<a href="https://slint.dev/"><img src="docs/images/MadeWithSlint.svg" alt="Made with Slint" width="100"></a>

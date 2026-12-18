@@ -1,0 +1,646 @@
+import { DragArea } from "mixer.slint";
+// The engine owns filter state. This page holds only transient pointer and editing state.
+export struct FxTab { id: string, title: string, tint: color, icon: string }
+export struct FxBand { px: float, py: float, freq: string, gain: string, q: string }
+
+export global EffectsData {
+    callback change(string, string);
+    in-out property <[FxTab]> tabs;
+    in-out property <[FxBand]> bands;
+    in-out property <[string]> presets;
+    in-out property <int> active-index: -1;
+    in-out property <string> active-id;
+    in-out property <string> curve;
+    in-out property <float> plot-height: 100;
+    callback replot();
+    in-out property <bool> mic;
+    in-out property <bool> fx-on;
+    in-out property <bool> eq-on;
+    in-out property <string> mode:"performance";
+    in-out property <bool> ai-on;
+    in-out property <bool> gate-on;
+    in-out property <bool> echo-on;
+    in-out property <bool> auto-on;
+    in-out property <int> threshold: -36;
+    in-out property <int> strength: 75;
+    in-out property <int> saved-idx: -1;
+    in-out property <int> vacancy: -1;
+}
+
+component Label inherits Text {
+    color: #edf1fa;
+    font-size: 13px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+component Caption inherits Label {
+    font-size: 11px;
+    color: #acb4c4;
+}
+component Card inherits Rectangle {
+    background: #282c35;
+    border-color: #ffffff15;
+    border-width: 1px;
+    border-radius: 11px;
+}
+component Flyout inherits Card {
+    background: #303540;
+    border-radius: 8px;
+    drop-shadow-color: #0005;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-blur: 14px;
+}
+component Button inherits Rectangle {
+    in property <string> label;
+    in property <color> tint: #edf1fa;
+    in property <bool> solid;
+    in property <bool> inactive;
+    callback action();
+    height: 32px;
+    border-radius: 5px;
+    background: root.solid ? (hit.has-hover ? #9dcaff : #87beff) : hit.has-hover ? #ffffff14 : #ffffff08;
+    opacity: root.inactive ? 0.5 : 1;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if !root.inactive { root.action(); } }
+    Label { text: root.label; color: root.solid ? #132238 : root.tint; horizontal-alignment: center; }
+    hit := TouchArea { enabled: !root.inactive; mouse-cursor: pointer; clicked => { root.action(); } }
+}
+component Toggle inherits Rectangle {
+    in property <string> label;
+    in property <string> field;
+    in property <bool> checked;
+    in property <bool> small;
+    height: 26px;
+    width: 126px;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-action-default => { EffectsData.change(root.field,""); }
+    Rectangle {
+        x: 0; width: 40px; height: 20px;
+        border-radius: 10px;
+        background: root.checked ? (hit.has-hover ? #a0cbff : #87beff) : hit.has-hover ? #ffffff0d : #ffffff05;
+        border-width: root.checked ? 0px : 1px;
+        border-color: #b5bbc6;
+        Rectangle {
+            height: 12px; width: 12px; border-radius: 6px;
+            background: root.checked ? #1a2738 : #eff3fc;
+            x: root.checked ? 24px : 4px;
+            animate x { duration: 110ms; easing: ease-out; }
+        }
+    }
+    Label {
+        x: 51px; width: parent.width - self.x; text: root.label;
+        font-size: root.small ? 13px : 16px;
+        font-weight: root.small ? 400 : 600;
+    }
+    hit := TouchArea { x:0; y:3px; width:40px; height:20px; mouse-cursor: pointer; clicked => { EffectsData.change(root.field,""); } }
+}
+component EffectSlider inherits Rectangle {
+    in property <string> field;
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <int> value;
+    in property <bool> locked;
+    in property <string> unit;
+    in property <string> caption;
+    property <length> position: 7px + (self.width - 14px) * (root.value - root.minimum) / (root.maximum - root.minimum);
+    height: 28px;
+    accessible-role: slider;
+    accessible-label: root.caption;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    function set-value(n: int) {
+        if !root.locked && n != root.value {
+            EffectsData.change(root.field, "\{clamp(n,root.minimum,root.maximum)}");
+        }
+    }
+    accessible-action-increment => { root.set-value(root.value + 1); }
+    accessible-action-decrement => { root.set-value(root.value - 1); }
+    function update() {
+        root.set-value(round(root.minimum + (root.maximum - root.minimum) * (hit.mouse-x - 7px) / max(1px, root.width - 14px)));
+    }
+    Rectangle {
+        opacity: root.locked ? 0.42 : 1;
+        Rectangle {
+            background: #8f97a8; height: 4px; border-radius: 2px;
+            Rectangle { x: 0; width: root.position; background: #87beff; border-radius: 2px; }
+        }
+        Rectangle {
+            width: 15px; height: 15px; border-radius: 8px;
+            x: root.position - self.width / 2;
+            background: white;
+            Rectangle {
+                width: hit.has-hover ? 11px : 9px;
+                height: self.width; border-radius: 6px; background: #81b9fb;
+            }
+        }
+    }
+    if hit.pressed && !root.locked : Flyout {
+        width: 68px; height: 30px; x: root.position - self.width/2; y: -31px;
+        Label { text: "\{root.value}\{root.unit}"; horizontal-alignment: center; }
+    }
+    hit := TouchArea {
+        enabled: !root.locked;
+        mouse-cursor: pointer;
+        pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.update(); } else if e.kind == PointerEventKind.up { EffectsData.change("commit",""); } }
+        moved => { if self.pressed { root.update(); } }
+        scroll-event(e) => {
+            if e.delta-y != 0px { root.set-value(root.value + (e.delta-y > 0px ? 1 : -1)); }
+            return accept;
+        }
+    }
+}
+
+component Hint inherits Flyout {
+    property <bool> shown;
+    visible:shown; background:#30343d;
+    Timer {interval:500ms; running:!root.shown; triggered=>{root.shown=true;}}
+    in property <string> message;
+    height: 30px;
+    width: hint-text.preferred-width + 24px;
+    hint-text := Text { text: root.message; font-size: 12px; color: #eef2fd; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+component Effect inherits Card {
+    in property <bool> gate: false;
+    property <length> inset: self.width < 420px ? 17px : 23px;
+    Toggle {
+        x: root.inset; y: root.height * 0.18 - self.height/2;
+        label: root.gate ? "噪声门" : "AI 降噪";
+        field: root.gate ? "gate" : "ai";
+        checked: root.gate ? EffectsData.gate-on : EffectsData.ai-on;
+    }
+    if !root.gate: Rectangle {
+        width: min(140px,root.width - 2*root.inset - 124px);
+        height: 32px; x:root.width - root.inset - self.width; y:root.height * 0.18 - 16px;
+        background:#181c24; border-radius:7px;
+        for name[i] in ["性能","质量"] : Rectangle {
+            property <string> mode: i == 0 ? "performance" : "quality";
+            width:(parent.width - 9px)/2; x:3px + i*(self.width + 3px); height:26px; y:3px;
+            border-radius:5px;
+            background:EffectsData.mode == self.mode ? #414957 : hit.has-hover ? #303641 : transparent;
+            Label {text:name; horizontal-alignment:center; font-size:12px;}
+            hit := TouchArea {mouse-cursor:pointer; clicked => {EffectsData.change("denoiseMode",parent.mode);} }
+            if hit.has-hover: Hint {
+                x: parent.width - self.width; y: -38px;
+                message: i == 0 ? "样本实测，CPU 占用约为质量档的 19%，降噪幅度无明显下降。"
+                                : "CPU 占用高于性能档，优先追求最佳降噪效果。";
+            }
+        }
+    }
+    Rectangle {
+        x: root.inset; width: root.width - root.inset * 2;
+        y: (root.height - self.height) / 2; height: 28px;
+        Label { x: 0; width: 35px; text: root.gate ? "阈值" : "0%"; }
+        Label {
+            x: parent.width - self.width; width: root.gate ? 58px : 43px;
+            text: root.gate ? "\{EffectsData.threshold} dB" : "100%";
+            horizontal-alignment: right;
+        }
+        EffectSlider {
+            x: 39px; width: parent.width - self.x - (root.gate ? 62px : 51px);
+            field: root.gate ? "threshold" : "strength";
+            caption: root.gate ? "噪声门阈值" : "降噪强度";
+            minimum: root.gate ? -60 : 0; maximum: root.gate ? -10 : 100;
+            value: root.gate ? EffectsData.threshold : EffectsData.strength;
+            locked: root.gate && EffectsData.auto-on;
+            unit: root.gate ? " dB" : "%";
+        }
+    }
+    if !root.gate && EffectsData.mic : Rectangle {
+        x: root.inset; width: root.width - root.inset * 2;
+        y: root.height * 0.81 - self.height/2; height: 26px;
+        Rectangle { y: -6px; height: 1px; background: #ffffff10; }
+        Toggle { x: 0; label: "回声消除"; small: true; field: "echo"; checked: EffectsData.echo-on; }
+        Caption { x: 117px; width: parent.width - self.x; text: "使用耳机时建议关闭"; font-size: 12px; }
+    }
+    if root.gate : Rectangle {
+        x: root.inset; width: 94px; height: 26px;
+        y: root.height * 0.81 - self.height/2;
+        accessible-role: checkbox;
+        accessible-label: "自动阈值";
+        accessible-checked: EffectsData.auto-on;
+        accessible-action-default => { EffectsData.change("auto",""); }
+        Rectangle {
+            x: 0; width: 18px; height: 18px; border-radius: 4px;
+            background: EffectsData.auto-on ? #87beff : auto-hit.has-hover ? #ffffff14 : #ffffff05;
+            border-color: #b5bbc6; border-width: EffectsData.auto-on ? 0px : 1px;
+            if EffectsData.auto-on : Image {
+                source: @image-url("../assets/icons/Checkmark.svg"); colorize: #132238;
+                width: 15px; height: 15px;
+            }
+        }
+        Label { x: 27px; width: parent.width - self.x; text: "自动阈值"; }
+        auto-hit := TouchArea { x:0; y:4px; width:18px; height:18px; mouse-cursor: pointer; clicked => { EffectsData.change("auto",""); } }
+    }
+}
+
+
+component BandEditor inherits Rectangle {
+    in property <string> field;
+    in property <string> label;
+    in property <string> current;
+    in property <int> band;
+    property <int> editing: -1;
+    property <string> cached: "";
+    property <string> scratch: root.current;
+    changed current => { if !field-input.has-focus { root.scratch = root.current; } }
+    function submit() {
+        if root.editing >= 0 && root.cached != root.scratch {
+            EffectsData.change(root.field + ":" + root.editing, root.scratch);
+            EffectsData.change("commit","");
+        }
+        root.editing = -1;
+        root.scratch = root.current;
+    }
+    public function finish() { field-input.clear-focus(); root.submit(); }
+    Rectangle {
+        y: 0; height: 26px; border-radius: 4px;
+        background: #222833; border-color: field-input.has-focus ? #87beff : #ffffff20;
+        border-width: 1px;
+        field-input := TextInput {
+            text <=> root.scratch;
+            color: white;
+            accessible-label: root.label;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            changed has-focus => {
+                if self.has-focus {
+                    root.editing = root.band; root.cached = root.current;
+                    self.select-all();
+                } else { root.submit(); }
+            }
+            accepted => { root.finish(); }
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.editing = -1; root.finish(); return accept; }
+                return reject;
+            }
+        }
+    }
+    Caption { y: 28px; height: 17px; text: root.label; horizontal-alignment: center; }
+}
+
+component CurveEditor inherits Rectangle {
+    background: #1d2028;
+    border-color: #ffffff0e; border-radius: 9px; border-width: 1px;
+    property <color> accent: EffectsData.fx-on && EffectsData.eq-on ? #87beff : #96abc5;
+    property <int> hot: -1;
+    property <int> drag: -1;
+    property <int> pointed: -1;
+    property <string> channel: EffectsData.active-id;
+    changed channel => { root.hot = -1; root.drag = -1; root.pointed = -1; }
+    function show(i:int) {
+        if root.drag < 0 {
+            if root.hot != i { tip.finish(); }
+            root.hot = i;
+        }
+    }
+    function hide() {
+        tip.finish(); root.hot = -1;
+    }
+    Timer {
+        interval: 170ms;
+        running: root.hot >= 0 && root.pointed < 0 && root.drag < 0 && !tip.has-hover;
+        triggered => { root.hide(); }
+    }
+    plot := Rectangle {
+        // A Slint Path has a uniformly scaled viewbox. Resize the coordinates
+        // themselves so the plotted response always lines up with the grid.
+        property <float> ratio: max(1, 600 * self.height / max(self.width,1px));
+        function resize-plot() {
+            if self.ratio != EffectsData.plot-height {
+                EffectsData.plot-height = self.ratio;
+                EffectsData.replot();
+            }
+        }
+        init => { self.resize-plot(); }
+        changed ratio => { self.resize-plot(); }
+        x: 50px; y: 21px; width: parent.width - self.x - 35px; height: parent.height - self.y - 36px;
+        if EffectsData.curve != "" : Rectangle {
+            clip: true;
+            Path {
+                viewbox-width: 600; viewbox-height: EffectsData.plot-height;
+                commands: EffectsData.curve + "L600 \{EffectsData.plot-height}L0 \{EffectsData.plot-height}Z";
+                fill: EffectsData.fx-on && EffectsData.eq-on ? #25374b : #272f3c;
+            }
+        }
+        for t[i] in ["20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"]: Rectangle {
+            x: parent.width * [0.0,0.1326467,0.23299,0.3333333,0.46598,0.5663233,0.6666667,0.7993133,0.8996567,1.0][i];
+            width: 1px;
+            background: #ffffff10;
+            Caption { x: -21px; width: 42px; y: parent.height + 9px; height: 16px; horizontal-alignment: center; text: t; }
+        }
+        for t[i] in ["+12","+6","0","−6","−12"]: Rectangle {
+            height: 1px;
+            y: parent.height * i / 4;
+            background: i == 2 ? #ffffff2b : #ffffff10;
+            Caption { x: -41px; width: 29px; y: -9px; height: 18px; horizontal-alignment: right; text: t; }
+        }
+        if EffectsData.curve != "" : Rectangle {
+            clip: true;
+            Path {
+                viewbox-width: 600; viewbox-height: EffectsData.plot-height;
+                width: parent.width + 2px; height: parent.height + 2px; x: -1px; y: -1px;
+                commands: EffectsData.curve;
+                stroke: root.accent; stroke-width: 2px;
+            }
+        }
+        for band[i] in EffectsData.bands: FocusScope {
+            x: band.px * plot.width - self.width/2; y: band.py * plot.height - self.height/2;
+            width: 25px; height: 25px;
+            accessible-role: slider;
+            accessible-label: "频段 \{i+1} · \{band.freq} Hz · Q \{band.q}";
+            accessible-value: band.gain;
+            accessible-action-increment => { EffectsData.change("step-gain:" + i,"1"); }
+            accessible-action-decrement => { EffectsData.change("step-gain:" + i,"-1"); }
+            key-pressed(e) => {
+                if e.text == Key.Home { EffectsData.change("gain:" + i, "0"); return accept; }
+                if e.text == Key.Escape { root.hide(); return accept; }
+                if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                    EffectsData.change((e.modifiers.shift ? "step-q:" : (e.text == Key.UpArrow || e.text == Key.DownArrow) ? "step-gain:" : "step-freq:") + i,
+                        (e.text == Key.UpArrow || e.text == Key.RightArrow) ? "1" : "-1");
+                    return accept;
+                }
+                return reject;
+            }
+            if root.hot == i: Rectangle { width: 22px; height: 22px; border-radius: 11px; background: #87beff30; }
+            Rectangle {
+                width: 11px; height: 11px; border-radius: 6px;
+                border-color: root.hot == i ? #deeeff : root.accent;
+                border-width: 2px;
+                background: root.hot == i ? #87beff : #1d2734;
+            }
+            DragArea {
+                changed has-hover => {
+                    if self.has-hover { root.pointed = i; root.show(i); }
+                    else if root.pointed == i { root.pointed = -1; }
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        parent.focus(); root.show(i);
+                        if e.button == PointerEventButton.left { root.drag = i; }
+                        if e.button == PointerEventButton.right { EffectsData.change("gain:" + i, "0"); }
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && root.drag == i { root.drag = -1; EffectsData.change("commit",""); }
+                }
+                moved => {
+                    if root.drag == i && self.pressed {
+                        EffectsData.change("drag:" + i, "\{(parent.x + self.mouse-x) / plot.width},\{(parent.y + self.mouse-y) / plot.height}");
+                    }
+                }
+                scroll-event(e) => {
+                    if e.delta-y != 0px {
+                        EffectsData.change("step-q:" + i, e.delta-y > 0px ? "1" : "-1");
+                    }
+                    return accept;
+                }
+            }
+        }
+        tip := TouchArea {
+            visible: root.hot >= 0;
+            enabled: root.hot >= 0 && root.drag < 0;
+            property <FxBand> band: EffectsData.bands[max(0,root.hot)];
+            x: clamp(self.band.px * plot.width - self.width/2, -26px, plot.width - self.width + 23px);
+            y: self.band.py * plot.height + (self.band.py < 0.35 ? 12px : -self.height - 12px);
+            height: 62px; width: 214px;
+            function finish() { gain.finish(); freq.finish(); quality.finish(); }
+            Flyout {
+                gain := BandEditor { x: 8px; y: 9px; width: 62px; height: 45px; label: "增益 dB"; current: tip.band.gain; field: "gain"; band: root.hot; }
+                freq := BandEditor { x: 76px; y: 9px; width: 62px; height: 45px; label: "Freq Hz"; current: tip.band.freq; field: "freq"; band: root.hot; }
+                quality := BandEditor { x: 144px; y: 9px; width: 62px; height: 45px; label: "Q"; current: tip.band.q; field: "q"; band: root.hot; }
+            }
+        }
+    }
+}
+
+
+component ChannelBar inherits Rectangle {
+    height: 40px;
+    background: #181b22;
+    border-radius: 8px;
+    in property <length> limit; width: min(row.preferred-width, root.limit);
+    row := HorizontalLayout {
+        padding: 4px; spacing: 3px;
+        for tab in EffectsData.tabs : Rectangle {
+            property <bool> active: EffectsData.active-id == tab.id;
+            property <bool> mic: tab.id == "mic1" || tab.id == "mic2";
+            preferred-width: min(398px, name.preferred-width + 43px);
+            min-width: self.mic ? 84px : name.preferred-width + 35px;
+            border-radius: 5px;
+            background: self.active ? #3a3f4b : hit.has-hover ? #ffffff0e : transparent;
+            accessible-role: button;
+            accessible-label: tab.title;
+            accessible-action-default => { EffectsData.change("select",tab.id); }
+            Path {
+                x: (parent.width - name.width - 23px) / 2; y: 7px;
+                width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+                stroke: tab.tint; stroke-width: 1.15px; commands: tab.icon;
+            }
+            name := Label {
+                x: (parent.width - self.width + 23px) / 2;
+                width: min(parent.width - 35px, self.preferred-width);
+                color: parent.active ? white : #cbd2df;
+                text: tab.title;
+            }
+            hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { EffectsData.change("select",tab.id); }
+            }
+
+        }
+    }
+}
+
+component PresetSlot inherits Rectangle {
+    in property <int> index;
+    in property <string> preset;
+    property <bool> active: EffectsData.saved-idx == root.index;
+    property <bool> vacant: root.preset == "";
+    property <color> border: hit.has-hover ? #87beff82 : #ffffff38;
+    callback create();
+    callback manage();
+    function activate() {
+        if root.vacant { root.create(); }
+        else { EffectsData.change("load:" + root.index, ""); }
+    }
+    accessible-role: button;
+    accessible-label: root.vacant ? "收藏到位置 \{root.index+1}" : root.preset;
+    accessible-action-default => { root.activate(); }
+    height: 30px; border-radius: 6px;
+    border-width: root.active ? 1px : 0px; border-color: #8abeff80;
+    background: root.active ? #8abeff21 : hit.has-hover ? #ffffff12 : root.vacant ? transparent : #373d47;
+    if root.vacant: Rectangle {
+        Path {
+            width: parent.width; height: parent.height;
+            viewbox-width: 64; viewbox-height: 30;
+            commands: "M5 1H9M12 1H16M19 1H23M26 1H30M33 1H37M40 1H44M47 1H51M54 1H58M60 1Q63 1 63 5M63 8V12M63 16V20M63 23Q63 29 59 29M56 29H52M49 29H45M42 29H38M35 29H31M28 29H24M21 29H17M14 29H10M7 29Q1 29 1 24M1 21V17M1 14V10M1 7Q1 1 4 1";
+            stroke: root.border; stroke-width: 1px;
+        }
+        Image { source: @image-url("../assets/icons/Add.svg"); width: 15px; height: 15px; colorize: hit.has-hover ? #87beff : #939eaf; }
+    }
+    if !root.vacant: Label {
+        text: root.preset; x: 6px; width: root.width - self.x * 2;
+        horizontal-alignment: center; color: root.active ? #a9cfff : #edf1fa;
+    }
+    if hit.has-hover: Hint {
+        y: -35px;
+        message: root.vacant ? "收藏到位置 \{root.index+1}" : root.preset + " · 右键管理";
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+        pointer-event(e) => {
+            if !root.vacant && e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.manage();
+            }
+        }
+    }
+}
+component PresetEditor inherits Rectangle {
+    in property <int> index;
+    in property <bool> rename;
+    callback dismiss();
+    background: #090b1180;
+    TouchArea { clicked => { root.dismiss(); } }
+    function save() {
+        if entry.text != "" {
+            EffectsData.change((root.rename ? "rename:" : "save:") + root.index,entry.text);
+            root.dismiss();
+        }
+    }
+    Flyout {
+        width: 354px; height: 179px;
+        TouchArea {}
+        Label { x: 22px; y: 18px; height: 28px; text: root.rename ? "重命名预设" : "收藏均衡器预设"; font-size: 17px; font-weight: 600; }
+        Rectangle {
+            x: 22px; width: parent.width - 44px; height: 36px; y: 62px;
+            border-radius: 5px;
+            background: #21252e;
+            border-color: entry.has-focus ? #87beff : #ffffff20; border-width: 1px;
+            entry := TextInput {
+                x: 10px; width: parent.width - 20px;
+                single-line: true;
+                text: root.rename ? EffectsData.presets[root.index] : "预设 \{root.index+1}";
+                font-size: 14px; color: white; vertical-alignment: center;
+                accessible-label: "预设名称";
+                accepted => { root.save(); }
+                key-pressed(e) => { if e.text == Key.Escape { root.dismiss(); return accept; } return reject; }
+            }
+        }
+        Button { x: 153px; y: 124px; width: 84px; label: "取消"; action => { root.dismiss(); } }
+        Button { x: 247px; y: 124px; width: 84px; label: "保存"; solid: true; inactive: entry.text == ""; action => { root.save(); } }
+    }
+    init => { entry.focus(); entry.select-all(); }
+}
+
+export component EffectsPage inherits Rectangle {
+    property <bool> compact: self.height < 650px;
+    property <length> pad: self.compact ? 12px : 18px;
+    property <length> lower-height: clamp(self.height * 0.228, 122px, 172px);
+    property <int> menu: -1;
+    property <int> editor: -1;
+    property <bool> rename;
+    property <bool> full;
+    property <length> slot-gap: 5px;
+    property <length> slot-left: self.width < 880px ? 147px : 166px;
+    property <length> slot-width: clamp(floor((self.width - 64px - root.slot-left - 116px - 7 * root.slot-gap) / 8 / 1px) * 1px, 52px, 64px);
+    property <length> eq-top: (self.compact ? 111px : 126px) + root.pad;
+    function open(i:int,renaming:bool) { root.menu = -1; root.rename = renaming; root.editor = i; }
+    Label {
+        x: 32px; y: root.compact ? 12px : 22px; height: 46px; width: 115px;
+        text: "音效"; font-size: 28px; font-weight: 700;
+    }
+    if EffectsData.active-index < 0: Button {
+        x: 32px; y: 86px; width: 160px; label: "前往混音添加通道"; solid: true;
+        action => { EffectsData.change("mix",""); }
+    }
+    if EffectsData.active-index >= 0 && !EffectsData.fx-on && (EffectsData.eq-on || EffectsData.ai-on || EffectsData.gate-on || EffectsData.echo-on): Button {
+        x: parent.width - self.width - 32px; y: root.compact ? 19px : 29px;
+        width: 156px; label: "已旁通 · 恢复音效"; tint: #94c5ff;
+        action => { EffectsData.change("fx",""); }
+    }
+    if EffectsData.active-index >= 0: Rectangle {
+        x: 32px; width: parent.width - 64px;
+        ChannelBar { x: 0; limit: parent.width; y: root.compact ? 71px : 86px; }
+        Card {
+            y: root.eq-top;
+            height: parent.height - self.y - root.pad - (EffectsData.mic ? root.lower-height + root.pad : 0px);
+            property <length> inset: root.compact ? 17px : 23px;
+            Rectangle {
+                y: root.compact ? 11px : 19px; x: parent.inset; width: parent.width - parent.inset*2; height: 32px;
+                Toggle { x: 0; label: "均衡器"; field: "eq"; checked: EffectsData.eq-on; }
+                for p[i] in EffectsData.presets : PresetSlot {
+                    x: root.slot-left - parent.x + i * (root.slot-width + root.slot-gap);
+                    width: root.slot-width; index: i; preset: p;
+                    create => { root.open(i,false); }
+                    manage => { root.menu = i; }
+                }
+                Rectangle {
+                    x: parent.width - 76px; width: 32px; border-radius: 5px;
+                    background: reset.has-hover ? #ffffff0e : transparent;
+                    Image { source: @image-url("../assets/icons/ArrowReset.svg"); width: 20px; height: 20px; colorize: #c1cad9; }
+                    reset := TouchArea { mouse-cursor: pointer; clicked => { EffectsData.change("flat",""); } }
+                    if reset.has-hover : Hint { y: -35px; message: "恢复平直"; }
+                }
+                Rectangle {
+                    x: parent.width - 32px; width: 32px; border-radius: 5px;
+                    background: star.has-hover ? #ffffff0e : transparent;
+                    Path {
+                        width: 23px; height: 23px; viewbox-width: 24; viewbox-height: 24;
+                        stroke-width: 1.25px;
+                        stroke: EffectsData.saved-idx >= 0 ? #f4c769 : #c1cad9;
+                        fill: EffectsData.saved-idx >= 0 ? #f4c769 : transparent;
+                        commands: "M12 2L15.2 8.6L22.4 9.6L17.2 14.7L18.4 22L12 18.5L5.6 22L6.8 14.7L1.6 9.6L8.8 8.6Z";
+                    }
+                    star := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if EffectsData.saved-idx >= 0 { EffectsData.change("remove:" + EffectsData.saved-idx, ""); }
+                            else if EffectsData.vacancy >= 0 { root.open(EffectsData.vacancy,false); }
+                            else { root.full = true; }
+                        }
+                    }
+                    if star.has-hover || root.full : Hint {
+                        x: parent.width - self.width; y: -35px;
+                        message: root.full ? "收藏位已满，右键预设可取消收藏" : EffectsData.saved-idx >= 0 ? "取消收藏" : "收藏当前曲线";
+                    }
+                    Timer { running: root.full; interval: 2300ms; triggered => { root.full = false; } }
+                }
+            }
+            CurveEditor {
+                x: parent.inset; width: parent.width - self.x*2;
+                y: root.compact ? 53px : 70px;
+                height: parent.height - self.y - (root.compact ? 31px : 43px);
+            }
+            Rectangle {
+                height: 18px;
+                y: parent.height - (root.compact ? 25px : 33px);
+                x: parent.inset; width: parent.width - self.x*2;
+                Caption { text: "拖动调节增益与频率  ·  滚轮调节 Q  ·  右键归零  ·  点击数值编辑"; horizontal-alignment: center; }
+            }
+        }
+        if EffectsData.mic : Rectangle {
+            y: parent.height - self.height - root.pad; height: root.lower-height;
+            Effect { x: 0; width: (parent.width - root.pad)/2; }
+            Effect { x: parent.width - self.width; width: (parent.width - root.pad)/2; gate: true; }
+        }
+    }
+    if root.menu >= 0: Rectangle {
+        TouchArea { clicked => { root.menu = -1; } }
+        Flyout {
+            x: 32px + root.slot-left + root.menu * (root.slot-width + root.slot-gap);
+            y: root.eq-top + (root.compact ? 47px : 55px);
+            width: 124px; height: 77px;
+            Button { x: 5px; y: 5px; width: 114px; label: "重命名"; action => { root.open(root.menu,true); } }
+            Button { x: 5px; y: 40px; width: 114px; label: "取消收藏"; tint: #ff9c9c; action => { EffectsData.change("remove:" + root.menu, ""); root.menu = -1; } }
+        }
+    }
+    if root.editor >= 0: PresetEditor {
+        index: root.editor; rename: root.rename;
+        dismiss => { root.editor = -1; }
+    }
+}

@@ -1,0 +1,10 @@
+/target/
+/dist/
+**/obj/
+**/bin/
+*.user
+*.log
+*.pdb
+.vs/
+
+/.work/

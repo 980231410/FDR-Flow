@@ -1,0 +1,637 @@
+import { ScrollView } from "std-widgets.slint";
+import { Glyph, DragArea } from "mixer.slint";
+
+export struct SettingsItem {
+    id: string, title: string, detail: string, value: string, scope: string,
+    tint: color, marked: bool, local: bool,
+}
+
+export global SettingsData {
+    in-out property <length> menu-x; in-out property <length> menu-y; in-out property <length> menu-width;
+    in-out property <[SettingsItem]> menu-options; in-out property <string> menu-key; in-out property <string> menu-value;
+    callback change(string, string);
+    in-out property <string> section;
+    in-out property <bool> close-to-tray;
+    in-out property <bool> fast-start;
+    in-out property <bool> auto-start;
+    in-out property <string> buffer-profile;
+    in-out property <[SettingsItem]> buffers;
+    in-out property <[SettingsItem]> queue-options;
+    in-out property <[SettingsItem]> capture-options;
+    in-out property <[SettingsItem]> playback-options;
+    in-out property <[SettingsItem]> outputs;
+    in-out property <[SettingsItem]> inputs;
+    in-out property <SettingsItem> output;
+    in-out property <SettingsItem> input;
+    in-out property <[SettingsItem]> speakers;
+    in-out property <[SettingsItem]> mixes;
+    in-out property <[SettingsItem]> priorities;
+    in-out property <string> heading;
+    in-out property <[SettingsItem]> channels;
+    in-out property <[SettingsItem]> targets;
+    in-out property <[SettingsItem]> rows;
+    in-out property <SettingsItem> direct-choice;
+    in-out property <string> query;
+    in-out property <bool> adding;
+    in-out property <bool> installed-only: true;
+    in-out property <int> page;
+    in-out property <int> pages;
+    in-out property <int> total;
+    public function refresh() {
+        root.page = 0;
+        root.change("refresh", "");
+    }
+    public function switch-mode(add: bool) {
+        root.query = "";
+        root.adding = add;
+        root.refresh();
+    }
+}
+
+component Label inherits Text {
+    font-size: 14px;
+    color: #eff2f8;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Hint inherits Label {
+    font-size: 12px;
+    color: #b2b9c6;
+}
+
+component Heading inherits Label {
+    x: 0;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+component Card inherits Rectangle {
+    background: #282c35;
+    border-radius: 9px;
+    border-color: #ffffff12;
+    border-width: 1px;
+}
+
+component Action inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> quiet;
+    in property <bool> allowed: true;
+    callback activate();
+    height: 34px;
+    border-radius: 6px;
+    opacity: root.allowed ? 1 : 0.42;
+    background: hit.pressed ? #464d5b : root.selected ? #3e4552 :
+        hit.has-hover ? #ffffff14 : root.quiet ? #0000 : #ffffff0b;
+    border-color: #ffffff12;
+    border-width: root.quiet ? 0px : 1px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.allowed { root.activate(); } }
+    Label { text: root.label; font-size: 13px; horizontal-alignment: center; }
+    hit := TouchArea {
+        enabled: root.allowed;
+        clicked => { root.activate(); }
+    }
+}
+
+component SettingSwitch inherits Rectangle {
+    in property <string> name;
+    in property <bool> checked;
+    in property <string> title;
+    width: 42px;
+    height: 22px;
+    border-radius: 11px;
+    border-color: root.checked ? #0000 : #b8bdc7;
+    border-width: 1px;
+    background: root.checked ? (area.has-hover ? #9bcbff : #87beff) :
+        area.has-hover ? #ffffff10 : #0000;
+    accessible-role: checkbox;
+    accessible-label: root.title;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggle(); }
+    function toggle() { SettingsData.change(root.name, root.checked ? "false" : "true"); }
+    Rectangle {
+        x: root.checked ? 24px : 4px;
+        y: 4px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? #162334 : #eff2f8;
+        animate x { duration: 110ms; easing: ease-out; }
+    }
+    area := TouchArea { clicked => { root.toggle(); } }
+}
+
+component Mark inherits Rectangle {
+    in property <color> tint;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: root.tint;
+}
+
+component Selector inherits Rectangle {
+    in property <bool> allowed: true;
+    in property <SettingsItem> current;
+    in property <[SettingsItem]> options;
+    in property <string> command;
+    function open() {
+        if !root.allowed {return;}
+        SettingsData.menu-x=open-area.absolute-position.x;
+        SettingsData.menu-y=open-area.absolute-position.y + root.height + 3px;
+        SettingsData.menu-width=root.width;
+        SettingsData.menu-options=root.options;
+        SettingsData.menu-value=root.current.id;
+        SettingsData.menu-key=root.command;
+    }
+    height: 34px;
+    border-radius: 6px;
+    border-color: #ffffff13;
+    border-width: 1px;
+    background: !allowed ? #ffffff05 : open-area.has-hover ? #ffffff14 : #ffffff0a;
+    accessible-role: button;
+    accessible-label: root.current.title;
+    accessible-action-default => { root.open(); }
+    if root.current.marked: Mark { x: 12px; tint: root.current.tint; }
+    Label {
+        x: root.current.marked ? 28px : 12px;
+        width: parent.width - self.x - 32px;
+        text: root.current.title;
+        opacity: root.allowed ? 1 : 0.55;
+        font-size: 13px;
+    }
+    Image { opacity:root.allowed ? 1 : 0.55; x: parent.width - 26px; width: 13px; height: 13px; source: @image-url("../assets/icons/ChevronDown.svg"); colorize: #c1c7d1; }
+    open-area := TouchArea { enabled:root.allowed; clicked => { root.open(); } }
+}
+export component ChoicesOverlay inherits Rectangle {
+    TouchArea {clicked=>{SettingsData.menu-key="";}}
+    Rectangle {
+        x: clamp(SettingsData.menu-x, 0px, root.width - self.width);
+        y: SettingsData.menu-y + self.height < root.height ? SettingsData.menu-y : SettingsData.menu-y - self.height - 40px;
+        width: SettingsData.menu-width;
+        height: min(246px, 34px * SettingsData.menu-options.length + 10px);
+        
+
+        Rectangle {
+            background: #303540; border-color: #ffffff20;
+            border-width: 1px;
+            border-radius: 7px;
+            ScrollView {
+                x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
+                viewport-height: SettingsData.menu-options.length * 34px;
+                horizontal-scrollbar-policy: always-off;
+                for option[i] in SettingsData.menu-options: Rectangle {
+                    y: i * 34px;
+                    width: parent.width; height: 33px;
+                    background: option-area.has-hover ? #ffffff12 :
+                        option.id == SettingsData.menu-value ? #ffffff0b : #0000;
+                    border-radius: 5px;
+                    if option.id == SettingsData.menu-value: Rectangle {
+                        x: 0px; width: 3px; height: 17px; border-radius: 2px; background: #87beff;
+                    }
+                    if option.marked: Mark { x: 11px; tint: option.tint; }
+                    Label {
+                        x: option.marked ? 26px : 10px; width: parent.width - self.x - 6px;
+                        text: option.title; font-size: 13px;
+                    }
+                    option-area := TouchArea {
+                        clicked => {
+                            
+                            SettingsData.change(SettingsData.menu-key,option.id);SettingsData.menu-key="";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component DeviceLine inherits Rectangle {
+    in property <bool> capture;
+    private property <SettingsItem> device: capture ? SettingsData.input : SettingsData.output;
+    height: 68px;
+    Label {
+        x: 20px; y: 13px; height: 21px;
+        text: root.capture ? "默认输入" : "默认输出";
+    }
+    Hint {
+        x: 20px; y: 35px; height: 19px; width: root.width - menu.width - 58px;
+        text: "当前使用  " + root.device.detail;
+    }
+    menu := Selector {
+        x: parent.width - self.width - 18px;
+        width: min(422px, root.width * 0.47);
+        current: root.device;
+        options: root.capture ? SettingsData.inputs : SettingsData.outputs;
+        command: root.capture ? "windowsInput" : "windowsOutput";
+    }
+}
+
+component Devices inherits Rectangle {
+    Heading { y: 0px; height: 24px; text: "Windows 默认设备"; }
+    Card {
+        y: 34px; height: 137px;
+        DeviceLine { y: 0px; }
+        Rectangle { x: 18px; y: 68px; width: parent.width - 36px; height: 1px; background: #ffffff12; }
+        DeviceLine { y: 69px; capture: true; }
+    }
+    Hint {
+        x: 1px; y: 178px; height: 24px;
+        text: "退出时恢复默认输入，默认输出改为当前混音监听设备。默认通信设备保持不变。";
+    }
+    Heading { y: 222px; height: 24px; text: "监听与启动"; }
+    Card {
+        y: 257px; height: 268px;
+        Rectangle {
+            height: 55px; y: 1px; x: 1px; width: parent.width - 2px;
+            border-radius: 8px;
+            background: jump.has-hover ? #ffffff0b : #0000;
+            Label { x: 19px; text: "Smart Switch 优先级"; }
+            Image { x: parent.width - 36px; width: 16px; height: 16px; source: @image-url("../assets/icons/ChevronRight.svg"); colorize: #c1c7d1; }
+            jump := TouchArea { clicked => { SettingsData.change("section", "priority"); } }
+        }
+        for n in 3: Rectangle {
+            y: 56px + n * 70px; height: 70px; width: parent.width;
+            Rectangle { x: 18px; y: 0px; width: parent.width - 36px; height: 1px; background: #ffffff12; }
+            name := Label {
+                x: 20px; y: 14px; height: 22px;
+                text: n == 0 ? "关闭时最小化到托盘" : n == 1 ? "快速启动" : "开机自启动";
+            }
+            Hint {
+                x: 20px; y: 36px; width: parent.width - 102px; height: 20px;
+                text: n == 0 ? "隐藏窗口后继续混音。从托盘退出时恢复应用原有的播放设备。" :
+                    n == 2 ? "登录 Windows 后在托盘后台混音，双击托盘图标打开主窗口。" :
+                    SettingsData.fast-start ? "退出后保留后台设备连接，下次打开时可快速启用虚拟设备。" :
+                    "退出时一并停止设备宿主，下次打开需要重新连接虚拟设备。";
+            }
+            SettingSwitch {
+                x: parent.width - 62px;
+                title: name.text;
+                checked: n == 0 ? SettingsData.close-to-tray : n == 1 ? SettingsData.fast-start : SettingsData.auto-start;
+                name: n == 0 ? "closeToTray" : n == 1 ? "fastStart" : "autoStart";
+            }
+        }
+    }
+}
+
+component PortGrid inherits Rectangle {
+    in property <[SettingsItem]> devices;
+    in property <string> title;
+    height: ceil(root.devices.length / 3) * 80px + 34px;
+    Heading { y: 0px; height: 24px; text: root.title; }
+    for item[i] in root.devices: Card {
+        x: mod(i, 3) * (self.width + 10px); y: 34px + floor(i / 3) * 80px;
+        width: (root.width - 20px) / 3;
+        height: 70px;
+        Rectangle {
+            x: 14px; height: 32px; width: 32px; border-radius: 8px;
+            background: item.tint.with-alpha(0.13);
+            Glyph { key: item.id; tint: item.tint; }
+        }
+        Label {
+            x: 58px; width: parent.width - 68px; y: 13px; height: 22px;
+            text: item.title; font-weight: 600;
+        }
+        Hint {
+            x: 58px; width: parent.width - (item.value == "" ? 68px : 124px); y: 35px; height: 20px;
+            text: item.detail;
+            color: item.marked ? #66dfcd : item.local ? #b2b9c6 : #ffc480;
+        }
+        if item.value != "" : Rectangle {
+            x:parent.width - 62px; y:19px; width:52px; height:32px; border-radius:5px;
+            background:retry.has-hover ? #47546b : #374151;
+            Label {text:"重试";horizontal-alignment:center;}
+            retry := TouchArea {mouse-cursor:pointer; clicked=>{SettingsData.change("retryPort",item.value);}}
+        }
+    }
+}
+
+component SystemDevices inherits Rectangle {
+    outputs := PortGrid { y: 0px; devices: SettingsData.speakers; title: "虚拟扬声器"; }
+    inputs := PortGrid { y: outputs.height + 14px; devices: SettingsData.mixes; title: "虚拟麦克风"; }
+    Hint {
+        y: inputs.y + inputs.height + 2px; height: 26px;
+        text: "退出时恢复应用原输出并禁用所有虚拟设备。" + (SettingsData.fast-start ?
+            "快速启动已开启，宿主只保持设备连接，不采集或混音。" : "快速启动已关闭，设备宿主将随主程序退出。");
+    }
+    Hint {
+        y: inputs.y + inputs.height + 31px; height: 42px; width: parent.width;
+        horizontal-alignment: center; wrap: word-wrap;
+        text: "[作者的话]别催了，一直等待连接不是卡住，是13个设备在USB/IP里排队，想做驱动但没钱买微软签名，先凑合用吧。";
+    }
+}
+
+component PriorityList inherits Rectangle {
+    property <int> moving:-1;
+    property <int> destination:-1;
+    property <length> dy;
+    Hint {
+        y: 4px; height: 28px;
+        text: "拖动设备调整顺序。Smart Switch 将优先使用列表中排在最前的可用设备。";
+    }
+    ScrollView {
+        y: 46px; height: parent.height - 46px;
+        horizontal-scrollbar-policy: always-off;
+        viewport-height: max(self.height, SettingsData.priorities.length * 64px);
+        if SettingsData.priorities.length == 0: Hint {
+            y: 12px; height: 28px; text: "暂无可用的物理扬声器";
+        }
+        for device[i] in SettingsData.priorities: Card {
+            y:64px*(i + (root.moving < 0 ? 0 : i > root.moving && i <= root.destination ? -1 : i < root.moving && i >= root.destination ? 1 : 0));
+            animate y {duration: root.moving < 0 ? 0ms : 145ms; easing:ease-out;}
+            opacity:root.moving == i ? 0 : 1;
+            height:56px; width:parent.width;
+            border-color: drag.pressed ? #87beff : #ffffff12;
+            for j in 3: Rectangle { x: 18px; y: 23px + j * 5px; width: 16px; height: 1px; background: #bcc4d4; }
+            Label { x: 52px; width: 36px; text: "\{i + 1}"; color: #87beff; }
+            Label {
+                x: 90px; width: parent.width - 308px; text: device.title;
+                color: device.local ? #eff2f8 : #a1a6b1;
+            }
+            drag := DragArea {
+                x: 0px; width: parent.width - 215px;
+                moved=>{if self.pressed && root.moving == i {root.dy=clamp(self.mouse-y - self.pressed-y, -i * 64px,(SettingsData.priorities.length - i - 1) * 64px); root.destination=i + round(root.dy/64px);}}
+                pointer-event(e)=>{
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {root.moving=i;root.destination=i;root.dy=0px;}
+                    if e.kind == PointerEventKind.cancel {root.moving=-1;}
+                    if e.kind == PointerEventKind.up && root.moving == i { root.moving=-1; if root.destination != i {SettingsData.change("move." + i,"" + root.destination);} }
+                }
+            }
+            if !device.local: Action {
+                x: parent.width - 210px; width: 62px; label: "移除"; quiet: true;
+                activate => { SettingsData.change("forget", device.id); }
+            }
+            Action {
+                x: parent.width - 144px; width: 60px; label: "上移"; allowed: i > 0;
+                activate => { SettingsData.change("move.\{i}", "\{i - 1}"); }
+            }
+            Action {
+                x: parent.width - 76px; width: 60px; label: "下移";
+                allowed: i + 1 < SettingsData.priorities.length;
+                activate => { SettingsData.change("move.\{i}", "\{i + 1}"); }
+            }
+        }
+        if root.moving >= 0 && root.moving < SettingsData.priorities.length: Card {
+            y:root.moving*64px + root.dy; x:3px; height:56px; width:parent.width - 6px; background:#343d4d; border-color:#87beff;
+            drop-shadow-color:#00000055; drop-shadow-blur:9px; drop-shadow-offset-y:3px;
+            for j in 3: Rectangle { x:15px; y:23px + j*5px; width:16px; height:1px;background:#a6cfff; }
+            Label {x:49px;width:32px;text:"" + (root.destination + 1);color:#87beff;}
+            Label {x:87px;width:parent.width - 101px;text:SettingsData.priorities[root.moving].title;}
+        }
+    }
+}
+
+component SearchBox inherits Rectangle {
+    height: 34px;
+    border-radius: 6px;
+    background: #191c23;
+    border-width: 1px;
+    border-color: search.has-focus ? #87beff : #ffffff18;
+    Image { x: 12px; width: 16px; height: 16px; source: @image-url("../assets/icons/Search.svg"); colorize: #b7bfcc; }
+    if SettingsData.query == "": Hint { x: 38px; text: "搜索应用名或进程名"; }
+    search := TextInput {
+        x: 38px; width: parent.width - 74px; height: parent.height;
+        vertical-alignment: center; color: #eff2f8;
+        accessible-label: "搜索应用名或进程名";
+        text <=> SettingsData.query;
+        single-line: true;
+        edited => { SettingsData.refresh(); }
+    }
+    if SettingsData.query != "": Action {
+        x: parent.width - 34px; width: 34px; height: 30px;
+        label: "×"; quiet: true;
+        activate => { SettingsData.query = ""; SettingsData.refresh(); }
+    }
+}
+
+component Fallback inherits Rectangle {
+    height:105px;
+    Heading {x:0;y:10px;height:26px;text:"直接输出的默认通道";}
+    Selector {x:parent.width - self.width; y:6px; width:min(422px,parent.width * 0.58);current: SettingsData.direct-choice; options:SettingsData.channels;command:"fallback";}
+    Hint { x:0;y:50px;height:23px;text:"直接播放到物理设备，不经过音效、监听和虚拟麦克风。"; }
+    Rectangle {y:90px;height:1px;background:#ffffff12;}
+}
+
+component Apps inherits Rectangle {
+    private property <bool> rules: SettingsData.section == "rules";
+    if root.rules: Fallback { y: 0px; }
+    Heading {
+        y: query.y; height: query.height;
+        text: root.rules ? "内置规则" : SettingsData.adding ? "选择直接输出的应用" : "已分配应用";
+    }
+    if root.rules: Rectangle {
+        x: 82px; y: query.y; width: 140px; height: query.height;
+        accessible-role: checkbox; accessible-label: "只显示已安装软件";
+        accessible-checked: SettingsData.installed-only;
+        accessible-action-default => { filter-click.clicked(); }
+        Rectangle {
+            x: 0; width: 18px; height: 18px; border-radius: 4px;
+            border-width: SettingsData.installed-only ? 0px : 1px; border-color: #b8bdc7;
+            background: SettingsData.installed-only ? (filter-click.has-hover ? #abd3ff : #88beff) :
+                filter-click.has-hover ? #ffffff12 : #0000;
+            if SettingsData.installed-only: Image {
+                width: 15px; height: 15px;
+                source: @image-url("../assets/icons/Checkmark.svg"); colorize: #132238;
+            }
+        }
+        Label { x: 26px; text: "只显示已安装软件"; font-size: 13px; }
+        filter-click := TouchArea {
+            clicked => {
+                SettingsData.installed-only = !SettingsData.installed-only;
+                list.viewport-y = 0px;
+                SettingsData.refresh();
+            }
+        }
+    }
+    query := SearchBox {
+        x: parent.width - self.width; width: min(400px, parent.width * 0.46);
+        y: root.rules ? 118px : 4px;
+    }
+    list := ScrollView {
+        y: query.y + query.height + 12px;
+        height: parent.height - self.y - 52px;
+        viewport-height: max(self.height, SettingsData.rows.length * 60px);
+        horizontal-scrollbar-policy: always-off;
+        if SettingsData.rows.length == 0: Hint {
+            height: 74px; y: 0px;
+            text: !root.rules && !SettingsData.adding && SettingsData.query == "" ? "这个通道还没有分配应用" : "暂无匹配应用";
+        }
+        for app[i] in SettingsData.rows: Card {
+            y: i * 60px; width: parent.width; height: 54px;
+            property <length> text-width: parent.width - (root.rules ? 348px : 207px);
+            Label {
+                x: 16px; width: parent.text-width; y: 6px; height: 22px;
+                text: app.title; font-weight: 600;
+            }
+            Hint { x: 16px; width: parent.text-width; y: 28px; height: 19px; text: app.scope; }
+            if root.rules && app.local: Hint {
+                x: parent.width - 318px; width: 48px; text: "本机"; color: #89c3fc;
+            }
+            if root.rules && app.marked: Action {
+                x: parent.width - 272px; width: 86px; quiet: true; label: "恢复默认";
+                activate => { SettingsData.change("rule." + app.id, ""); }
+            }
+            if root.rules || !SettingsData.adding: Selector {
+                x: parent.width - 178px; width: 166px;
+                current: { id: app.value, title: app.detail, marked: true, tint: app.tint,
+                           local: false, value: "", detail: "" };
+                options: SettingsData.targets;
+                command: "rule." + app.id;
+            }
+            if !root.rules && SettingsData.adding: Action {
+                x: parent.width - 126px; width:114px;quiet:true;label:"添加到通道";
+                activate=>{SettingsData.change("rule." + app.id,SettingsData.section);SettingsData.switch-mode(false);}
+            }
+        }
+    }
+    changed reset-token => { list.viewport-y = 0px; }
+    private property <string> reset-token: "\{SettingsData.page}-\{SettingsData.query}-\{SettingsData.adding ? 1 : 0}-\{SettingsData.section}";
+    Rectangle {
+        y: parent.height - 40px; height: 40px;
+        Hint { x: 0px; text: "\{SettingsData.total} " + (root.rules ? "条规则" : "个应用"); }
+        if !root.rules: Action {
+            x: 110px; width: 140px; selected: true;
+            label: SettingsData.adding ? "浏览本机应用" : "点击添加应用";
+            activate => {
+                if SettingsData.adding { SettingsData.change("browse", ""); }
+                else { SettingsData.switch-mode(true); }
+            }
+        }
+        Action {
+            x: parent.width - 228px; width: 76px; label: "上一页"; allowed: SettingsData.page > 0;
+            activate => { SettingsData.page -= 1; SettingsData.change("refresh", ""); }
+        }
+        Label {
+            x: parent.width - 152px; width: 76px; horizontal-alignment: center;
+            text: "\{SettingsData.page + 1} / \{SettingsData.pages}";
+            font-size: 13px;
+        }
+        Action {
+            x: parent.width - 76px; width: 76px; label: "下一页";
+            allowed: SettingsData.page + 1 < SettingsData.pages;
+            activate => { SettingsData.page += 1; SettingsData.change("refresh", ""); }
+        }
+    }
+}
+
+component BufferHelp inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    width: 24px; height: 24px;
+    accessible-role: button;
+    accessible-label: title + " " + detail;
+    Rectangle {
+        width: 16px; height: 16px; border-radius: 8px;
+        border-width: 1px; border-color: area.has-hover ? #8bc4ff : #b2b9c6;
+        Label { text: "?"; font-size: 12px; font-weight: 600; color: parent.border-color; horizontal-alignment: center; }
+    }
+    area := TouchArea { mouse-cursor: help; }
+    if area.has-hover: Rectangle {
+        x: -12px; y: root.height + 5px;
+        width: 320px; height: 62px; background: #303540;
+        border-radius: 8px; border-width: 1px; border-color: #505969;
+        Text { x: 14px; y: 9px; width: parent.width - 28px; height: 44px; vertical-alignment: center;
+            text: root.detail; font-size: 13px; color: #e2e7ef; wrap: word-wrap; }
+    }
+}
+
+component AudioBuffers inherits Rectangle {
+    Heading { y: 0; height: 32px; text: "缓冲时间"; }
+    Action {
+        x: parent.width - 112px; y: 0; width: 112px; label: "恢复默认";
+        activate => { SettingsData.change("resetBuffers", ""); }
+    }
+    Rectangle {
+        x:115px; y:0px; width: min(285px,parent.width - 245px); height:32px; background:#171a21; border-radius:7px;
+        for name[i] in ["低延迟","平衡","稳定优先"]: Rectangle {
+            property <string> key: ["low","balanced","stable"][i];
+            width:(parent.width - 12px)/3; x:3px + i*(self.width + 3px); height:26px; y:3px;
+            border-radius:5px;
+            background:SettingsData.buffer-profile == self.key ? #414957 : hit.has-hover ? #303641 : transparent;
+            Label { text:name; horizontal-alignment:center; font-size:12px; }
+            hit := TouchArea {mouse-cursor:pointer; clicked => {SettingsData.change("bufferProfile",parent.key);} }
+        }
+    }
+    Card {
+        y: 48px; height: 396px;
+        for row[i] in SettingsData.buffers: Rectangle {
+            y: i * 66px; height: 66px;
+            if i > 0: Rectangle { x: 16px; y: 0; height: 1px; width: parent.width - 32px; background: #ffffff14; }
+            Label {x:18px; y:10px; width:parent.width - 310px; height:23px; text: row.title; }
+            Hint {x:18px; y:34px; width:parent.width - 310px; height:21px; text: row.detail; }
+            Selector {
+                x: parent.width - 260px; width: 148px; y: 16px;
+                command: "buffer." + row.id;
+                allowed: !row.marked;
+                current: {id:row.value, title:row.value + " ms"};
+                options: row.id == "playback" ? SettingsData.playback-options :
+                    row.id == "capture" ? SettingsData.capture-options : SettingsData.queue-options;
+            }
+            Rectangle {
+                x: parent.width - 89px; y: 17px; width: 75px; height: 32px;
+                accessible-role: checkbox; accessible-label: row.title + "自动"; accessible-checked: row.marked;
+                accessible-action-default => { auto-click.clicked(); }
+                Rectangle {
+                    x: 3px; y: 7px; width: 18px; height: 18px; border-radius: 4px;
+                    border-width: row.marked ? 0px : 1px; border-color: #b8bdc7;
+                    background: row.marked ? (auto-click.has-hover ? #abd3ff : #88beff) : auto-click.has-hover ? #ffffff12 : #0000;
+                    if row.marked: Image {
+                        width: 15px; height: 15px;
+                        source: @image-url("../assets/icons/Checkmark.svg"); colorize: #132238;
+                    }
+                }
+                Label { x: 29px; text: "自动"; font-size: 13px; }
+                auto-click := TouchArea { clicked => {SettingsData.change("auto." + row.id,row.marked ? "false" : "true");} }
+            }
+        }
+    }
+    BufferHelp { x:70px; y:4px; title:"缓冲时间";
+        detail:"自动时显示起始目标，实际延迟可在混音页底部查看。更改采集或播放缓冲时，设备可能短暂重连。"; }
+    BufferHelp { x:405px; y:4px; title:"缓冲策略";
+        detail:"策略只影响自动缓冲。玩游戏或直播时建议选择稳定优先，为负载突增预留更多音频。"; }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <bool> background-only;
+    private property <bool> primary: background-only || SettingsData.section == "devices" || SettingsData.section == "system" || SettingsData.section == "buffers";
+    private property <bool> priority: !background-only && SettingsData.section == "priority";
+    if !root.primary: Action {
+        x:SettingsData.adding ? 30px : parent.width - 68px; y: 28px; width: 44px; quiet: true;
+        label: SettingsData.adding ? "←" : "×";
+        activate => {
+            if SettingsData.adding { SettingsData.switch-mode(false); }
+            else { SettingsData.change("back", ""); }
+        }
+    }
+    Label {
+        x: root.primary || !SettingsData.adding ? 32px : 86px; y: 22px; height: 46px;
+        font-size: 28px; font-weight: 700;
+        text: root.background-only ? "设置" : SettingsData.adding ? "添加应用" : SettingsData.heading;
+    }
+    if root.primary: Rectangle {
+        x: 32px; y: 86px; width: 314px; height: 40px;
+        border-radius: 8px; background: #181b22;
+        for tab[i] in ["设备管理", "系统虚拟设备", "音频缓冲"]: Action {
+            x: i == 0 ? 4px : i == 1 ? 98px : 217px; width: i == 1 ? 114px : 93px - (i == 0 ? 4px : 0px);
+            label: tab; quiet: true;
+            selected: SettingsData.section == (i == 0 ? "devices" : i == 1 ? "system" : "buffers");
+            activate => { SettingsData.change("section", i == 0 ? "devices" : i == 1 ? "system" : "buffers"); }
+        }
+    }
+    if root.primary: ScrollView {
+        x: 32px; y: 150px; width: parent.width - 46px; height: parent.height - 164px;
+        viewport-height: max(self.height, SettingsData.section == "system" ? 544px : SettingsData.section == "buffers" ? 460px : 542px);
+        horizontal-scrollbar-policy: always-off;
+        if root.background-only || SettingsData.section == "devices": Devices { y: 0px; x: 0px; width: parent.width - 16px; height: 525px; }
+        if SettingsData.section == "buffers": AudioBuffers { y:0; x:0; width:parent.width - 16px; height:444px; }
+        if SettingsData.section == "system": SystemDevices { y: 0px; x: 0px; width: parent.width - 16px; height: 542px; }
+    }
+    if root.priority: PriorityList {
+        x: 32px; y: 84px; width: parent.width - 64px; height: parent.height - 106px;
+    }
+    if !root.primary && !root.priority: Apps {
+        x: 32px; y: 84px; width: parent.width - 64px; height: parent.height - 104px;
+    }
+}

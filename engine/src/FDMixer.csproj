@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>../../assets/fd.ico</ApplicationIcon>
+    <AssemblyName>FDR Flow</AssemblyName>
+    <RootNamespace>FDMixer</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Product>FDR Flow</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FDMixer.Tests"/>
+    <Compile Include="../desktop/*.cs" />
+    <EmbeddedResource Include="../../assets/fd.ico" LogicalName="FDRFlow.Tray.ico" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.3.0"/>
+    <PackageReference Include="SoundFlow.Extensions.WebRtc.Apm" Version="1.4.2"/>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4"/>
+    <Content Include="Native/rnnoise*.dll" Link="Effects/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="Model/*" Link="Models/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(NuGetPackageRoot)soundflow.extensions.webrtc.apm/1.4.2/runtimes/win-x64/native/webrtc-apm.dll" Link="Effects/webrtc-apm.dll" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="Catalog/*" Link="Rules/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    
+    <Content Include="../../licenses/*" Exclude="../../licenses/WebView2*;../../licenses/React*;../../licenses/NSIS.txt" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>
