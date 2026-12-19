@@ -2,7 +2,7 @@
 
 仅 Windows x64。FDDeviceHost 管理设备和连接。默认由 Rust 完成 USB/IP 收发、PCM16 转换和共享队列读写。混音核心和效果器仍在托管进程。应用侧不能直接打开这个库控制 Windows 设备。
 
-## 构建与切换
+## 构建与验证
 
 从源码根目录在已配置 Rust MSVC 和 .NET 10 的 PowerShell 中执行。
 
@@ -14,7 +14,7 @@ dotnet run --project engine/tests -c Release -- --perf
 python -B tools/stress/usb_isolation.py $env:FlowNativeDll
 ```
 
-发布脚本将 DLL 放在 Runtime。宿主按程序集所在目录查找，启动时固定后端。默认 rust-pcm-v2。设置 FDR_PCM_BACKEND=adapter 可用 Rust 传输和托管 PCM。加载或 ABI、布局检查失败时回退托管。仅对本次进程设置 FDR_USB_BACKEND=managed 可强制使用托管实现。切换前需让旧宿主正常退出，快速启动可能保留之前的进程。查看 host.log 的 backend、build、abi 和 path，不通过菜单或驱动接收模式推断实际后端。FDR_SCHED_TRACE=1 开启逐窗口指标。
+设备宿主在编译时链接 flow-rt，直接管理 USB/IP 传输与共享 PCM 队列（rust-pcm-v2）。混音进程通过 Runtime 中的 flow_rt.dll 调用原生接口。旧托管适配器只供离线兼容性测试使用。替换二进制前应退出混音器并停止快速启动宿主。设置 FDR_SCHED_TRACE=1 可开启逐窗口指标。
 
 ## 所有权与线程
 

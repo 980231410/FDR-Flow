@@ -2,7 +2,7 @@
 function Get-FlowInventory([string]$Package){
     $pkg=(Resolve-Path -LiteralPath $Package).Path
     $refs=@{}
-    foreach($program in 'FDR Flow','FDDeviceHost'){
+    foreach($program in 'FDR Flow'){
         $deps=Get-Content -LiteralPath "$pkg/Runtime/$program.deps.json" -Raw |ConvertFrom-Json -AsHashtable
         foreach($lib in $deps.targets[$deps.runtimeTarget.name].GetEnumerator()){
             foreach($kind in 'runtime','native'){
@@ -21,8 +21,8 @@ function Get-FlowInventory([string]$Package){
             'Runtime\*' {
                 $dep=$refs[$file.Name]
                 if($dep){$source=$dep.source;$dep.consumer -join '+'}
-                elseif($file.Name -eq 'flow_rt.dll'){$source='native/flow-rt/Cargo.lock';'FDDeviceHost'}
-                elseif($file.Name -like 'FDDeviceHost*'){'FDDeviceHost'}
+                elseif($file.Name -eq 'flow_rt.dll'){$source='native/flow-rt/Cargo.lock';'FDR Flow / WASAPI'}
+
                 else{'CLR / host bootstrap / dynamic'}
             }
             'UI\*' {$source='Cargo.lock + local Slint';'Desktop'}
@@ -30,16 +30,17 @@ function Get-FlowInventory([string]$Package){
             'Effects\*' {$source=if($file.Name -eq 'rnnoise.dll'){'Xiph RNNoise Little'}else{'WebRTC APM'};'FDR Flow / native'}
             'Drivers\*' {$source='usbip-win2';'setup'}
             'Rules\*' {'FDR Flow / FlowUI'}
-            'Devices\*' {'EndpointHub'}
+            'Devices\*' {$source='native/device-host/Cargo.lock';'EndpointHub'}
             default {'user / documentation'}
         }
         [pscustomobject]@{path=$rel;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash;source=$source;consumer=$consumer}
     }
 }
 function Test-FlowPayload([string]$Package,[string]$Version){
-    foreach($file in 'FDR Flow.exe','Devices\FDDeviceHost.exe','UI\FlowUI.exe','Runtime\FDDeviceHost.dll','Runtime\FDR Flow.dll'){
+    foreach($file in 'FDR Flow.exe','Devices\FDDeviceHost.exe','UI\FlowUI.exe','Runtime\FDR Flow.dll'){
         Assert-FlowVersion "$Package\$file" $Version
     }
+    if(Get-ChildItem -LiteralPath "$Package/Runtime" -Filter 'FDDeviceHost*'){throw 'Managed device host leaked into payload'}
     # Loading via the x64 build host also checks PE architecture and load-time imports.
     $native=[Runtime.InteropServices.NativeLibrary]::Load((Resolve-Path "$Package/Runtime/flow_rt.dll").Path)
     try{

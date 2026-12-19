@@ -45,8 +45,16 @@ try {
     $common=@('-c','Release','-r','win-x64','--self-contained','true','-p:PublishSingleFile=false','-p:DebugSymbols=false','-p:DebugType=None')
     & $dotnet publish src @common -o "$stage\core"
     if ($LASTEXITCODE -ne 0) { throw 'FDR Flow publish failed' }
-    & $dotnet publish host @common -o "$stage\host"
-    if ($LASTEXITCODE -ne 0) { throw 'Device host publish failed' }
+    $manifest=Join-Path $PSScriptRoot '../native/device-host/Cargo.toml'
+    if($Test){
+        & cargo test --release --locked --manifest-path $manifest
+        if($LASTEXITCODE){throw 'Native device host tests failed'}
+    }
+    & cargo build --release --locked --manifest-path $manifest
+    if($LASTEXITCODE){throw 'Native device host build failed'}
+    $meta=cargo metadata --format-version 1 --no-deps --locked --manifest-path $manifest | ConvertFrom-Json
+    . "$PSScriptRoot/../scripts/Version.ps1"
+    if($LASTEXITCODE -or $meta.packages[0].version -ne (Get-FlowVersion)){throw 'Native device host version mismatch'}
     foreach ($name in 'Devices','Runtime','UI','scripts') {
         New-Item -ItemType Directory -Path (Join-Path $destination $name) -Force | Out-Null
     }
@@ -58,34 +66,12 @@ try {
     foreach ($folder in 'Models','Rules','Effects','licenses') {
         Copy-Item -LiteralPath "$stage\core\$folder" -Destination $destination -Recurse
     }
-    foreach ($file in 'FDDeviceHost.dll','FDDeviceHost.runtimeconfig.json','FDDeviceHost.deps.json') {
-        Copy-Item -LiteralPath "$stage\host\$file" -Destination "$destination\Runtime"
-    }
     Copy-Item -LiteralPath $env:FlowNativeDll -Destination "$destination/Runtime/flow_rt.dll"
     if((Get-FileHash "$destination/Runtime/flow_rt.dll").Hash -ne (Get-FileHash $env:FlowNativeDll).Hash){throw 'Transport copy verification failed'}
-    # The host may acquire an additional dependency in a later SDK or NuGet update.
-    foreach($file in Get-ChildItem -LiteralPath "$stage\host" -File){
-        if($file.Name -eq 'FDDeviceHost.exe'){continue}
-        $shared=Join-Path "$destination\Runtime" $file.Name
-        if(!(Test-Path -LiteralPath $shared)){Copy-Item -LiteralPath $file.FullName -Destination $shared}
-        elseif((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $shared).Hash){
-            # WindowsDesktop supplies the WinForms forwarding facades instead of
-            # the smaller Core.App variants. Preserve the SDK-selected desktop copy.
-            $coreName=[Reflection.AssemblyName]::GetAssemblyName($shared)
-            $hostName=[Reflection.AssemblyName]::GetAssemblyName($file.FullName)
-            if($file.Name -in 'Microsoft.VisualBasic.dll','System.Drawing.dll' -and
-               $file.VersionInfo.FileVersion -eq (Get-Item $shared).VersionInfo.FileVersion -and
-               $coreName.Name -eq $hostName.Name -and $coreName.Version -ge $hostName.Version -and
-               [Convert]::ToHexString($coreName.GetPublicKeyToken()) -eq [Convert]::ToHexString($hostName.GetPublicKeyToken())){
-                Write-Output "WindowsDesktop facade selected: $($file.Name)"
-                continue
-            }
-            throw "Core and device host disagree on $($file.Name)"
-        }
-    }
-    # Both launchers use the same self-contained runtime. No extraction at startup.
+    # Only the audio engine requires the .NET runtime.
     [Microsoft.NET.HostModel.AppHost.HostWriter]::CreateAppHost($template.FullName,"$destination\FDR Flow.exe",'Runtime\FDR Flow.dll',$true,"$destination\Runtime\FDR Flow.dll",$false,$false,$null)
-    [Microsoft.NET.HostModel.AppHost.HostWriter]::CreateAppHost($template.FullName,"$destination\Devices\FDDeviceHost.exe",'..\Runtime\FDDeviceHost.dll',$true,"$destination\Runtime\FDDeviceHost.dll",$false,$false,$null)
+    Copy-Item -LiteralPath "$($meta.target_directory)/release/FDDeviceHost.exe" -Destination "$destination/Devices"
+    & "$PSScriptRoot/../scripts/Set-FlowIcon.ps1" -Exe "$destination/Devices/FDDeviceHost.exe" -Icon "$PSScriptRoot/../assets/fd.ico"
     foreach ($file in 'Stop-FDDeviceHost.ps1','Set-FDDevice.ps1') {
         Copy-Item -LiteralPath "scripts\$file" -Destination "$destination\scripts"
     }

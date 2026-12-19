@@ -9,12 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../src/FDMixer.csproj"/></ItemGroup>
-  <ItemGroup>
-    <Compile Include="../host/UsbImports.cs;../host/HostBridge.cs;../host/IUsbPort.cs;../host/NativeUsbPort.cs;../host/UsbPortFactory.cs"/>
-    <Compile Include="../host/UsbAudio.cs" Link="UsbAudio.cs"/>
-    <Compile Include="../host/WindowsDefaults.cs" Link="WindowsDefaults.cs"/>
-    <Compile Include="../host/EndpointSwitch.cs" Link="EndpointSwitch.cs"/>
-  </ItemGroup>
+  <!-- Reference adapters in legacy/ exercise 1.1 ABI compatibility only. -->
   <ItemGroup Condition="Exists('$(FlowNativeDll)')">
     <None Include="$(FlowNativeDll)" Link="flow_rt.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never"/>
   </ItemGroup>

@@ -278,3 +278,25 @@ fn discard_during_copy_and_resume() {
         assert!(consumer.join().unwrap() && valid);
     });
 }
+
+pub struct Mapping(pub(crate) Box<Owner>);
+impl Mapping {
+    pub fn open(name: &str) -> Option<Self> {
+        let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
+        if wide.len() != 46 {
+            return None;
+        }
+        let ptr = unsafe { flow_open(wide.as_ptr(), wide.len() as u32) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self(unsafe { Box::from_raw(ptr) }))
+        }
+    }
+    pub fn clear(&self, i: u32) {
+        flow_clear(&self.0, i)
+    }
+    pub fn refs(&self) -> u32 {
+        flow_refs(&self.0)
+    }
+}

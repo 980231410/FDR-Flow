@@ -22,6 +22,7 @@ pub struct Init {
 }
 pub struct Port {
     pub stop: Handle,
+    pub(crate) storage: crate::usb::pool::Switch,
     pub timeout: u32,
     pub info: Vec<u8>,
     pub desc: Vec<Vec<u8>>,
@@ -81,6 +82,7 @@ pub unsafe extern "C" fn flow_create(init: *const Init, port: *mut u32) -> *mut 
         *port = l.local_addr().ok()?.port() as u32;
         Some(Box::into_raw(Box::new(Port {
             stop: Handle::event().ok()?,
+            storage: crate::usb::pool::Switch::new(true).ok()?,
             timeout: i.timeout,
             number: i.number,
             generation: i.generation,
@@ -153,5 +155,67 @@ pub extern "C" fn flow_stop(p: &Port) {
 pub unsafe extern "C" fn flow_destroy(p: *mut Port) {
     if !p.is_null() {
         drop(Box::from_raw(p))
+    }
+}
+
+// Safe, in-process API for the Windows host. The C ABI continues to serve the
+// engine's interoperability tests without requiring a second USB implementation.
+pub struct NativePort(Box<Port>);
+impl NativePort {
+    pub fn create(number: u32, generation: u64, info: &[u8]) -> Option<(Self, u16)> {
+        if info.len() > 4096 {
+            return None;
+        }
+        let init = Init {
+            size: std::mem::size_of::<Init>() as u32,
+            version: ABI,
+            number,
+            timeout: 310_000,
+            generation,
+            info: info.as_ptr(),
+            len: info.len() as u32,
+            direct: 1,
+        };
+        let mut tcp = 0;
+        let raw = unsafe { flow_create(&init, &mut tcp) };
+        if raw.is_null() {
+            return None;
+        }
+        let mut port = unsafe { Box::from_raw(raw) };
+        port.storage = crate::usb::pool::Switch::new(false).ok()?;
+        Some((Self(port), tcp as u16))
+    }
+    pub fn run(&self) -> i32 {
+        unsafe extern "C" fn unused(
+            _: u64,
+            _: u64,
+            _: u32,
+            _: u32,
+            _: *mut u8,
+            _: u32,
+            _: u64,
+        ) -> i32 {
+            -1
+        }
+        unsafe { flow_run(&self.0, unused) }
+    }
+    pub fn stop(&self) {
+        flow_stop(&self.0)
+    }
+    pub fn stats(&self, reset: bool) -> [u64; 32] {
+        let mut out = [0; 32];
+        unsafe {
+            flow_stats(&self.0, out.as_mut_ptr(), 32, reset as u32);
+        }
+        out
+    }
+    pub fn prepare(&self, enabled: bool) -> bool {
+        self.0.storage.request(enabled)
+    }
+    pub fn bind(&self, map: Option<&crate::pcm::bridge::Mapping>, epoch: u64) -> bool {
+        unsafe {
+            crate::pcm::bridge::flow_attach(&self.0, map.map_or(std::ptr::null(), |m| &*m.0), epoch)
+                == 0
+        }
     }
 }

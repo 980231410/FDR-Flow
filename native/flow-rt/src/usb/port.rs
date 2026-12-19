@@ -1,7 +1,7 @@
 use super::{
     clock::Clock,
     io::{accept, Priority},
-    pool::{Pool, LIMIT},
+    pool::{Storage, LIMIT},
     protocol::*,
 };
 use crate::abi::{Callback, Port};
@@ -60,15 +60,14 @@ pub fn serve(p: &Port, l: TcpListener, cb: Callback) -> io::Result<()> {
         config: 0,
         alt: 0,
     };
-    let mut pool = Pool::new();
+    let mut storage = Storage::new(p.storage.warm());
     let mut pending: VecDeque<Job> = VecDeque::with_capacity(LIMIT);
     let mut tx: VecDeque<Job> = VecDeque::with_capacity(LIMIT);
-    let mut buf = vec![0; MAX];
     let mut have = 0;
     let mut epoch = 0;
     let mut want = 48;
     let (mut s, w) = accept(l, p)?;
-    let _priority = Priority::enter(p);
+    let mut priority = storage.warm.then(|| Priority::enter(p));
     p.set(0, 1);
     let origin = super::clock::frame_origin();
     let start = Instant::now();
@@ -82,10 +81,27 @@ pub fn serve(p: &Port, l: TcpListener, cb: Callback) -> io::Result<()> {
     let watch = crate::diagnostics::Watch::enter(p);
     while !p.stopped() {
         watch.publish();
+        if p.storage.apply(
+            &mut storage,
+            have == 0 && pending.is_empty() && tx.is_empty(),
+        ) {
+            priority = storage.warm.then(|| Priority::enter(p));
+            if priority.is_none() {
+                p.set(17, 0);
+            }
+        }
+        let _keep_registered = &priority;
+        let Storage { pool, buf, .. } = &mut storage;
         let mut again = false;
         // A turn handles bounded bursts; no socket operation blocks another endpoint.
         for part in 0..16 {
             if have < want {
+                if want > buf.len() {
+                    if want > MAX {
+                        return Err(bad());
+                    }
+                    buf.resize(want, 0);
+                }
                 match s.read(&mut buf[have..want]) {
                     Ok(0) => return Err(UnexpectedEof.into()),
                     Ok(n) => {

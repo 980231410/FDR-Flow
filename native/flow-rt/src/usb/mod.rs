@@ -1,5 +1,5 @@
 mod clock;
 pub mod io;
-mod pool;
+pub(crate) mod pool;
 pub mod port;
 mod protocol;

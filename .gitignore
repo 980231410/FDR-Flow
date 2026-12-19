@@ -1,5 +1,6 @@
 /target/
 /native/flow-rt/target/
+/native/device-host/target/
 /dist/
 **/obj/
 **/bin/

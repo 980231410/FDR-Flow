@@ -6,7 +6,7 @@
 
 - `FDR Flow.exe` 是入口。它读取配置，创建托盘图标，启动同一发布目录下的 `UI\FlowUI.exe --host`。界面握手就绪后核心才启动音频和设备线程。
 - 开启“关闭时最小化到托盘”后，关闭窗口会结束界面进程，混音和路由继续。双击托盘图标会重新启动界面并发送当前状态。关闭该选项后，关闭窗口会退出整个软件。
-- `Devices\FDDeviceHost.exe` 维护 8 个虚拟扬声器和 5 个虚拟麦克风。它与主程序共用同一份 `Runtime`，仅在当前 Windows 登录会话中工作。
+- `Devices\FDDeviceHost.exe` 维护 8 个虚拟扬声器和 5 个虚拟麦克风。宿主由 Rust 独立编译，仅在当前 Windows 登录会话中工作。它通过控制管道与主程序通信，退出混音时释放 PCM 映射和设备通知。
 - 正常退出时，控制线程先恢复应用输出偏好，随后释放 USB/IP 音频连接。设备宿主恢复默认输入，将普通默认输出设为当前物理监听设备并禁用虚拟端点。监听离线或连接异常中断时按原恢复逻辑处理。原设备离线、驱动繁忙或应用锁定输出时，恢复可能延迟或失败。
 - “快速启动”开启时，宿主在退出后保留禁用状态的 USB/IP 连接。关闭该选项后，宿主释放连接并退出，Windows 会把这些设备视为已断开。两种情况都不执行卸载或删除端点注册信息。
 
@@ -44,7 +44,10 @@ dotnet run --project tests -c Release -- --ipc
 在 `engine` 目录中，先为测试程序准备宿主。下面的硬件命令按需要单独执行。
 
 ```powershell
-dotnet publish host -c Release -r win-x64 --self-contained false -o '.\tests\bin\Release\net10.0-windows\win-x64\Devices'
+cargo build --release --locked --manifest-path ../native/device-host/Cargo.toml
+$target = (cargo metadata --format-version 1 --no-deps --locked --manifest-path ../native/device-host/Cargo.toml | ConvertFrom-Json).target_directory
+$devices = New-Item -ItemType Directory -Force -Path '.\tests\bin\Release\net10.0-windows\win-x64\Devices'
+Copy-Item -LiteralPath "$target\release\FDDeviceHost.exe" -Destination $devices.FullName
 dotnet run --project tests -c Release -- --all-ports
 dotnet run --project tests -c Release -- --reopen
 dotnet run --project tests -c Release -- --fast-start

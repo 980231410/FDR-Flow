@@ -34,6 +34,9 @@ WelcomeLabel2=安装程序将为当前用户安装 FDR Flow，并准备 8 个虚
 FinishedLabel=FDR Flow 已安装。打开软件后将按混音页面的通道与混音设置启用设备。
 
 [InstallDelete]
+Type: files; Name: "{app}\Runtime\FDDeviceHost.dll"
+Type: files; Name: "{app}\Runtime\FDDeviceHost.deps.json"
+Type: files; Name: "{app}\Runtime\FDDeviceHost.runtimeconfig.json"
 Type: files; Name: "{app}\Models\fastenhancer_t_48k.onnx"
 Type: files; Name: "{app}\licenses\FastEnhancer.txt"
 

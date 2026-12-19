@@ -57,17 +57,23 @@ impl Handle {
 pub struct Priority(H);
 impl Priority {
     pub fn enter(p: &Port) -> Self {
-        Self::register(|tid,task|{p.set(16,tid);p.set(17,task)})
+        Self::register(|tid, task| {
+            p.set(16, tid);
+            p.set(17, task)
+        })
     }
-    pub fn register(report:impl Fn(u64,u64)) -> Self {
+    pub fn register(report: impl Fn(u64, u64)) -> Self {
         unsafe {
-            let tid=GetCurrentThreadId() as u64;
-            report(tid,0);
+            let tid = GetCurrentThreadId() as u64;
+            report(tid, 0);
             for (i, name) in ["Pro Audio", "Audio"].iter().enumerate() {
-                let task: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                let mut task = [0u16; 10];
+                for (dst, src) in task.iter_mut().zip(name.encode_utf16()) {
+                    *dst = src;
+                }
                 let h = AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut 0);
                 if h != 0 {
-                    report(tid,1+i as u64);
+                    report(tid, 1 + i as u64);
                     return Self(h);
                 }
             }
@@ -113,7 +119,7 @@ impl Wake {
         Ok(())
     }
     pub fn wait(&self, s: &impl AsRawSocket, p: &Port, us: Option<u64>) -> io::Result<()> {
-        let handles = [p.stop.0, self.net.0, self.timer.0];
+        let handles = [p.stop.0, self.net.0, p.storage.event.0, self.timer.0];
         unsafe {
             if let Some(t) = us {
                 let due = -((t.clamp(1, 310_000_000) * 10) as i64);
@@ -122,7 +128,7 @@ impl Wake {
                 }
             }
             match WaitForMultipleObjects(
-                if us.is_some() { 3 } else { 2 },
+                if us.is_some() { 4 } else { 3 },
                 handles.as_ptr(),
                 0,
                 u32::MAX,
@@ -137,7 +143,7 @@ impl Wake {
                     }
                     Ok(())
                 }
-                2 => Ok(()),
+                2 | 3 => Ok(()),
                 _ => Err(io::Error::last_os_error()),
             }
         }

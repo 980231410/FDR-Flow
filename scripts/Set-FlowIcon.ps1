@@ -60,7 +60,8 @@ public static class FlowIconResource {
 }
 . "$PSScriptRoot/Version.ps1"
 $dir=(New-Item -ItemType Directory -Force "$FlowRoot/.work").FullName
-$attrs=New-FlowAttributes $dir (Get-FlowVersion) 'FlowUI'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:library "/out:$dir\FlowUI.version.dll" $attrs
+$title=[IO.Path]::GetFileNameWithoutExtension($Exe)
+$attrs=New-FlowAttributes $dir (Get-FlowVersion) $title
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:library "/out:$dir\$title.version.dll" $attrs
 if($LASTEXITCODE){throw 'UI version resource failed'}
-[FlowIconResource]::Embed((Resolve-Path -LiteralPath $Exe).Path,(Resolve-Path -LiteralPath $Icon).Path,"$dir\FlowUI.version.dll")
+[FlowIconResource]::Embed((Resolve-Path -LiteralPath $Exe).Path,(Resolve-Path -LiteralPath $Icon).Path,"$dir\$title.version.dll")

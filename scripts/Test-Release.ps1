@@ -72,7 +72,11 @@ try{
         & "$PSScriptRoot/Build-Transport.ps1" -Test
         if((Get-FileHash $env:FlowNativeDll).Hash -ne (Get-FileHash "$package/Runtime/flow_rt.dll").Hash){throw 'Unexpected transport binary'}
     }
-    Invoke-Check host 'compile device host' {dotnet build engine/host -c Release;if($LASTEXITCODE){throw 'host build'}}
+    Invoke-Check host 'native device host tests' {
+        cargo test --locked --release --manifest-path native/device-host/Cargo.toml
+        if($LASTEXITCODE){throw 'native host tests'}
+        if(Get-ChildItem "$package/Runtime" -Filter 'FDDeviceHost*'){throw 'unexpected managed host'}
+    }
     Invoke-Check engine '01-29 simulated routes, effects, telemetry, profiles, drivers, cleanup, logs' {
         $env:FDR_PATCH_BENCH='1'
         dotnet run --project engine/tests -c Release

@@ -31,7 +31,8 @@ foreach($name in $programs.Keys){
     $procs=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($path))|Where-Object {$_.Path -eq $path})
     if($procs.Count -ne 1){throw "Wrong running package or host: $path"}
     $ids[$name]=$procs[0].Id
-    $hashes[$name]=(Get-FileHash -LiteralPath ([IO.Path]::Combine($root,'Runtime',[IO.Path]::ChangeExtension([IO.Path]::GetFileName($path),'dll')))).Hash
+    $binary=if($name -eq 'core'){"$root/Runtime/FDR Flow.dll"}elseif(Test-Path -LiteralPath "$root/Runtime/FDDeviceHost.dll"){"$root/Runtime/FDDeviceHost.dll"}else{$path}
+    $hashes[$name]=(Get-FileHash -LiteralPath $binary).Hash
 }
 $devices=foreach($flow in 'Render','Capture'){
     $prefix=if($flow -eq 'Render'){'{0.0.0.00000000}.'}else{'{0.0.1.00000000}.'}
