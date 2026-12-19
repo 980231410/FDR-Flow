@@ -154,7 +154,7 @@ internal sealed class MainWindow : Form
             Hide();
             if(!preview)_=Desktop.ServeAsync(this,stop.Token);
             if(!trayOnly)BringUp();
-            else if(!preview && await Driver(false)&&!quitting){engine=new Engine(state);timer.Interval=1000;timer.Start();}
+            else if(!preview && await Driver(false)&&!quitting){engine=new Engine(state){ProjectCards=false};timer.Interval=1000;timer.Start();}
         };
         timer.Tick+=(_,_)=>{
             if(!preview&&tray!=null&&engine!=null&&Environment.TickCount64>=nextPulse)
@@ -257,6 +257,7 @@ internal sealed class MainWindow : Form
             if(quitting)return;
             if(!preview){timer.Interval=1000;timer.Start();}
             session=null;
+            if(engine!=null)engine.ProjectCards=false;
             ui.Dispose();
             if(preview || !ui.Ready || (ui.Closing&&!state.CloseToTray))
             {
@@ -293,6 +294,7 @@ internal sealed class MainWindow : Form
             {
                 case "ready":
                     if(!preview)engine??=new Engine(state);
+                    if(engine!=null)engine.ProjectCards=true;
                     ui.Ready=true;
                     lastSequence=0;
                     ui.Send(new {state,preview,revision,scripts=scriptRevision,saved=Interlocked.Read(ref writer.Saved),warning=preview?"":StateStore.Warning,telemetryVersion=1,patchVersion=1,autoStart=!preview && LoginStartup.Enabled()});
@@ -308,6 +310,7 @@ internal sealed class MainWindow : Form
                 case "display":
                     bool restore=!ui.Visible;
                     ui.Visible=message.GetProperty("visible").GetBoolean();
+                    if(engine!=null)engine.ProjectCards=ui.Visible;
                     ui.Peaks=ui.Visible&&message.GetProperty("peaks").GetBoolean();
                     if(ui.Peaks)Array.Fill(peaks,-1f);
                     if(restore&&ui.Visible){lastLevels=null;lastDevices=null;Pulse(true);}
@@ -379,12 +382,33 @@ internal sealed class MainWindow : Form
         }
         catch(Exception e) { ui.Send(new {state,revision,scripts=scriptRevision,warning=e.Message}); }
     }
+    // Accessed only on the desktop synchronization context. No process
+    // handles or preferences are cached with the static inventory.
+    Task<AppInfo[]>? scanning;
+    AppInfo[]? installed;
+    long nextScan,inventoryRequest;
     async void LoadApps(UiSession ui)
     {
         try
         {
-            AppInfo[] inventory=preview?[]:await Task.Run(AppInventory.Scan);
-            if(session==ui&&!ui.Closing)ui.Send(new {inventory=inventory.Select(x=>x with {Prediction=state.Route(x.Exe,hint:x.Hint,predict:true).Target})});
+            long request=++inventoryRequest;
+            void Send(AppInfo[] apps){
+                if(request==inventoryRequest&&session==ui&&!ui.Closing)
+                    ui.Send(new {inventory=apps.Select(x=>x with {Prediction=state.Route(x.Exe,hint:x.Hint,predict:true).Target}).ToArray()});
+            }
+            if(preview){Send([]);return;}
+            if(installed!=null){
+                Send(installed);
+                if(Environment.TickCount64<nextScan)return;
+            }
+            var task=scanning??=Task.Run(AppInventory.Scan);
+            try {
+                var apps=await task;
+                if(request!=inventoryRequest)return;
+                installed=apps;
+                nextScan=Environment.TickCount64+60000;
+                Send(apps);
+            } finally {if(scanning==task)scanning=null;}
         }
         catch(Exception ex){if(session==ui)ui.Send(new {warning=ex.Message});}
     }
@@ -404,7 +428,7 @@ internal sealed class MainWindow : Form
     {
 
         var ui=session;
-        if(ui==null || (!force && !ui.CanRefresh))return;
+        if(ui==null || (!force && (!ui.Visible||!ui.CanRefresh)))return;
         if(preview)
         {
             ui.Send(new {scan=new {devices=Array.Empty<Device>(),apps=Array.Empty<AppCard>(),ports=Array.Empty<PortStatus>()},error=""});

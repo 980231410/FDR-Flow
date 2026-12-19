@@ -9,8 +9,7 @@ namespace FDMixer;
 // Windows 11 application preferences, render flow only. Never changes session gains.
 internal sealed class PlaybackPolicy : IDisposable
 {
-    internal const string Prefix=@"\\?\SWD#MMDEVAPI#";
-    internal const string Suffix="#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+    internal const string Prefix=WindowsPlaybackRoutes.Prefix, Suffix=WindowsPlaybackRoutes.Suffix;
     readonly IPlaybackRoutes routes;
     internal PlaybackPolicy(IPlaybackRoutes? api=null)=>routes=api??new WindowsPlaybackRoutes();
     public void Dispose()=>routes.Dispose();
@@ -126,6 +125,21 @@ internal sealed class PlaybackPolicy : IDisposable
     List<Change>? changes;
     readonly Dictionary<(string,int),string> external=[];
     readonly Dictionary<uint,(string Endpoint,long Time,long Last)> attempts=[];
+    readonly Dictionary<string,string> hints=new(StringComparer.OrdinalIgnoreCase);
+    internal static Session PausedSession(string path,string? appId,string hint)=>
+        new(0,Path.GetFileName(path),"",Hint:hint,SessionPath:path,ApplicationId:appId);
+
+    // Only resample suspected bypasses. Reconcile Windows preferences once confirmed.
+    internal bool CheckPending(Session[] apps,long now)
+    {
+        bool confirmed=false;
+        foreach(var (pid,a) in attempts.ToArray()){
+            var streams=apps.Where(x=>x.Pid==pid).ToArray();
+            confirmed|=RouteMismatch(pid,streams,a.Endpoint,now);
+        }
+        return confirmed;
+    }
+    internal bool HasPendingCheck=>attempts.Count!=0;
     readonly Dictionary<(string,int),(uint Pid,long Until)> settling=[];
     public bool Pending=>changes?.Count>0;
     void Save()
@@ -136,11 +150,11 @@ internal sealed class PlaybackPolicy : IDisposable
     }
     static bool Same(string? a,string? b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
     readonly Dictionary<string,uint> lastOwner=new(StringComparer.OrdinalIgnoreCase);
-    static string Key(string path,string? appId)=>path+"\0"+appId;
+    internal static string Key(string path,string? appId)=>string.IsNullOrEmpty(appId)?path+"\0":"\0"+appId;
     static string Key(Change c)=>Key(c.Path,c.AppId);
     // Process IDs aren't durable. Only consider instances of the same image and
     // package. Chromium utilities often reject policy calls with E_INVALIDARG.
-    uint[] LiveInstances(Change entry)
+    uint[] LiveInstances(Change entry,bool recovering=false)
     {
         var key=Key(entry);
         var ids=new List<uint>();
@@ -151,6 +165,21 @@ internal sealed class PlaybackPolicy : IDisposable
             uint pid=(uint)p.Id;
             if(pid==Environment.ProcessId||!Same(ProcessImage(pid),entry.Path)||!Same(Identity(pid),entry.AppId))continue;
             if(pid==preferred)ids.Insert(0,pid);else ids.Add(pid);
+        }
+        // Packaged helpers share the same endpoint preference. Restore through
+        // a surviving instance only when its exact AUMID and session match.
+        if(recovering && !string.IsNullOrEmpty(entry.AppId)){
+            if(Same(hostIdentity,entry.AppId))ids.Insert(0,(uint)Environment.ProcessId);
+            using var self=Process.GetCurrentProcess();
+            int session=self.SessionId;
+            foreach(var other in Process.GetProcesses())
+            using(other){
+                uint pid=(uint)other.Id;
+                if(ids.Contains(pid)||!Same(Identity(pid),entry.AppId))continue;
+                try {if(other.SessionId==session)ids.Add(pid);}
+                catch(InvalidOperationException){}
+                catch(System.ComponentModel.Win32Exception){}
+            }
         }
         return ids.ToArray();
     }
@@ -179,6 +208,9 @@ internal sealed class PlaybackPolicy : IDisposable
     }
 
     // Keep the on-disk recovery format compatible with 0.1.4.
+    // A disabled endpoint may temporarily read as an empty preference.
+    // Keep packaged-app records until the endpoint is observable again.
+    readonly HashSet<string> deferred=new(StringComparer.OrdinalIgnoreCase);
     public void Restore(List<string> errors)
     {
         changes??=File.Exists(journal)?JsonSerializer.Deserialize<List<Change>>(File.ReadAllText(journal))??[]:[];
@@ -188,13 +220,27 @@ internal sealed class PlaybackPolicy : IDisposable
         {
             try
             {
-                var ids=LiveInstances(group.First());
+                var ids=LiveInstances(group.First(),recovering:true);
                 if(ids.Length==0)
                 {
                     foreach(var c in group)RestoreClosed(c);
                     continue;
                 }
                 var app=group.First();
+                if(app.AppId!=null && routes is WindowsPlaybackRoutes){
+                    var prefs=ReadPair(ids);
+                    using var devices=new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                    bool unavailable=false;
+                    foreach(var item in group){
+                        if(item.Role is <0 or >1||prefs[item.Role]!=""||!item.Applied.StartsWith(Prefix)||!item.Applied.EndsWith(Suffix))continue;
+                        try {
+                            using var d=devices.GetDevice(item.Applied[Prefix.Length..^Suffix.Length]);
+                            unavailable|=d.State!=NAudio.CoreAudioApi.DeviceState.Active;
+                        }catch(Exception ex) when(ex is COMException or ArgumentException){ unavailable=true; }
+                    }
+                    if(unavailable){deferred.Add(group.Key);continue;}
+                }
+                deferred.Remove(group.Key);
                 if(Switch(app.Path,app.AppId,ids,null) is {} error)errors.Add(error);
             }
             catch(Exception ex){errors.Add(Failure(Path.GetFileName(group.First().Path),"恢复输出",ex));}
@@ -343,6 +389,15 @@ internal sealed class PlaybackPolicy : IDisposable
     {
         mismatches.Clear();
         if(exit||changes==null)Restore(errors);
+        else if(deferred.Count>0){
+            foreach(var group in changes.Where(c=>deferred.Contains(Key(c))).GroupBy(Key,StringComparer.OrdinalIgnoreCase).ToArray()){
+                if(!group.All(c=>scan.Devices.Any(d=>Same(Prefix+d.Id+Suffix,c.Applied))))continue;
+                var c=group.First();
+                var ids=LiveInstances(c,recovering:true);
+                if(ids.Length>0&&Switch(c.Path,c.AppId,ids,null) is {} issue)errors.Add(issue);
+                else deferred.Remove(group.Key);
+            }
+        }
         if(exit)return;
         long now=Environment.TickCount64;
         foreach(var key in settling.Where(x=>x.Value.Until<now).Select(x=>x.Key).ToArray())settling.Remove(key);
@@ -384,12 +439,14 @@ internal sealed class PlaybackPolicy : IDisposable
         foreach(var group in clients.GroupBy(c=>Key(c.Path,c.AppId),StringComparer.OrdinalIgnoreCase))
         {
             active.Add(group.Key);
+            deferred.Remove(group.Key);
             var streams=group.SelectMany(c=>c.Streams).ToArray();
             var ids=Candidates(streams);
             var app=streams.First(x=>x.Pid==ids[0]);
-            var client=group.First();
+            var client=group.First(c=>c.Pid==app.Pid);
             if(app.SessionPath!=null&&!Same(app.SessionPath,client.Path))continue;
             app=app with {SessionPath=client.Path,ApplicationId=client.AppId};
+            if(app.Hint.Length>0)hints[group.Key]=app.Hint;
             var endpoint=Destination(app);
             var failure=Switch(client.Path,client.AppId,ids,endpoint);
             if(failure!=null)
@@ -409,13 +466,18 @@ internal sealed class PlaybackPolicy : IDisposable
         // The last audio session may close while its application stays alive.
         foreach(var group in changes!.GroupBy(Key,StringComparer.OrdinalIgnoreCase).ToArray())
         {
-            if(active.Contains(group.Key))continue;
+            if(active.Contains(group.Key)||deferred.Contains(group.Key))continue;
             var c=group.First();
             var name=Path.GetFileName(c.Path);
-            var pausedOutput=Destination(new Session(0,name,""));
+            var pausedOutput=hostIdentity!=null&&Same(hostIdentity,c.AppId)?null:Destination(PausedSession(c.Path,c.AppId,hints.GetValueOrDefault(group.Key,"")));
             if(pausedOutput!=null&&group.All(x=>Same(Prefix+pausedOutput+Suffix,x.Applied)))continue;
             var ids=LiveInstances(c);
             if(ids.Length>0&&Switch(c.Path,c.AppId,ids,pausedOutput) is {} error)notices[name]=error;
+        }
+        if(hints.Count>0){
+            foreach(var c in changes!)active.Add(Key(c));
+            foreach(var key in hints.Keys)
+                if(!active.Contains(key))hints.Remove(key);
         }
         errors.AddRange(notices.Values);
     }

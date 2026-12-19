@@ -25,6 +25,8 @@ public sealed class SendLevel : Level
 
 public class Speaker : Level
 {
+    public bool Mirror { get; set; }
+    public string Alias { get; set; } = "";
     internal Speaker Copy()=>(Speaker)MemberwiseClone();
     public required string Id { get; set; }
     public bool Enabled { get; set; }
@@ -52,6 +54,7 @@ public class Speaker : Level
 
 public class Mix
 {
+    public string Alias { get; set; } = "";
     internal Mix Copy()=>(Mix)MemberwiseClone();
     public required string Id { get; set; }
     public bool Enabled { get; set; }
@@ -131,8 +134,12 @@ public class MixerState
         if(RuleEdits==null||AssignedAt==null)throw new InvalidDataException("应用规则无效");
         if (!Speakers.Select(s=>s.Id).SequenceEqual(Inputs) || !Mixes.Select(m=>m.Id).SequenceEqual(Outputs))
             throw new InvalidDataException("设备列表无效");
+        static string Clean(string? name)=>name is {Length:<=64} && !name.Any(char.IsControl) ? name.Trim() : "";
+        foreach(var m in Mixes)m.Alias=Clean(m.Alias);
         foreach (var s in Speakers)
         {
+            s.Alias=Clean(s.Alias);
+            s.Mirror &= s.Mic;
             s.Volume = Math.Clamp(s.Volume,0,100);
             s.DenoiseMode=Speaker.Mode(s.DenoiseMode);
             s.Strength = Math.Clamp(s.Strength,0,100);

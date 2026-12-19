@@ -45,6 +45,11 @@ internal static class LifecycleCheck
         Sync("B");Finish("offline");
         check(current[Role.Console]=="A"&&current[Role.Multimedia]=="A","offline monitor restores prior defaults");
 
+        check(PlaybackPolicy.Key("helper","pkg!app")==PlaybackPolicy.Key("main","pkg!app")&&
+              PlaybackPolicy.Key("helper",null)!=PlaybackPolicy.Key("main",null),"package helpers share a single playback policy");
+        check(AudioPolicy.IsOverride("Game",PlaybackPolicy.Prefix+"Game"+PlaybackPolicy.Suffix)&&
+              !AudioPolicy.IsOverride("Game","")&&!AudioPolicy.IsOverride("Game",PlaybackPolicy.Prefix+"Game2"+PlaybackPolicy.Suffix),
+              "per-process playback preferences excluded from system defaults");
         using var gate=new ManualResetEventSlim();
         using var started=new ManualResetEventSlim();
         using var abort=new CancellationTokenSource(TimeSpan.FromSeconds(4));

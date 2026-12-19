@@ -21,7 +21,35 @@ pub fn title(id: &str) -> String {
     }
     name
 }
+// Slint selection offsets are UTF-8 byte positions, including for reverse selections.
+pub fn without_selection(text: &str, a: i32, b: i32) -> String {
+    let mut draft = text.to_owned();
+    let range = a.min(b) as usize..a.max(b) as usize;
+    if text.get(range.clone()).is_some() {
+        draft.replace_range(range, "");
+    }
+    draft
+}
+
+// Horizontal distances are signed so the same cone works on either side.
+pub fn aims_at_menu(dx: f32, dy: f32, edge: f32, top: f32, bottom: f32) -> bool {
+    if edge == 0.0 { return false; }
+    let fraction = dx / edge;
+    (0.0..=1.0).contains(&fraction)
+        && dy >= (top - 10.0) * fraction - 3.0
+        && dy <= (bottom + 10.0) * fraction + 3.0
+}
+
+pub fn valid_name(input: &str) -> bool {
+    let name = input.trim();
+    !name.is_empty() && name.encode_utf16().count() <= 64 && !name.chars().any(char::is_control)
+}
+pub fn mix_label(row: &Value) -> String {
+    if !s(&row["alias"]).is_empty() { return s(&row["alias"]).into(); }
+    format!("{} Mix", title(s(&row["id"])))
+}
 pub fn label(row: &Value) -> String {
+    if !s(&row["alias"]).is_empty() { return s(&row["alias"]).into(); }
     if s(&row["id"]).starts_with("mic") && !s(&row["deviceName"]).is_empty() {
         s(&row["deviceName"]).into()
     } else {
@@ -134,7 +162,7 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value) {
             let id = s(&m["id"]);
             MixBus {
                 key: id.into(),
-                label: format!("{} Mix", title(id)).into(),
+                label: mix_label(m).into(),
                 tint: tint(id),
                 listening: state["listen"] == id,
             }
@@ -168,6 +196,7 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value) {
                 label: label(r).into(),
                 tint: tint(id),
                 mic: id.starts_with("mic"),
+                mirror: r["mirror"] == true,
                 volume: level(r),
                 mute: r["mute"] == true,
                 fx: r["fx"] == true,
@@ -250,10 +279,18 @@ pub fn choices(state: &Value, scan: &Value, kind: &str, key: &str) -> Vec<Choice
                 ));
             }
         }
-        "disable" | "disable-mix" => options.push(Choice {
-            danger: true,
-            ..entry("停用此通道", kind, key, "", false)
-        }),
+        "disable" | "disable-mix"  => {
+            let mix = kind == "disable-mix";
+            let group = if mix { list(&state["mixes"]) } else { channels };
+            if let Some(row) = group.iter().find(|r| r["id"] == key) {
+                let name = if mix { mix_label(row) } else { label(row) };
+                options.push(entry("重命名", if mix { "rename-mix" } else { "rename" },key,&name,false));
+                if !mix && key.starts_with("mic") {
+                    options.push(entry("切换物理麦克风", "choose-mic",key,"",false));
+                }
+                options.push(Choice { danger:true, ..entry("停用此通道",kind,key,"",false) });
+            }
+        }
         "add-mix" => {
             for bus in list(&state["mixes"])
                 .iter()
@@ -261,7 +298,7 @@ pub fn choices(state: &Value, scan: &Value, kind: &str, key: &str) -> Vec<Choice
             {
                 let id = s(&bus["id"]);
                 options.push(entry(
-                    &format!("{} Mix", title(id)),
+                    &mix_label(bus),
                     "enable-mix",
                     id,
                     "",
@@ -311,6 +348,7 @@ pub fn choices(state: &Value, scan: &Value, kind: &str, key: &str) -> Vec<Choice
         }
         _ => (),
     }
+    for opt in &mut options { opt.tint = tint(opt.key.as_str()); }
     options
 }
 fn row_mut<'a>(state: &'a mut Value, group: &str, id: &str) -> Option<&'a mut Value> {
@@ -321,6 +359,13 @@ fn row_mut<'a>(state: &'a mut Value, group: &str, id: &str) -> Option<&'a mut Va
 }
 pub fn apply(state: &mut Value, scan: &Value, cmd: &str, key: &str, extra: &str) {
     match cmd {
+        "rename" | "rename-mix" => {
+            let group = if cmd=="rename" { "speakers" } else { "mixes" };
+            let name = extra.trim();
+            if valid_name(name) {
+                if let Some(row) = row_mut(state,group,key) { row["alias"] = json!(name); }
+            }
+        }
         "monitor" => state["monitor"] = json!(key),
         "listen" => state["listen"] = json!(if state["listen"] == key { "off" } else { key }),
         "assign" => settings::assign(state, key, extra),
@@ -354,6 +399,7 @@ pub fn apply(state: &mut Value, scan: &Value, cmd: &str, key: &str, extra: &str)
                         r["enabled"] = json!(true);
                     }
                 }
+                "mirror" if key.starts_with("mic") => r["mirror"] = json!(r["mirror"] != true),
                 "fx" => r["fx"] = json!(r["fx"] != true),
                 "mute" => {
                     let target = if extra.is_empty() {
@@ -394,6 +440,42 @@ mod tests {
             "mixes":[{"id":"personal","enabled":true},{"id":"stream","enabled":true}],
             "ruleEdits":{},"assignedAt":{}
         })
+    }
+    #[test]
+    fn ime_replaces_only_selected_bytes() {
+        assert_eq!(without_selection("Media", 0, 5), "");
+        assert_eq!(without_selection("游戏 A", 6, 0), " A");
+        assert_eq!(without_selection("🎤直播间", 4, 10), "🎤间");
+        assert_eq!(without_selection("耳机", 1, 3), "耳机");
+        assert_eq!(without_selection("abc", 1, 1), "abc");
+    }
+    #[test]
+    fn submenu_prediction_allows_diagonal_travel_both_ways() {
+        assert!(aims_at_menu(50., 45., 100., -20., 120.));
+        assert!(aims_at_menu(-50., -45., -100., -120., 20.));
+        assert!(!aims_at_menu(-10., 0., 100., -20., 120.));
+        assert!(!aims_at_menu(10., 35., 100., -20., 120.));
+        assert!(!aims_at_menu(110., 30., 100., -20., 120.));
+    }
+    #[test]
+    fn aliases_stay_with_slots_and_do_not_change_sends() {
+        let mut data = state();
+        let scan = json!({"devices":[{"id":"usb","input":true,"name":"USB Mic"}]});
+        let sends = data["speakers"][0]["sends"].clone();
+        apply(&mut data, &scan, "rename", "game", " 游戏 ");
+        apply(&mut data, &scan, "rename-mix", "personal", "耳机");
+        apply(&mut data, &scan, "rename", "mic1", "桌面麦");
+        apply(&mut data, &scan, "mic", "mic1", "usb");
+        apply(&mut data, &scan, "mirror", "mic1", "");
+        assert_eq!(label(&data["speakers"][0]), "游戏");
+        assert_eq!(label(&data["speakers"][6]), "桌面麦");
+        assert_eq!(data["speakers"][6]["deviceName"], "USB Mic");
+        assert_eq!(data["speakers"][6]["mirror"], true);
+        assert_eq!(mix_label(&data["mixes"][0]), "耳机");
+        assert_eq!(data["speakers"][0]["sends"], sends);
+        assert_eq!(choices(&data,&scan,"disable","mic1")[1].cmd, "choose-mic");
+        assert_eq!(choices(&data,&scan,"disable-mix","personal").len(), 2);
+        assert!(!valid_name("   ") && !valid_name(&"麦".repeat(65)));
     }
     #[test]
     fn smart_switch_rejects_virtual_and_unavailable() {

@@ -84,6 +84,11 @@ internal sealed class PlaybackHistory
         var key=app.RuleKey;
         if(!recent.TryGetValue(key,out var old)||old.Last<=now)recent[key]=(app,now);
     }
+    public void Expire(long now)
+    {
+        foreach(var (key,entry) in recent)
+            if(now-entry.Last>=5000)recent.Remove(key);
+    }
     public AppCard[] Visible(MixerState state,long now,PlaybackPolicy? policy=null)
     {
         List<AppCard> result=[];

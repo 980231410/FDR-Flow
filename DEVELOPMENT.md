@@ -7,8 +7,8 @@
 从“源码”目录执行以下命令。输出目录必须为空或尚未创建，避免覆盖正在运行的程序。
 
 ```powershell
-pwsh -NoProfile -File .\scripts\Build.ps1 -Test -Setup -OutputDir '.\dist\FDR Flow 1.0.0-x64'
-pwsh -NoProfile -File .\scripts\Preview.ps1 -Package '.\dist\FDR Flow 1.0.0-x64' -Screenshots '.\target\preview'
+pwsh -NoProfile -File .\scripts\Build.ps1 -Test -Setup -OutputDir '.\dist\FDR Flow 1.1.0-x64'
+pwsh -NoProfile -File .\scripts\Preview.ps1 -Package '.\dist\FDR Flow 1.1.0-x64' -Screenshots '.\target\preview'
 ```
 
 `-Test` 运行 Rust 单元测试与引擎的离线测试。Preview 只启动独立的内存预览，通过该进程的窗口句柄操作并截图。不得将测试通过视为完成真实设备的听感、插拔、恢复与压力验证。硬件回归前提见 [引擎说明](engine/README.md)。
@@ -18,7 +18,7 @@ pwsh -NoProfile -File .\scripts\Preview.ps1 -Package '.\dist\FDR Flow 1.0.0-x64'
 - `src/main.rs` 在 Slint 事件循环处理状态和页面切换。专用线程只负责读引擎消息，拖动过程合并为约 16 ms 一次的配置提交。关闭时先提交最后一帧配置。
 - `src/mixer.rs` 与 `ui/mixer.slint` 处理路由矩阵、应用拖放、监听选择与物理麦克风。`settings.rs` 和 `settings.slint` 提供设备、优先级和规则编辑。`effects.rs` 和 `effects.slint` 处理 EQ 频响及参数编辑。`latency.rs` 根据实际输出路径生成延迟明细。
 - `engine/desktop` 以继承的标准输入输出连接子进程，不启动网络服务。消息是 UTF-8 单行 JSON。界面发出 ready 之后核心回传 state、scan、levels，配置通过 state 发送完整快照。控制消息与实时 PCM 数据分离。主程序退出时，界面收到 quit 或输入管道关闭便退出。
-- `engine/src` 沿用 WASAPI、应用路由、DSP 和恢复逻辑。`engine/host` 保留旧版设备标识，避免 Windows 枚举出另一组设备。此阶段没有更换音频算法、驱动或引入 OBS 组件。
+- `engine/src` 沿用 WASAPI、应用路由、DSP 和恢复逻辑。`engine/host` 保留旧版设备标识，避免 Windows 枚举出另一组设备。1.1.0 的 USB/IP 传输和 WASAPI 监听由 [原生模块](native/flow-rt/README.md) 实现，构建时会生成 `Runtime/flow_rt.dll`。
 - `vendor/i-slint-renderer-software` 从 Slint 1.15.1 同版本源码派生，通过 Cargo 的本地补丁启用。系统字体以共享数据和字形映射元数据保留，中文版优先使用 Microsoft YaHei UI。Swash 对包含汉字的字体禁用逐字网格拟合，按需绘制字形，复用 Slint 的 1 MiB 位图缓存。修改涉及 Cargo.toml、fonts.rs、fonts/systemfonts.rs、fonts/vectorfont.rs 和 lib.rs。升级 Slint 时需同步评估该补丁及中英文、不同字重和 DPI 的表现。依赖变动后在对应 Cargo 环境运行 `scripts/Notices.ps1` 刷新第三方许可清单。
 - 原版及其构建项目独立保留在同级 FD Mixer 的归档目录中。新版工程不引用原版源码或发行目录进行构建。
 
@@ -26,7 +26,7 @@ pwsh -NoProfile -File .\scripts\Preview.ps1 -Package '.\dist\FDR Flow 1.0.0-x64'
 
 发布前使用 Test-Release.ps1 验证安装包和暂存文件。
 
-使用 `pwsh -NoProfile -File .\scripts\Test-Controls.ps1 -Package '.\dist\FDR Flow 1.0.0-x64'` 可单独启动 Rust 界面并注入测试配置，不启动真实引擎。已验证推子、交叉格连接、切换监听、音效旁通、拖动应用到 Chat 和关闭窗口返回的消息。交互脚本按 1200 × 780 逻辑像素的初始窗口布局编写。
+使用 `pwsh -NoProfile -File .\scripts\Test-Controls.ps1 -Package '.\dist\FDR Flow 1.1.0-x64'` 可单独启动 Rust 界面并注入测试配置，不启动真实引擎。已验证推子、交叉格连接、切换监听、音效旁通、拖动应用到 Chat 和关闭窗口返回的消息。交互脚本按 1200 × 780 逻辑像素的初始窗口布局编写。
 
 界面进程在 100% 缩放、四路默认混音预览下的单次测量如下。测量时间为首次打开并绘制混音页后，尚未打开其他页面，不含音频核心及设备宿主。数值不能直接用于推断旧版 WebView2 或整机真实音频工作负载的内存差异。
 

@@ -36,8 +36,22 @@ internal static class AudioPolicy
         Dictionary<Role,string> result=[];
         foreach(var role in new[]{Role.Console,Role.Multimedia,Role.Communications})
             if(e.TryGetDefaultAudioEndpoint(flow,role,out var d))using(d)result[role]=d.ID;
+        // MMDeviceEnumerator may return a per-application override. Never use
+        // it as evidence for writing or restoring a machine-wide default.
+        if(flow==DataFlow.Render && result.Count>0){
+            using var routes=new WindowsPlaybackRoutes();
+            foreach(var role in new[]{Role.Console,Role.Multimedia}){
+                if(!result.TryGetValue(role,out var id))continue;
+                try {
+                    var value=routes.Read((uint)Environment.ProcessId,(int)role);
+                    if(IsOverride(id,value))result.Remove(role);
+                } catch(COMException){ /* older Windows without application policy */ }
+            }
+        }
         return result;
     }
+    internal static bool IsOverride(string id,string value)=>
+        string.Equals(value,WindowsPlaybackRoutes.Prefix+id+WindowsPlaybackRoutes.Suffix,StringComparison.OrdinalIgnoreCase);
     public static void SetDefault(string id,Role role)
     {
         var policy=Create();

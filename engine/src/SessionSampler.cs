@@ -12,7 +12,15 @@ internal sealed class SessionSampler(uint? onlyPid) : IDisposable
     MMDeviceEnumerator? enumerator;
     MMDeviceNotificationClient? notifications;
     int changed=1;
-    public bool Dirty=>Volatile.Read(ref changed)!=0;
+    long propertyRefresh;
+    void PropertyChanged(object? sender,EventArgs e)=>
+        Interlocked.CompareExchange(ref propertyRefresh,Environment.TickCount64+100,0);
+    public bool Dirty {
+        get {
+            long at=Volatile.Read(ref propertyRefresh);
+            return Volatile.Read(ref changed)!=0 || (at!=0 && Environment.TickCount64>=at);
+        }
+    }
     public int Interval=>notifications==null?400:3000;
     void Changed(object? sender,EventArgs e)=>Interlocked.Exchange(ref changed,1);
     internal static long Discoveries,Faults;
@@ -194,11 +202,12 @@ internal sealed class SessionSampler(uint? onlyPid) : IDisposable
                 notifications.DeviceAdded+=Changed;
                 notifications.DeviceRemoved+=Changed;
                 notifications.DefaultDeviceChanged+=Changed;
-                notifications.PropertyValueChanged+=Changed;
+                notifications.PropertyValueChanged+=PropertyChanged;
             }
             catch(Exception e) when(e is not OutOfMemoryException){notifications?.Dispose();notifications=null;}
         }
         bool refresh=Interlocked.Exchange(ref changed,0)!=0;
+        refresh|=Interlocked.Exchange(ref propertyRefresh,0)!=0;
         var devices=Snapshot.Scan().Devices;
         var ids=devices.Where(x=>!x.Input).Select(x=>x.Id).ToHashSet();
         foreach(var key in readers.Keys.Where(k=>!ids.Contains(k)).ToArray())
@@ -215,7 +224,7 @@ internal sealed class SessionSampler(uint? onlyPid) : IDisposable
         }
         return new(devices,Applications());
     }
-    public Session[] Applications()
+    public Session[] Applications(int freshnessMs=2000)
     {
         long now=Environment.TickCount64;
         if(lastSignal.Count>0)
@@ -223,7 +232,7 @@ internal sealed class SessionSampler(uint? onlyPid) : IDisposable
                 if(now-hit.Value>=350)lastSignal.Remove(hit.Key);
         // One process can keep an old session open alongside the new one.
         // Collapse duplicates only within an endpoint, never across readers.
-        return readers.Values.Where(r=>now-Interlocked.Read(ref r.Updated)<2000)
+        return readers.Values.Where(r=>now-Interlocked.Read(ref r.Updated)<freshnessMs)
             .SelectMany(r=>r.Apps)
             .Select(x=>lastSignal.ContainsKey((x.Pid,x.Device)) ? x with {Audible=true} : x).ToArray();
     }

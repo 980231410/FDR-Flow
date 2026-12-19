@@ -63,7 +63,7 @@ fn tab(row: &Value) -> FxTab {
     }
     FxTab {
         id: id.into(),
-        title: title.into(),
+        title: row["alias"].as_str().filter(|a| !a.is_empty()).unwrap_or(title).into(),
         tint: Color::from_argb_encoded(0xff000000u32 | rgb),
         icon: icon.into(),
     }

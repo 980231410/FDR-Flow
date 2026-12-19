@@ -479,6 +479,11 @@ fn bind(ui: &AppWindow, session: &Shared) {
     });
     let weak = ui.as_weak();
     let shared = session.clone();
+    ui.global::<MixerData>().on_without_selection(|text, a, b| {
+        mixer::without_selection(&text, a, b).into()
+    });
+    ui.global::<MixerData>().on_aims_at_menu(mixer::aims_at_menu);
+    ui.global::<MixerData>().on_valid_name(|name| mixer::valid_name(&name));
     ui.global::<MixerData>().on_action(move |cmd, key, extra| {
         let Some(ui) = weak.upgrade() else { return };
         let mut lock = shared.borrow_mut();
@@ -489,14 +494,17 @@ fn bind(ui: &AppWindow, session: &Shared) {
                 data.selected = key.into();
                 data.go(&ui, "effects", "");
             }
-            "menu" => ui
-                .global::<MixerData>()
-                .set_choices(ModelRc::new(VecModel::from(mixer::choices(
-                    &data.state,
-                    &data.scan,
-                    &key,
-                    &extra,
-                )))),
+            "menu" => {
+                let model = ui.global::<MixerData>();
+                let choices = mixer::choices(&data.state, &data.scan, &key, &extra);
+                let inputs = if choices.iter().any(|item| item.cmd == "choose-mic") {
+                    mixer::choices(&data.state, &data.scan, "mic", &extra)
+                } else {
+                    Vec::new()
+                };
+                model.set_mic_choices(ModelRc::new(VecModel::from(inputs)));
+                model.set_choices(ModelRc::new(VecModel::from(choices)));
+            }
             "commit" => data.save(),
             "noop" => (),
             _ => {

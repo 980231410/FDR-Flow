@@ -137,6 +137,17 @@ internal sealed class WindowsDefaults(DataFlow flow,string? folder=null)
         try
         {
             Load();
+            if(flow==DataFlow.Render && owned.Count!=0){
+                // Older builds could record a Flow speaker as the physical
+                // baseline. It can already be disabled when this host starts.
+                foreach(var pair in owned.ToArray()){
+                    try {
+                        using var device=devices.GetDevice(pair.Value.Original);
+                        if(device.DeviceFriendlyName.StartsWith("FD Mixer ",StringComparison.OrdinalIgnoreCase))
+                            Record(pair.Key,null);
+                    }catch(System.Runtime.InteropServices.COMException){ /* disconnected: retain the recovery entry */ }
+                }
+            }
             if(owned.Count!=0)Sync(devices,Snapshot.Scan().Devices,[],[],errors);
         }
         catch(Exception ex){errors.Add("恢复 Windows 默认设备 · "+ex.Message);}

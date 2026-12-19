@@ -27,6 +27,18 @@ internal static class EffectsCheck
         var times=processor.Process(block,reference,speaker);
         check(times.Web>0&&times.Denoise==0&&DeepFilter.Inferences==prior&&processor.DelayMs==0,"zero strength preserves high pass without inference");
 
+        var beforeRename=new MixerState();
+        var named=new MixerState();
+        named.Speakers[6].Alias=" 桌面麦 ";
+        named.Mixes[0].Alias="耳机";
+        named.Normalize();
+        check(Engine.Changes(beforeRename,named)==Engine.Change.Host,"rename only changes host layout");
+        check(EndpointHub.Name(6,named)=="桌面麦"&&EndpointHub.Name(8,named)=="耳机","mirror and mix track channel labels");
+        named.Speakers[6].Alias=named.Mixes[0].Alias="";
+        named.Speakers[6].Mirror=true;
+        check(Engine.Changes(beforeRename,named)==Engine.Change.Graph,"mirror toggle preserves endpoint layout");
+        named.Speakers[6].DeviceName="Headset";
+        check(EndpointHub.Name(6,named)=="Headset","unrenamed mirror follows physical name");
         var state=new MixerState();
         var s=state.Speakers[6];
         s.Device="test";s.DenoiseMode="quality";s.Sends["personal"]=new();
@@ -59,11 +71,13 @@ internal static class EffectsCheck
         check(DeepFilter.Inferences==prior&&!Mixer.HasNeural(state,graph),"no audible sends suspends processing");
         var mic=state.Speakers[6];mic.Device="fake";mic.Fx=mic.Echo=true;
         Wiring mirror=new([new(6,input)],[new(5,stream)],[]);
+        check(!mic.Mirror&&!Mixer.HasNeural(state,mirror),"mirror defaults off");
+        mic.Mirror=true;
         check(Mixer.HasNeural(state,mirror),"physical mic mirror keeps independent echo processing");
         mic.Mute=true;
         check(!Mixer.HasNeural(state,mirror),"muted mirror no longer schedules work");
 
-        using(var live=new Mixer(realtime:true))
+        using(var live=new Mixer(realtime:true,stagedWorkers:true))
         {
             var liveState=new MixerState();
             var channel=liveState.Speakers[6];
@@ -75,6 +89,7 @@ internal static class EffectsCheck
             bool Render(float[] samples)
             {
                 input.Write(samples);
+                live.SupplyLanes(liveState,graph);
                 live.PrepareNeural(liveState,graph);
                 Thread.Sleep(10);
                 live.Tick(liveState,graph);
@@ -91,6 +106,14 @@ internal static class EffectsCheck
             }
             int first=UntilSound();
             check(first>0,"realtime AI produces audio");
+            long prepared=NeuralLane.Prepared;
+            foreach(int frames in new[]{1,5,19}){
+                channel.Mute=true;
+                for(int j=0;j<frames;j++)if(Render(signal))throw new Exception("short mute leaked audio");
+                channel.Mute=false;
+                for(int j=0;j<6;j++)if(Render(silence))throw new Exception("old voice after resume");
+                check(UntilSound()>0&&NeuralLane.Prepared==prepared,"short mute reuses clean worker "+frames);
+            }
             channel.Mute=true;
             long submitted=NeuralLane.Submitted;
             bool leaked=false;

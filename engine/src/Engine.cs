@@ -5,7 +5,7 @@ namespace FDMixer;
 
 internal sealed class Engine : IDisposable
 {
-    readonly Mixer mixer=new(realtime:true);
+    readonly Mixer mixer=new(realtime:true,stagedWorkers:true);
     readonly PlaybackPolicy policy=new();
     readonly Thread audio, control;
     readonly Dictionary<string,AudioPort> ports=[];
@@ -45,6 +45,7 @@ internal sealed class Engine : IDisposable
     volatile MixerState state;
     public volatile Snapshot Snapshot=new([],[]);
     public volatile AppCard[] Cards=[];
+    public volatile bool ProjectCards=true;
     readonly EndpointHub hub;
     readonly uint? onlyPid;
     public PortStatus[] Endpoints=>hub.Status;
@@ -87,9 +88,12 @@ internal sealed class Engine : IDisposable
         for(int i=0;i<8;i++)
         {
             var x=a.Speakers[i];var y=b.Speakers[i];
+            if(x.Alias!=y.Alias)flags|=Change.Host;
+            if(x.Mirror!=y.Mirror)flags|=Change.Graph;
             if(x.Active!=y.Active||x.Device!=y.Device||x.DeviceName!=y.DeviceName)flags|=Change.Host|Change.Graph|Change.Policy;
             if(x.Sends.Count!=y.Sends.Count||x.Sends.Keys.Any(k=>!y.Sends.ContainsKey(k)))flags|=Change.Graph;
         }
+        for(int i=0;i<5;i++)if(a.Mixes[i].Alias!=b.Mixes[i].Alias)flags|=Change.Host;
         for(int i=0;i<5;i++)if(a.Mixes[i].Enabled!=b.Mixes[i].Enabled)flags|=Change.Graph|Change.Host;
         return flags;
     }
@@ -117,7 +121,7 @@ internal sealed class Engine : IDisposable
             bool live(int i)=>next.Speakers[i].Active&&old.Speakers[i].Device==next.Speakers[i].Device;
             var feeds=frame.Plan.Feeds.Where(f=>live(f.Row)&&(f.Row>=6||
                 next.Mixes.Any(m=>m.Enabled&&next.Speakers[f.Row].Sends.ContainsKey(m.Id)))).ToArray();
-            var outputs=frame.Plan.Outputs.Where(d=>d.Bus>=5?live(d.Bus+1):
+            var outputs=frame.Plan.Outputs.Where(d=>d.Bus>=5?live(d.Bus+1)&&next.Speakers[d.Bus+1].Mirror:
                 next.Mixes[d.Bus].Enabled&&feeds.Any(f=>next.Speakers[f.Row].Sends.ContainsKey(next.Mixes[d.Bus].Id))&&(!d.IsMonitor||
                 (next.Listen==old.Listen&&next.Monitor==old.Monitor&&next.Priority.SequenceEqual(old.Priority)))).ToArray();
             Publish(next,new(feeds,outputs,errors));
@@ -127,8 +131,7 @@ internal sealed class Engine : IDisposable
     }
     [DllImport("winmm")] static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm")] static extern uint timeEndPeriod(uint ms);
-    [DllImport("avrt.dll",CharSet=CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristics(string task,ref uint index);
-    [DllImport("avrt.dll")] static extern bool AvRevertMmThreadCharacteristics(IntPtr handle);
+    readonly RealtimeDiagnostics? renderTrace=RealtimeDiagnostics.Enabled?new():null;
     [DllImport("kernel32.dll",EntryPoint="CreateWaitableTimerExW")]static extern IntPtr CreateTimer(IntPtr sa,IntPtr name,uint flags,uint access);
     [DllImport("kernel32.dll")]static extern bool SetWaitableTimer(IntPtr timer,ref long due,int period,IntPtr fn,IntPtr arg,bool wake);
     int delayedTicks;
@@ -141,10 +144,7 @@ internal sealed class Engine : IDisposable
     {
         mixer.WarmRender();
         long step=Stopwatch.Frequency/100, next=Stopwatch.GetTimestamp();
-        uint taskIndex=0;
-        var task=AvSetMmThreadCharacteristics("Pro Audio",ref taskIndex);
-        if(task==0)task=AvSetMmThreadCharacteristics("Audio",ref taskIndex);
-        if(task==0)FlowLog.Core.Write("audio","mmcss-unavailable");
+        var task=AudioScheduling.Enter(FlowLog.Core,"dsp-thread");
         timeBeginPeriod(1);
         Frame? prepared=null;
         using var alarm=new AutoResetEvent(false);
@@ -168,42 +168,62 @@ internal sealed class Engine : IDisposable
                 var plan=current.Plan;
                 if(prepared==null && Mixer.HasNeural(snapshot,plan))
                 {
-                    long lead=next-step/2;
+                    int leadMs=Mixer.LeadMs(snapshot,plan);
+                    long lead=next-step*leadMs/10;
                     if(now<lead){WaitUntil(lead);continue;}
                     mixer.Transition(plan);
-                    mixer.PrepareNeural(snapshot,plan);
+                    long prep=Stopwatch.GetTimestamp();
+                    mixer.neuralLead=leadMs;
+                    mixer.PrepareNeural(snapshot,plan,next);
+                    AudioTiming.Preparation.Add(Stopwatch.GetTimestamp()-prep);
                     prepared=current;
                     now=Stopwatch.GetTimestamp();
                 }
                 if(now<next) {WaitUntil(next); continue;}
                 if(now-next>=step)Interlocked.Increment(ref delayedTicks);
+                long planned=next;
                 Peak(ref peakWake,now-next);
                 AudioTiming.Wake.Add(now-next);
                 // Bounded catch-up only with queued source data, output headroom
-                // and no outstanding neural work. Never replay a prior frame.
+                // and independent reads. An overdue microphone cannot veto other rows.
                 if(now-next>=step){
                     bool enough=false,room=true;
-                    foreach(var f in plan.Feeds)enough|=f.Buffer.BufferedMs>=30;
+                    foreach(var f in plan.Feeds)enough|=f.Buffer.BufferedMs>=30&&Mixer.Needed(snapshot,plan,f.Row);
                     foreach(var d in plan.Outputs)if(d.IsMonitor&&d.Buffer.BufferedMs>=40)room=false;
-                    if(catchup<2&&now-next<4*step&&enough&&room&&!Mixer.HasNeural(snapshot,plan)){
+                    if(catchup<2&&now-next<4*step&&enough&&room){
                         next+=step;catchup++;
                     }else{next=now+step;catchup=0;}
                 }else{next+=step;catchup=0;}
                 prepared=null;
                 mixer.Transition(plan);
                 mixer.Tick(snapshot,plan);
-                Peak(ref peakWork,Stopwatch.GetTimestamp()-now);
+                long finished=Stopwatch.GetTimestamp();
+                Peak(ref peakWork,finished-now);
+                renderTrace?.Push(now-planned,planned,now,finished,current.Version);
                 Interlocked.Exchange(ref rendered,current.Version);
             }
         }
         finally {
-            if(task!=IntPtr.Zero)AvRevertMmThreadCharacteristics(task);
+            AudioScheduling.Leave(task);
             timeEndPeriod(1);
             mixer.Dispose();
         }
     }
     // Control thread only. Reading counters must never hold a FIFO lock during I/O.
+    long lastExpired,lastBusy,lastCancelled;
     void Health(){
+        mixer.ReportBlocks();
+        if(RealtimeDiagnostics.Enabled){
+            long wall=Interlocked.Exchange(ref NeuralLane.WorkMax,0);
+            if(wall>0)FlowLog.Core.Write("audio","voice",$"workUs={wall} dispatchUs={Interlocked.Exchange(ref NeuralLane.DispatchMax,0)} cpuUs={Interlocked.Exchange(ref NeuralLane.CpuMax,0)} shortBudget={Interlocked.Exchange(ref NeuralLane.ShortBudget,0)} streak={Interlocked.Exchange(ref NeuralLane.StreakMax,0)} queued={Interlocked.Exchange(ref NeuralLane.Queued,0)}");
+        }
+        long expired=Interlocked.Read(ref NeuralLane.Expired),busy=Interlocked.Read(ref NeuralLane.Busy),cancel=Interlocked.Read(ref NeuralLane.Cancelled);
+        if(expired!=lastExpired||busy!=lastBusy||cancel!=lastCancelled){
+            FlowLog.Core.Write("audio","lane",$"expired={expired-lastExpired} busy={busy-lastBusy} cancelled={cancel-lastCancelled}");
+            lastExpired=expired;lastBusy=busy;lastCancelled=cancel;
+        }
+        renderTrace?.Report(FlowLog.Core,"dsp-clock",0,frame.Version);
+        foreach(var port in ports.Values)port.ReportSchedule();
         long wakeUs=Interlocked.Exchange(ref peakWake,0)*1000000/Stopwatch.Frequency;
         long workUs=Interlocked.Exchange(ref peakWork,0)*1000000/Stopwatch.Frequency;
         if(wakeUs>=5000||workUs>=5000)FlowLog.Core.Write("audio","dsp",$"wakeUs={wakeUs} workUs={workUs}");
@@ -215,12 +235,15 @@ internal sealed class Engine : IDisposable
             if(!d.IsMonitor||d.Buffer is not AudioRing r)continue;
             long late=Interlocked.Exchange(ref r.CallbackLate,0),missing=Interlocked.Exchange(ref r.MissingSamples,0);
             long gap=Interlocked.Exchange(ref r.CallbackGapMs,0);
-            if(late+missing!=0)FlowLog.Core.Write("audio","monitor",$"late={late} missingSamples={missing} queuedMs={r.BufferedMs} reserveMs={r.ReserveMs} playbackMs={r.PlaybackMs} droppedTotal={r.DroppedSamples} callbackGapMs={gap} paddingSamples={r.PaddingSamples}");
+            var q=r.Reserve;
+            bool adjusted=r.ReportedChange!=q.ChangedAt&&q.Previous!=0;
+            r.ReportedChange=q.ChangedAt;
+            if(adjusted||late+missing!=0)FlowLog.Core.Write("audio","monitor",$"late={late} missingSamples={missing} queuedMs={r.BufferedMs} reserveMs={r.ReserveMs} playbackMs={r.PlaybackMs} droppedTotal={r.DroppedSamples} callbackGapMs={gap} paddingSamples={r.PaddingSamples} priorMs={q.Previous} cause={q.Reason} changedAt={q.ChangedAt} phase={q.Phase} slewFrames={q.SlewFrames} recoveryFrames={q.RecoveryFrames}");
         }
     }
     void Manage()
     {
-        long rescan=0,nextCards=0,watchdog=0,report=Environment.TickCount64+1000;
+        long rescan=0,nextCards=0,watchdog=0,checkRoute=0,report=Environment.TickCount64+1000;
         PortStatus[]? synced=null;
         using var sampler=new SessionSampler(onlyPid);
         MixerState? previous=null;
@@ -234,6 +257,7 @@ internal sealed class Engine : IDisposable
                     if(Environment.TickCount64>=report){
                         report=Environment.TickCount64+1000;
                         Health();
+                        if(!ProjectCards)sampler.History.Expire(Environment.TickCount64);
                         int missed=Interlocked.Exchange(ref delayedTicks,0);
                         if(missed>0)FlowLog.Core.Write("render","late","ticks="+missed);
                     }
@@ -264,6 +288,10 @@ internal sealed class Engine : IDisposable
                         route|=routingErrors.Length!=0||initialRouteDeadline>now-400;
                     }
                     sampler.Sample();
+                    if(!route && policy.HasPendingCheck && now>=checkRoute){
+                        checkRoute=now+400;
+                        route=policy.CheckPending(sampler.Applications(500),now);
+                    }
                     if(update || route || now>=nextCards)
                     {
                         var apps=sampler.Applications();
@@ -271,8 +299,10 @@ internal sealed class Engine : IDisposable
                             Snapshot=Snapshot with {Apps=apps};
                             route=true;
                         }
-                        var visible=sampler.History.Visible(current,now,policy);
-                        if(!Cards.SequenceEqual(visible))Cards=visible;
+                        if(ProjectCards){
+                            var visible=sampler.History.Visible(current,now,policy);
+                            if(!Cards.SequenceEqual(visible))Cards=visible;
+                        }else Cards=[];
                         nextCards=now+75;
                     }
                     if(route)Reconcile(current,Snapshot);
@@ -285,6 +315,8 @@ internal sealed class Engine : IDisposable
                         if(errors.Length!=0)FlowLog.Core.Write("routing","failed",string.Join(" / ",errors));
                         else if(hadErrors)FlowLog.Core.Write("routing","recovered");
                     }
+                    var activeFrame=frame;
+                    mixer.SupplyLanes(activeFrame.State,activeFrame.Plan);
                     previous=s;
                 }
                 catch(Exception e){errors=[e.GetBaseException().Message];}
@@ -302,6 +334,7 @@ internal sealed class Engine : IDisposable
                 }
             }
             catch(Exception e){shutdownErrors.Add("恢复应用输出 · "+e.Message);}
+            mixer.CancelStaged();
             stopAudio=true;
             policy.Dispose();
             foreach(var item in opening.Values) _=ReleaseWhenReady(item.Task);
@@ -309,24 +342,14 @@ internal sealed class Engine : IDisposable
     }
     // A device can remain enumerated while its driver blocks inside GetMixFormat.
     // Never wait for a driver on the session sampler thread or queue repeated opens for it.
-    async Task<AudioPort> OpenAsync(string key,int target,bool retryLow,int mode)
+    readonly Dictionary<string,long> monitorCooldown=new();
+    async Task<AudioPort> OpenAsync(string key,int target,int mode)
     {
         try
         {
             return await Task.Run(()=>{
-                AudioPort port;
-                try
-                {
-                    port=openPort!=null ? openPort(key) :
-                        AudioPort.Open(key,target!=0?target:Math.Abs(mode),retryLow,mode<0);
-                }
-                catch(Exception ex) when(openPort==null&&key[0]=='p'&&mode<0&&(target==5||target==0)&&
-                    ex is COMException or ArgumentException or InvalidOperationException)
-                {
-                    // A rejected low-latency request must not strand the monitor.
-                    // Standard shared mode keeps the device floor until reconnect.
-                    port=AudioPort.Open(key,10,false,true);
-                }
+                var port=openPort!=null ? openPort(key) :
+                    AudioPort.Open(key,target!=0?target:Math.Abs(mode),mode<0);
                 port.RequestMode=mode;
                 return port;
             }).ConfigureAwait(false);
@@ -361,20 +384,22 @@ internal sealed class Engine : IDisposable
         HashSet<string> needed=[];
         List<string> errors=[];
         errors.AddRange(Endpoints.Where(x=>x.Error!="").Select(x=>x.Name+" · "+x.Error));
-        AudioRing? Get(string key,string label)
+        ISampleBuffer? Get(string key,string label)
         {
             if(!needed.Add(key)) {errors.Add(label+" · 端点重复");return null;}
             try
             {
                 int mode=key[0] switch {'m'=>buffers.Capture.Mode(10),'p'=>buffers.PlaybackMode,_=>0};
                 int target=0;
-                bool retryLow=false;
-                if(ports.TryGetValue(key,out var old) && (old.Stopped||old.RequestedRestart!=0||old.RequestMode!=mode))
+                if(ports.TryGetValue(key,out var old) && (old.Stopped||old.RequestedRestart!=0||(old.RequestMode!=mode && !(key[0]=='p'&&old.TryPlaybackMode(mode)))))
                 {
+                    if(old.NativeError is <0 and var hr){
+                        monitorCooldown[key]=Environment.TickCount64+1000;
+                        FlowLog.Core.Write("audio","monitor",$"stopped=0x{(uint)hr:X8} cooldown={monitorCooldown.GetValueOrDefault(key)}");
+                    }
                     if(old.RequestMode==mode && mode<0)
                     {
                         target=old.RequestedRestart;
-                        retryLow=old.CanRetryLow;
                     }
                     ports.Remove(key);
                     Retire(old);
@@ -383,7 +408,11 @@ internal sealed class Engine : IDisposable
                 {
                     if(!opening.TryGetValue(key,out var pending))
                     {
-                        opening[key]=(OpenAsync(key,target,retryLow,mode),Environment.TickCount64);
+                        if(monitorCooldown.TryGetValue(key,out var until)){
+                            if(Environment.TickCount64<until){errors.Add(label+" · 等待重试原生 WASAPI");return null;}
+                            monitorCooldown.Remove(key);
+                        }
+                        opening[key]=(OpenAsync(key,target,mode),Environment.TickCount64);
                         return null;
                     }
                     if(!pending.Task.IsCompleted)
@@ -393,6 +422,7 @@ internal sealed class Engine : IDisposable
                         return null;
                     }
                     opening.Remove(key);
+                    if(key[0]=='p'&&pending.Task.IsFaulted)monitorCooldown[key]=Environment.TickCount64+2000;
                     ports[key]=p=pending.Task.GetAwaiter().GetResult();
                 }
                 if(p.RequestMode!=mode)
@@ -419,7 +449,7 @@ internal sealed class Engine : IDisposable
             bool wanted=false;
             for(int j=0;j<5;j++)
                 if(s.Mixes[j].Enabled && speaker.Sends.ContainsKey(s.Mixes[j].Id)) live[j]=wanted=true;
-            if(!wanted && !(speaker.Mic && speaker.Endpoint!="")) continue;
+            if(!wanted && !(speaker.Mic && speaker.Mirror && speaker.Endpoint!="")) continue;
 
             if(speaker.Mic)
             {
@@ -428,7 +458,7 @@ internal sealed class Engine : IDisposable
                     if(Get("m:"+speaker.Device,speaker.DeviceName) is {} mic) feeds.Add(new(i,mic));
                 }
                 else errors.Add(speaker.DeviceName+" · 已断开");
-                if(speaker.Endpoint!="" && Online(speaker.Endpoint,false) && Get("o:"+speaker.Endpoint,speaker.Id) is {} mirror)
+                if(speaker.Mirror && speaker.Endpoint!="" && Online(speaker.Endpoint,false) && Get("o:"+speaker.Endpoint,speaker.Id) is {} mirror)
                     sinks.Add(new(i-1,mirror));
             }
             else
@@ -451,7 +481,7 @@ internal sealed class Engine : IDisposable
                 else sinks.Add(new(j,hub.Rings[j+8]));
             }
             if(s.Listen!=mix.Id) continue;
-            if(device==null) errors.Add("监听设备已断开");
+            if(device==null||device.Virtual||device.Input) errors.Add("监听设备已断开");
             else if(Get("p:"+device.Id,device.Name) is {} monitor) sinks.Add(new(j,monitor,true));
         }
 

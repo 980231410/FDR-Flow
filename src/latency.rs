@@ -1,6 +1,6 @@
 use crate::{
     AppWindow, DelayInfo, DelayRow,
-    mixer::{active, label, list, s, tint, title},
+    mixer::{active, label, list, s, tint},
 };
 use serde_json::Value;
 use slint::{Model, ModelRc, VecModel};
@@ -98,7 +98,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
             let name = if k == 5 {
                 "物理监听".into()
             } else {
-                format!("{} Mix", title(s(&bus["id"])))
+                crate::mixer::mix_label(bus)
             };
             paths.push(DelayRow {
                 a: name.into(),
@@ -111,11 +111,33 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     }
     if expanded && input.is_object() {
         let mut note=|label:&str,text:String|parts.push(DelayRow{a:label.into(),b:text.into(),c:"note".into(),..Default::default()});
+        let reserve = &input["reserve"];
+        if n(&reserve["target"]) > 0. {
+            let status = match reserve["phase"].as_u64() {
+                Some(2) => "断供", Some(3) => "补充中", Some(1) => "正常", _ => "预填"
+            };
+            note("输入储备 · 起始 / 当前",format!("{} / {} ms · {status}",n(&reserve["start"]),n(&reserve["target"])));
+        }
         let missed=input["missed"].as_u64().unwrap_or(0);
-        if missed>0 {note("AI 迟到",format!("{missed} 帧"));}
+        if missed>0 {note("音效未就绪",format!("{missed} 块"));}
+        let blocks=&input["blocks"];
+        let missing=blocks["missing"].as_u64().unwrap_or(0);
+        if missing>0 {
+            note("输入缺口",format!("{:.1} ms",missing as f64/48.));
+        }
+        let drift=blocks["rateDelta"].as_i64().unwrap_or(0);
+        if drift!=0 {note("速率微调",format!("{drift:+} 帧"));}
         let out=&details["outputs"][5];
         if paths.iter().any(|p|p.a=="物理监听") && out["padding"].as_f64().is_some_and(|v|v>=0.) {
-            note("填充估计 · 不累加",format!("{:.2} ms",n(&out["padding"])));
+            if n(&out["reserve"]["target"])>0. {
+                note("监听储备 · 起始 / 当前",format!("{} / {} ms",n(&out["reserve"]["start"]),n(&out["reserve"]["target"])));
+            }
+            if n(&out["periodFrames"])>0. {
+                note("设备周期 / 容量",format!("{:.2} / {:.2} ms",n(&out["periodFrames"])/48.,n(&out["capacityFrames"])/48.));
+                note("提交前后实测",format!("{:.2} / {:.2} ms",n(&out["padding"]),n(&out["afterFrames"])/48.));
+            } else {
+                note("填充估计 · 不累加",format!("{:.2} ms",n(&out["padding"])));
+            }
             let reason=match out["reason"].as_u64(){
                 Some(1)=>"回调迟到",Some(2)=>"队列调整",Some(3)=>"上游断流",
                 Some(4)=>"播放升档",Some(5)=>"稳定回落",_=>"稳定"

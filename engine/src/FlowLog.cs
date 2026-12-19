@@ -40,6 +40,13 @@ internal sealed class EventJournal
     static readonly string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     readonly long limit;
     readonly Task job;
+    // Only the journal worker owns the stream. Reuse it across a burst,
+    // release it on idle, rotation and shutdown.
+    FileStream? output;
+    void CloseOutput(){
+        var f=output;output=null;
+        try{f?.Dispose();}catch(IOException){Failures++;}
+    }
     int lost;
     long retry;
     internal int Failures;
@@ -73,6 +80,7 @@ internal sealed class EventJournal
                 await Task.WhenAny(available,tick);
                 if(tick.IsCompleted){
                     Expire(DateTimeOffset.Now);
+                    CloseOutput();
                     tick=timer.WaitForNextTickAsync().AsTask();
                 }
                 if(!available.IsCompleted)continue;
@@ -88,6 +96,7 @@ internal sealed class EventJournal
             int skipped=Interlocked.Exchange(ref lost,0);
             if(skipped>0)Emit(new(DateTimeOffset.Now,"journal","dropped","",skipped.ToString(),null,null));
         }catch(Exception){Failures++;}
+        finally{CloseOutput();}
     }
     void Accept(Event e,int count=1)
     {
@@ -123,6 +132,10 @@ internal sealed class EventJournal
             var line=JsonSerializer.SerializeToUtf8Bytes(new{time=e.At,session,version,component,device=e.Device,stage=e.Stage,
                 result=e.Result,ms=e.Ms,code=e.Code,detail,count,first,skipped});
             if(line.Length+1>limit){Interlocked.Add(ref lost,skipped+1);return;}
+            if(output!=null&&output.Position+line.Length+1<=limit){
+                output.Write(line);output.WriteByte(10);return;
+            }
+            CloseOutput();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var f=new FileInfo(path);
             if(f.Exists&&f.Length+line.Length+2>limit){
@@ -138,14 +151,14 @@ internal sealed class EventJournal
                     old.SetLength(0);
                 }
             }
-            using var output=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read);
+            output=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read);
             if(output.Length>0){
                 output.Seek(-1,SeekOrigin.End);
                 if(output.ReadByte()!=10)output.WriteByte(10);
             }
             output.Write(line);output.WriteByte(10);
         }catch(Exception){
-            Failures++;Interlocked.Add(ref lost,skipped+1);
+            CloseOutput();Failures++;Interlocked.Add(ref lost,skipped+1);
             retry=Environment.TickCount64+1000;
         }
     }

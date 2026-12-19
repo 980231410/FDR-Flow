@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDir,
+    [string]$Transport,
     [switch]$Test
 )
 $ErrorActionPreference='Stop'
@@ -10,6 +11,11 @@ if (Test-Path -LiteralPath $destination) {
         throw "Publish to a new or empty directory. Output already in use: $destination"
     }
 }
+if(!$Transport){
+    & "$PSScriptRoot/../scripts/Build-Transport.ps1" -Test:$Test
+    $Transport=$env:FlowNativeDll
+}
+$env:FlowNativeDll=(Resolve-Path -LiteralPath $Transport).Path
 $stage=$null
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -55,6 +61,8 @@ try {
     foreach ($file in 'FDDeviceHost.dll','FDDeviceHost.runtimeconfig.json','FDDeviceHost.deps.json') {
         Copy-Item -LiteralPath "$stage\host\$file" -Destination "$destination\Runtime"
     }
+    Copy-Item -LiteralPath $env:FlowNativeDll -Destination "$destination/Runtime/flow_rt.dll"
+    if((Get-FileHash "$destination/Runtime/flow_rt.dll").Hash -ne (Get-FileHash $env:FlowNativeDll).Hash){throw 'Transport copy verification failed'}
     # The host may acquire an additional dependency in a later SDK or NuGet update.
     foreach($file in Get-ChildItem -LiteralPath "$stage\host" -File){
         if($file.Name -eq 'FDDeviceHost.exe'){continue}

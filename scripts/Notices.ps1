@@ -10,7 +10,7 @@ try {
   $out=[Text.StringBuilder]::new()
   . "$PSScriptRoot/Version.ps1"
   [void]$out.AppendLine("FDR Flow $(Get-FlowVersion) / Windows x64 — Rust dependency notices")
-  [void]$out.AppendLine('The local i-slint-renderer-software 1.15.1 adaptation uses Swash for on-demand rasterization. Slint terms are in Slint.md.')
+  [void]$out.AppendLine('flow_rt is an in-tree Rust component without external crate dependencies. The local i-slint-renderer-software 1.15.1 adaptation uses Swash for on-demand rasterization. Slint terms are in Slint.md.')
   $map=@{}
   $parts=foreach ($line in $names) { if ($line -match '^(\S+) v([^\s]+)'){ "$($Matches[1])-$($Matches[2])" } }
   foreach($part in $parts|Sort-Object -Unique){

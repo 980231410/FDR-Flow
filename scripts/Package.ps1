@@ -21,6 +21,7 @@ function Get-FlowInventory([string]$Package){
             'Runtime\*' {
                 $dep=$refs[$file.Name]
                 if($dep){$source=$dep.source;$dep.consumer -join '+'}
+                elseif($file.Name -eq 'flow_rt.dll'){$source='native/flow-rt/Cargo.lock';'FDDeviceHost'}
                 elseif($file.Name -like 'FDDeviceHost*'){'FDDeviceHost'}
                 else{'CLR / host bootstrap / dynamic'}
             }
@@ -39,6 +40,18 @@ function Test-FlowPayload([string]$Package,[string]$Version){
     foreach($file in 'FDR Flow.exe','Devices\FDDeviceHost.exe','UI\FlowUI.exe','Runtime\FDDeviceHost.dll','Runtime\FDR Flow.dll'){
         Assert-FlowVersion "$Package\$file" $Version
     }
+    # Loading via the x64 build host also checks PE architecture and load-time imports.
+    $native=[Runtime.InteropServices.NativeLibrary]::Load((Resolve-Path "$Package/Runtime/flow_rt.dll").Path)
+    try{
+        foreach($op in 'create','run','stats','layout','open','clear','close','attach','refs','bind','stop','destroy','monitor_abi','monitor_open','monitor_control','monitor_write','monitor_stats','monitor_event','monitor_close'){
+            [void][Runtime.InteropServices.NativeLibrary]::GetExport($native,"flow_$op")
+        }
+        if(!('FlowVersionDelegate' -as [type])){Add-Type 'public delegate uint FlowVersionDelegate();'}
+        $addr=[Runtime.InteropServices.NativeLibrary]::GetExport($native,'flow_monitor_abi')
+        if([Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer($addr,[FlowVersionDelegate]).Invoke() -ne 65537){throw 'Monitor ABI mismatch'}
+        $addr=[Runtime.InteropServices.NativeLibrary]::GetExport($native,'flow_version')
+        if([Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer($addr,[FlowVersionDelegate]).Invoke() -ne 65538){throw 'USB/IP ABI mismatch'}
+    }finally{[Runtime.InteropServices.NativeLibrary]::Free($native)}
     foreach($doc in 'README.md','licenses\Rust-notices.txt'){
         if(!([IO.File]::ReadLines("$Package\$doc")|Select-Object -First 1).Contains("FDR Flow $Version")){throw "Wrong $doc version"}
     }

@@ -41,7 +41,8 @@ try {
     cargo build --profile $profile --locked
     if ($LASTEXITCODE -ne 0){throw "Rust build failed"}
     $target=(cargo metadata --format-version=1 --no-deps --locked | ConvertFrom-Json).target_directory
-    & "$root\engine\Publish.ps1" -OutputDir $dest -Test:$Test
+    & "$PSScriptRoot/Build-Transport.ps1" -Test:$Test
+    & "$root\engine\Publish.ps1" -Transport $env:FlowNativeDll -OutputDir $dest -Test:$Test
     Copy-Item -LiteralPath "$target\$profile\FlowUI.exe" -Destination "$dest\UI"
     & "$root\scripts\Set-FlowIcon.ps1" -Exe "$dest\UI\FlowUI.exe" -Icon "$root\assets\fd.ico"
     Copy-Item -LiteralPath "$root\assets\classification.json" -Destination "$dest\Rules"

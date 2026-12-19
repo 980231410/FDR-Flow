@@ -16,6 +16,24 @@ internal static class Tests
         if(args.SequenceEqual(["--modes"])){VoiceModesCheck.Bench();return;}
         if(args.Length==2&&args[0]=="--fault-mode"){VoiceModesCheck.Fault(args[1]);return;}
         if(args.Length==0 || args.Contains("--ipc")) {
+            const string listing="""
+                Imported USB devices
+                ====================
+                Port 16: device in use
+                  unknown vendor : unknown product (ffff:fd0d)
+                    -> usbip://127.0.0.1:53001/7-AABBCCDDEEFF00112233
+                Port 01: device in use
+                  unknown vendor : unknown product (ffff:fd01)
+                    -> usbip://192.168.0.1:53001/7-AABBCCDDEEFF00112233
+                """;
+            var imports=UsbImports.Parse(listing);
+            Check(imports.Count==1&&imports[16]==new UsbImports.Lease(13,53001,"7-AABBCCDDEEFF00112233"),"USB/IP controller slot independent of logical device");
+            Check(UsbImports.Parse(listing.Replace("fd0d","fd0e")).Count==0 &&
+                  UsbImports.Parse(listing.Replace("7-AABB","7-BB")).Count==0,"USB/IP reject wrong product or incomplete identity");
+            Check(imports[16]!=imports[16] with {Tcp=53002} && imports[16]!=imports[16] with {Bus="7-00112233445566778899"},"USB/IP reused slot does not match previous lease");
+            Check(UsbImports.StopArgs(imports[16])=="-d -t 53001 attach -r 127.0.0.1 -b 7-AABBCCDDEEFF00112233 --stop","cancel only matching USB/IP retry");
+            Check(!UsbImports.Valid(imports[16] with {Bus="--stop-all"})&&!UsbImports.Valid(imports[16] with {Tcp=0}),"reject malformed saved import");
+            Check(UsbImports.StoppedCount("debug: 1 request(s) stopped")==1&&UsbImports.StoppedCount("debug: 0 request(s) stopped")==0&&UsbImports.StoppedCount("")==-1,"missing cancellation evidence preserves lease");
             int attempts=0;
             Check(UsbipProbe.WaitReady(()=>++attempts==2)&&attempts==2 && !UsbipProbe.WaitReady(()=>false,0),"USB/IP delayed availability and timeout");
             IpcCheck.Run();
@@ -28,7 +46,7 @@ internal static class Tests
     static Mutex? AcquireDeviceTestLock(string[] args)
     {
         if(!args.Any(a=>a is "--live-media-probe" or "--game-probe" or "--route-probe" or "--playback" or "--isolation" or "--windows-defaults"
-             or "--reopen" or "--fast-start" or "--all-ports" or "--usb" or "--wasapi" or "--monitor-silence"))return null;
+             or "--reopen" or "--fast-start" or "--all-ports" or "--usb" or "--wasapi" or "--monitor-silence" or "--native-silence" or "--native-reopen"))return null;
         var gate=new Mutex(true,@"Local\"+Program.Identity,out bool first);
         if(first)return gate;
         gate.Dispose();
@@ -49,10 +67,16 @@ internal static class Tests
         if(args.Contains("--windows-defaults")){DefaultCheck.Run();return;}
         if(args.Contains("--reopen")){HostCheck.Reopen();return;}
         if(args.Contains("--fast-start")){HostCheck.FastStart();return;}
+        if(args.Length==3&&args[0]=="--pcm-child"){BridgeInteropCheck.Child(args[1],args[2]);return;}
+        if(args.Contains("--pcm-offline")){BridgeInteropCheck.Run();return;}
+        if(args.Contains("--usb-offline")){UsbTransportCheck.Run(1000).GetAwaiter().GetResult();return;}
+        if(args.Contains("--usb-fallback")){Check(!new UsbPortFactory("rust").Native,"managed fallback");return;}
         if(args.Contains("--perf")){PerformanceCheck.Run(Check);return;}
         if(args.Contains("--session-perf")){PerformanceCheck.Sessions();return;}
         if(args.Contains("--all-ports")){UsbCheck.All();return;}
         if(args.Contains("--usb")){UsbCheck.Run();return;}
+        if(args.Contains("--native-reopen")){MonitorOutputCheck.Reopen();return;}
+        if(args.Contains("--native-silence")){MonitorOutputCheck.Silence();return;}
         if(args.Contains("--monitor-silence")){AdaptiveCheck.Monitor();return;}
         if(args.Contains("--inventory")){Console.WriteLine($"Inventory · {AppInventory.Scan().Length} applications");return;}
         using(var main=new AudioBridge())
@@ -84,10 +108,14 @@ internal static class Tests
             main.Rings[0].AddTo(capture);
             Check(capture.SequenceEqual(packet),"transport recovers without stale audio");
         }
+        SchedulingCheck.Run(Check);
         LifecycleCheck.Run(Check);
+        ContinuityCheck.Run(Check);
+        LaneIsolationCheck.Run(Check);
         PlaybackCheck.Run(Check);
         ProfileCheck.Run(Check);
         JournalCheck.Run(Check);
+        MonitorOutputCheck.Run(Check);
         AdaptiveCheck.Run(Check);
         PerformanceCheck.Run(Check);
         var s=new MixerState();

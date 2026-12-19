@@ -34,6 +34,12 @@ internal static class PlaybackCheck
         var silent=new Session(10,"test.exe","old");
         var player=silent with {Pid=20,Audible=true};
         check(PlaybackPolicy.Candidates([silent,player,player]).SequenceEqual(new uint[]{20,10}),"active audio utility before silent helper");
+        foreach(var id in new string?[]{null,"Package_X!App"}){
+            var paused=PlaybackPolicy.PausedSession(@"C:\review\audio-test.exe",id,"");
+            var expected=Session.Key("audio-test.exe",@"C:\review\audio-test.exe",id);
+            var profile=new MixerState{RuleEdits={{expected,"game"}}};
+            check(profile.Route(paused.Name,key:paused.RuleKey).Target=="game","paused identity "+expected);
+        }
         var output=new Output();
         string old=StateStore.Folder;
         StateStore.Folder=Path.Combine(old,"fake-policy");
@@ -41,6 +47,10 @@ internal static class PlaybackCheck
         {
             using var policy=new PlaybackPolicy(output);
             policy.Restore([]);
+            check(!policy.RouteMismatch(20,[player],"game",0)&&
+                !Enumerable.Range(1,5).Any(i=>policy.CheckPending([player],400*i))&&
+                policy.CheckPending([player],2400),"watch suspect even with slow device refresh");
+            check(!policy.CheckPending([],2800)&&!policy.HasPendingCheck,"stale stream cancels suspicion");
             const string path=@"C:\FlowTest\test.exe";
             string? Switch(string? destination)=>policy.Switch(path,null,[10,20],destination);
             check(Switch("media")==null&&output.Writes==2&&output.Roles.All(v=>v.Contains("media")),"invalid helper PID retries known session, both roles set");

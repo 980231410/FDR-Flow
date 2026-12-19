@@ -13,11 +13,16 @@ internal sealed class DeviceHost
     // Never retry a live attach: duplicating it can leave two devices with the same serial.
     internal const int DriverLimitMs=300_000;
     static string Usbip=>DeviceLink.Usbip;
-    readonly UsbAudio?[] units=new UsbAudio?[13];
+    readonly UsbPortFactory backend=new();
+    readonly UsbImports imports=new();
+    readonly SemaphoreSlim attaching=new(3);
+    readonly long[] started=new long[13];
+    readonly IUsbPort?[] units=new IUsbPort?[13];
     readonly Task<string>?[] pending=new Task<string>?[13];
     readonly PortStatus?[] ports=new PortStatus?[13];
     readonly string?[] stages=new string?[13];
     readonly long[] retry=new long[13];
+    readonly long[] renameRetry=new long[13];
     readonly EndpointSwitch confirmations=new(4);
     readonly bool[] requestedState=new bool[13];
     readonly int[] failures=new int[13];
@@ -25,7 +30,7 @@ internal sealed class DeviceHost
     readonly MMDeviceEnumerator devices=new();
     DeviceRequest[] layout=[];
     Dictionary<Role,string> render=[],capture=[];
-    AudioBridge? bridge;
+    HostBridge? bridge;
     readonly WindowsDefaults speakers=new(DataFlow.Render),microphones=new(DataFlow.Capture);
     string[] priority=[];
     bool prepareOnly;
@@ -103,7 +108,9 @@ internal sealed class DeviceHost
                             if(!msg.Buffer.StartsWith(prefix,StringComparison.Ordinal)||
                                !Guid.TryParseExact(msg.Buffer[prefix.Length..],"N",out _)||msg.Layout?.Length!=13)
                                 throw new InvalidDataException("无效的音频连接");
-                            bridge=new AudioBridge(msg.Buffer);
+                            imports.Recover();
+                            bridge=new HostBridge(msg.Buffer,backend.Direct);
+                            FlowLog.Host.Write("pcm","open",backend.Capability);
                             timeBeginPeriod(1);
                             render=AudioPolicy.Defaults(devices,DataFlow.Render);
                             capture=AudioPolicy.Defaults(devices,DataFlow.Capture);
@@ -116,7 +123,7 @@ internal sealed class DeviceHost
                                 microphones.Restore(devices,recovery);
                                 if(recovery.Count!=0)Log(string.Join(" / ",recovery));
                             }
-                            foreach(var ring in bridge.Rings)ring.Clear();
+                            for(int i=0;i<13;i++)bridge.Clear(i);
                         }
                         if(bridge==null)break;
                         if(Environment.TickCount64>=nextReport){
@@ -174,7 +181,7 @@ internal sealed class DeviceHost
                         else
                         {
                             sent=generation;
-                            writer.WriteLine(JsonSerializer.Serialize(new HostReply(Environment.ProcessId,generation,ports.OfType<PortStatus>().ToArray(),Error:defaultError)));
+                            writer.WriteLine(JsonSerializer.Serialize(new HostReply(Environment.ProcessId,generation,ports.OfType<PortStatus>().ToArray(),Error:defaultError,Pcm:backend.Capability)));
                         }
                     }
                 }
@@ -188,7 +195,12 @@ internal sealed class DeviceHost
         {
             stop.Cancel();
             try{Task.WaitAll(pending.OfType<Task>().ToArray(),3000);}catch(AggregateException){}
+            // Let the audio service finish closing disabled endpoints before ejecting USB.
+            if(units.Any(u=>u?.Connected==true))Thread.Sleep(500);
+            imports.Retire();
             foreach(var unit in units)unit?.Dispose();
+            // Recheck unresolved imports after closing the TCP streams.
+            imports.Retire(afterClose:true);
             devices.Dispose();
         }
     }
@@ -230,13 +242,30 @@ internal sealed class DeviceHost
                 }
                 if(units[i]==null)
                 {
-                    var unit=units[i]=new UsbAudio(i,request.Name);
+                    started[i]=Environment.TickCount64;
+                    var unit=units[i]=backend.Create(i,request.Name);
                     int index=i;
                     ports[i]=new(request.Key,"",request.Name,Wanted:enable,Busy:true);
                     stages[i]="";
                     pending[i]=Task.Factory.StartNew(()=>Attach(unit,index,request.Name,request.Enabled,stop.Token),
                         CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
                     generation++;
+                    continue;
+                }
+                // Renaming a connected endpoint must not unbind or clear its ring.
+                if(!verify && pending[i]==null && old is {Busy:false,Error:"",Id.Length:>0}
+                    && old.Enabled==enable && old.Name!=request.Name)
+                {
+                    if(now<renameRetry[i])continue;
+                    try {
+                        AudioPolicy.Rename(old.Id,request.Name);
+                        renameRetry[i]=0;
+                        ports[i]=old with {Name=request.Name};
+                        generation++;
+                    } catch(Exception e) {
+                        renameRetry[i]=now+5000;
+                        Log("rename "+request.Key+": "+e.Message);
+                    }
                     continue;
                 }
                 var id=old!.Id;
@@ -246,13 +275,17 @@ internal sealed class DeviceHost
                     pending[i]=null;
                     id=task.GetAwaiter().GetResult();
                 }
-                if(old.Name!=request.Name)AudioPolicy.Rename(id,request.Name);
+                if(old.Name!=request.Name || (!confirmed && (old.Id.Length==0 || failures[i]>0))){
+                    ports[i]=old=old with {Id=id};
+                    using var current=devices.GetDevice(id);
+                    if(current.FriendlyName!=request.Name)AudioPolicy.Rename(id,request.Name);
+                }
                 var unitNow=units[i]!;
                 if(!confirmed)
                 {
                     // A single in-flight task per port. Late results must match the latest intent.
-                    unitNow.Ring=null;
-                    bridge?.Rings[i].Clear();
+                    bridge?.Bind(unitNow,i,false);
+                    bridge?.Clear(i);
                     requestedState[i]=enable;
                     stages[i]="confirm";
                     ports[i]=new(request.Key,id,request.Name,Wanted:enable,Busy:true,Stage:"confirm");
@@ -261,21 +294,26 @@ internal sealed class DeviceHost
                     generation++;
                     continue;
                 }
-                unitNow.Ring=enable?bridge!.Rings[i]:null;
+                // Mic mirrors are already sourced from WASAPI. Their USB return
+                // path has no mixer reader. Keep serving the endpoint itself.
+                bridge?.Bind(unitNow,i,enable);
                 guardUntil=Environment.TickCount64+2500;
                 ports[i]=new(request.Key,id,request.Name,Enabled:enable,Wanted:enable);
+                if(started[i]!=0){FlowLog.Host.Write("endpoint","ready",request.Key,unitNow.BusId,ms:Environment.TickCount64-started[i]);started[i]=0;}
                 if(failures[i]>0)FlowLog.Host.Write("connect","recovered",device:request.Key);
                 failures[i]=0;
                 generation++;
             }
             catch(Exception ex)
             {
-                units[i]?.Dispose();units[i]=null;
+                // A policy failure must not discard a healthy USB transport.
+                bool reusable=old is {Id.Length:>0} && units[i] is {Lifetime.IsCompleted:false};
+                if(!reusable){units[i]?.Dispose();units[i]=null;}
                 requestedState[i]=enable;
                 FlowLog.Host.Write("connect","failed",ex.Message,request.Key,ex.HResult);
                 bool again=++failures[i]<=2&&ex is not TimeoutException;
                 retry[i]=again?Environment.TickCount64+3000:long.MaxValue;
-                ports[i]=new(request.Key,"",request.Name,ex.Message+(again?"，稍后重试":""),Stage:again?"backoff":"failed",Retryable:!again,Wanted:enable);
+                ports[i]=new(request.Key,reusable?old!.Id:"",request.Name,ex.Message+(again?"，稍后重试":""),Stage:again?"backoff":"failed",Retryable:!again,Wanted:enable);
                 generation++;
             }
         }
@@ -312,7 +350,8 @@ internal sealed class DeviceHost
             }
         }
         defaultError="";
-        foreach(var unit in units)if(unit!=null)unit.Ring=null;
+        for(int i=0;i<units.Length;i++)if(units[i] is {} u)bridge.Bind(u,i,false);
+        FlowLog.Host.Write("pcm","release",$"backend={backend.Capability} refs={bridge.References}");
         bridge.Dispose();bridge=null;
         timeEndPeriod(1);
         Refresh();
@@ -369,7 +408,7 @@ internal sealed class DeviceHost
                         var model=d.DeviceFriendlyName;
                         if(!model.StartsWith("FD Mixer ",StringComparison.OrdinalIgnoreCase))continue;
                         for(int i=flow==DataFlow.Render?0:8;i<(flow==DataFlow.Render?8:13);i++)
-                            if(model.StartsWith(UsbAudio.Model(i)+" ",StringComparison.OrdinalIgnoreCase))
+                            if(model.StartsWith(UsbIdentity.Model(i)+" ",StringComparison.OrdinalIgnoreCase))
                             {
                                 devices[i]=new(d.ID,d.FriendlyName);
                                 break;
@@ -388,7 +427,26 @@ internal sealed class DeviceHost
     {
         if(trace)FlowLog.Host.Write(stage,"trace",device:(index+1).ToString("D2"));
     }
-    string Attach(UsbAudio unit,int index,string name,bool enabled,CancellationToken token)
+    Process StartImport(IUsbPort unit,int index,CancellationToken token)
+    {
+        imports.BeforeImport(index);
+        attaching.Wait(token);
+        try{
+            token.ThrowIfCancellationRequested();
+            unit.Start();
+            imports.Remember(unit,index);
+            token.ThrowIfCancellationRequested();
+            var info=new ProcessStartInfo(Usbip,$"-t {unit.Port} attach --once --receive-mode low-latency -r 127.0.0.1 -b {unit.BusId}")
+                {UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
+            Volatile.Write(ref stages[index],"connect");
+            Trace(index,"attach");
+            var child=Process.Start(info)??throw new IOException("无法启动 USBip");
+            child.WaitForExit(80);
+            return child;
+        }finally{attaching.Release();}
+    }
+
+    string Attach(IUsbPort unit,int index,string name,bool enabled,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if(!File.Exists(Usbip))throw new InvalidOperationException("缺少 USBip 传输驱动");
@@ -400,23 +458,27 @@ internal sealed class DeviceHost
         var scan=index<8?playback:recording;
         Trace(index,"waiting");
         var release=Stopwatch.StartNew();
+        bool warned=false;
         while(scan.Find(enumerator,flow,index)!=null)
         {
             Volatile.Write(ref stages[index],"release");
-            if(release.ElapsedMilliseconds>DriverLimitMs)throw new IOException("仍有同名 FD 设备，请检查其他实例");
+            if(release.ElapsedMilliseconds>DriverLimitMs)throw new IOException("旧音频端点尚未释放");
+            if(!warned && release.ElapsedMilliseconds>=3000){
+                warned=true;
+                FlowLog.Host.Write("release","pending",name,unit.BusId,ms:release.ElapsedMilliseconds);
+            }
             if(token.WaitHandle.WaitOne(release.ElapsedMilliseconds<2000?60:180))token.ThrowIfCancellationRequested();
         }
         // Give active rows and mixes the first slots in the driver's queue.
         // No dependency on a different device completing its handshake.
-        if(!enabled && token.WaitHandle.WaitOne(45))token.ThrowIfCancellationRequested();
+        if(!enabled && token.WaitHandle.WaitOne(250))token.ThrowIfCancellationRequested();
         token.ThrowIfCancellationRequested();
-        unit.Start();
-        var info=new ProcessStartInfo(Usbip,$"-t {unit.Port} attach --once --receive-mode low-latency -r 127.0.0.1 -b {unit.BusId}")
-            {UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
-        Volatile.Write(ref stages[index],"connect");
-        Trace(index,"attach");
-        using var child=Process.Start(info)??throw new IOException("无法启动 USBip");
+        FlowLog.Host.Write("release","clear",name,unit.BusId,ms:release.ElapsedMilliseconds);
+        // Limit launch bursts, not outstanding driver requests. A busy controller
+        // can complete every queued attach in one batch after a long stall.
         var wait=Stopwatch.StartNew();
+        using var child=StartImport(unit,index,token);
+        bool reported=false;
         while(!child.WaitForExit(150))
         {
             if(token.IsCancellationRequested)
@@ -424,6 +486,10 @@ internal sealed class DeviceHost
                 // Only this invocation's transient client, never another USBip connection.
                 try {if(!child.HasExited)child.Kill();}catch(InvalidOperationException){}
                 token.ThrowIfCancellationRequested();
+            }
+            if(!reported && wait.ElapsedMilliseconds>=3000){
+                reported=true;
+                FlowLog.Host.Write("attach","pending",name,unit.BusId,ms:wait.ElapsedMilliseconds);
             }
             // Never issue another attach for this device while this invocation is still pending.
             if(wait.ElapsedMilliseconds>DriverLimitMs)
@@ -433,18 +499,20 @@ internal sealed class DeviceHost
             }
         }
         if(child.ExitCode!=0)throw new IOException($"USBip 连接失败 ({child.ExitCode})，请检查驱动与权限");
+        FlowLog.Host.Write("attach","connected",name,unit.BusId,ms:wait.ElapsedMilliseconds);
         Trace(index,"connected");
         Volatile.Write(ref stages[index],"enumerate");
-        wait.Restart();
-        while(wait.ElapsedMilliseconds<20000)
+        var enumeration=Stopwatch.StartNew();
+        while(enumeration.ElapsedMilliseconds<20000)
         {
             token.ThrowIfCancellationRequested();
             if(unit.Lifetime.IsCompleted)throw new IOException("USB 音频连接中断 "+unit.Failure);
             if(scan.Find(enumerator,flow,index) is {} found)
             {
-                if(found.Name!=name)AudioPolicy.Rename(found.Id,name);
+                // Rename on the control thread once the endpoint id is retained.
                 // Refresh guards both default-device roles for 2.5 s after
                 // publication, so no fixed stabilization sleep is needed here.
+                FlowLog.Host.Write("enumerate","found",name,unit.BusId,ms:enumeration.ElapsedMilliseconds);
                 Trace(index,"enumerated");
                 return found.Id;
             }

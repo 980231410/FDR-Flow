@@ -9,7 +9,10 @@
     <ApplicationIcon>../../assets/fd.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/FlowLog.cs;../src/DeviceLink.cs;../src/AudioPolicy.cs;../src/Devices.cs" />
+    <Compile Include="../src/RealtimeDiagnostics.cs;../src/FlowLog.cs;../src/DeviceLink.cs;../src/WindowsPlaybackRoutes.cs;../src/AudioPolicy.cs;../src/Devices.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="3.3.0"/>
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(FlowNativeDll)')">
+    <None Include="$(FlowNativeDll)" Link="flow_rt.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never"/>
   </ItemGroup>
 </Project>

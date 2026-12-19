@@ -28,9 +28,9 @@ internal static class PerformanceCheck
         }
         Console.WriteLine($"sampler endpoints={devices} scans={scans} discoveries={SessionSampler.Discoveries} faults={SessionSampler.Faults}");
     }
-    static async Task<double[]> Test(int index,int fault=0)
+    static async Task<double[]> Test(UsbPortFactory factory,int index,int fault=0)
     {
-        using var usb=new UsbAudio(index,"offline");
+        using var usb=factory.Create(index,"offline");
         var ring=new AudioRing();
         usb.Ring=ring;
         usb.Start();
@@ -67,7 +67,10 @@ internal static class PerformanceCheck
             }
             if(fault==1)socket.Close();
             await usb.Lifetime.WaitAsync(ct);
-            if(usb.Outstanding!=0||usb.HighWater>66||usb.HighWater==0)throw new Exception("lease leak");
+            // Native input is staged before a complete request can claim a queue slot.
+            bool stagedOnly=factory.Native&&fault==1;
+            if(usb.Outstanding!=0||usb.HighWater>(factory.Native?64:66)||(usb.HighWater==0)!=stagedOnly)
+                throw new Exception($"lease fault={fault} outstanding={usb.Outstanding} peak={usb.HighWater}");
             return [];
         }
         for(int k=0;k<times.Length;k++)
@@ -158,18 +161,30 @@ internal static class PerformanceCheck
         timeBeginPeriod(1);
         try
         {
+        foreach(var mode in new[]{"managed","rust"}) {
+        var factory=new UsbPortFactory(mode);
+        if(factory.Native!=(mode=="rust"))throw new Exception("Incorrect backend "+mode+" at "+UsbPortFactory.LibraryPath);
+        Console.WriteLine($"Backend {mode} ABI={UsbPortFactory.Abi} path={UsbPortFactory.LibraryPath}");
+        var proc=Process.GetCurrentProcess();
+        var cpu=proc.TotalProcessorTime;
         long before=GC.GetTotalAllocatedBytes(true);
-        var samples=Task.WhenAll(Enumerable.Range(0,13).Select(i=>Test(i))).GetAwaiter().GetResult();
+        var samples=Task.WhenAll(Enumerable.Range(0,13).Select(i=>Test(factory,i))).GetAwaiter().GetResult();
         long cost=GC.GetTotalAllocatedBytes(true)-before;
+        Console.WriteLine($"Combined client and server CPU ms={(proc.TotalProcessorTime-cpu).TotalMilliseconds:F2}");
+        for(int i=0;i<samples.Length;i++){
+            var sorted=samples[i].Skip(10).Order().ToArray();
+            Console.WriteLine(FormattableString.Invariant($"PORT,{mode},{i+1},{sorted[25]:F4},{sorted[47]:F4},{sorted[49]:F4}"));
+        }
         var rtt=samples.SelectMany(v=>v).Order().ToArray();
         var warm=samples.SelectMany(v=>v.Skip(10)).Order().ToArray();
         Console.WriteLine($"Perf USB first={samples.Average(v=>v[0]):F2}, warm P99={warm[(int)(warm.Length*.99)]:F2}, peak k={Array.IndexOf(samples[0],samples[0].Max())}");
         Console.WriteLine($"Perf USB loopback allocated={cost} B, P99 RTT={rtt[(int)(rtt.Length*.99)]:F2} ms");
         check(rtt.Length==780,"USB 8 playback and 5 capture, stereo/sequence/ISO");
-        Test(0,1).GetAwaiter().GetResult();
-        Test(8,2).GetAwaiter().GetResult();
-        Test(8,3).GetAwaiter().GetResult();
+        Test(factory,0,1).GetAwaiter().GetResult();
+        Test(factory,8,2).GetAwaiter().GetResult();
+        Test(factory,8,3).GetAwaiter().GetResult();
         check(true,"partial read, invalid ISO, full queue release all leases");
+        }
         }
         finally{timeEndPeriod(1);}
     }

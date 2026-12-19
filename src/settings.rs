@@ -86,8 +86,9 @@ fn ports(state: &Value, scan: &Value, mix: bool) -> Vec<SettingsItem> {
             if mix {
                 card.title = format!("{} Mix", card.title).into();
             } else if mic && !s(&r["deviceName"]).is_empty() {
-                card.title = format!("{} · FD", s(&r["deviceName"])).into();
+                card.title = s(&r["deviceName"]).into();
             }
+            if !s(&r["alias"]).is_empty() { card.title = s(&r["alias"]).into(); }
             let error = s(&p["error"]);
             card.marked = false;
             if p["retryable"]==true && p["busy"]!=true {card.value=key.into();}
@@ -159,7 +160,7 @@ fn devices(state: &Value, scan: &Value, input: bool) -> (SettingsItem, Vec<Setti
             {
                 let mut mix = channel(id);
                 mix.id = key.into();
-                mix.title = format!("{} Mix", mix.title).into();
+                mix.title = crate::mixer::mix_label(r).into();
                 rows.push(mix);
             }
         }
@@ -498,17 +499,22 @@ impl App<'_> {
         }
     }
 }
-fn rules(
-    state: &Value,
-    scan: &Value,
-    section: &str,
-    adding: bool,
-    installed_only: bool,
-    query: &str,
-    page: usize,
-) -> (usize, usize, Vec<SettingsItem>) {
-    let all = section == "rules";
-    let known = catalogue();
+struct LocalIndex {
+    installed: Value,
+    active: Value,
+    entries: Catalogue,
+    filenames: HashMap<String,String>,
+}
+
+fn local_index(scan: &Value, known: &Catalogue) -> std::rc::Rc<LocalIndex> {
+    use std::rc::Rc;
+    thread_local! {
+        static INDEX: std::cell::RefCell<Option<Rc<LocalIndex>>> = const { std::cell::RefCell::new(None) };
+    }
+    if let Some(hit) = INDEX.with(|cache| cache.borrow().as_ref()
+        .filter(|idx| idx.active == scan["apps"] && idx.installed == scan["inventory"]).cloned()) {
+        return hit;
+    }
     let mut local: Catalogue = HashMap::new();
     let mut filenames = HashMap::new();
     for app in list(&scan["apps"]).iter().chain(list(&scan["inventory"])) {
@@ -537,6 +543,48 @@ fn rules(
         let e = Entry::new(title.to_owned(), route.to_owned());
         local.insert(name, e);
     }
+    let next = Rc::new(LocalIndex { installed:scan["inventory"].clone(), active:scan["apps"].clone(),
+        entries:local, filenames });
+    INDEX.with(|cache| cache.replace(Some(next.clone())));
+    next
+}
+
+// Only the immutable catalogue is filtered incrementally. Manual rules,
+// installed status and active channels are always evaluated against live data.
+type Hit = (&'static String, &'static Entry);
+fn builtin_hits(query: &str) -> std::rc::Rc<Vec<Hit>> {
+    use std::rc::Rc;
+    thread_local! {
+        static MATCHES: std::cell::RefCell<Option<(String,Rc<Vec<Hit>>)>> = const { std::cell::RefCell::new(None) };
+    }
+    MATCHES.with(|cache| {
+        let mut cache=cache.borrow_mut();
+        let matches = |(k,e): &Hit| k.contains(query) || e.lower.contains(query);
+        let hits:Vec<Hit>=match cache.as_ref() {
+            Some((q,h)) if q==query => return h.clone(),
+            Some((q,h)) if query.starts_with(q) => h.iter().copied().filter(matches).collect(),
+            _ => catalogue().iter().filter(matches).collect(),
+        };
+        let hits=Rc::new(hits);
+        *cache=Some((query.to_owned(), hits.clone()));
+        hits
+    })
+}
+
+fn rules(
+    state: &Value,
+    scan: &Value,
+    section: &str,
+    adding: bool,
+    installed_only: bool,
+    query: &str,
+    page: usize,
+) -> (usize, usize, Vec<SettingsItem>) {
+    let all = section == "rules";
+    let known = catalogue();
+    let index = local_index(scan, known);
+    let local = &index.entries;
+    let filenames = &index.filenames;
     let local_only = all && installed_only;
     // Manually selected executables remain editable even after they are uninstalled.
     let mut extras: Catalogue = HashMap::new();
@@ -553,14 +601,14 @@ fn rules(
         }
     }
     let query = query.trim().to_lowercase();
+    let builtins = if local_only { Default::default() } else { builtin_hits(&query) };
     let mut apps = Vec::new();
     for (exe, entry, here) in local
         .iter()
         .map(|(k, v)| (k, v, true))
         .chain(extras.iter().map(|(k, v)| (k, v, false)))
         .chain(
-            known
-                .iter().take(if local_only { 0 } else { known.len() })
+            builtins.iter().copied()
                 .filter(|(k, _)| {
                     (all || !state["ruleEdits"][*k].is_null()) && !local.contains_key(*k)
                 })
@@ -621,12 +669,14 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
         d.set_adding(false);
         d.set_page(0);
     }
+    let alias = |id: &str| list(&state["speakers"]).iter()
+        .find(|r| r["id"] == id).map(|r| s(&r["alias"])).filter(|name| !name.is_empty());
     d.set_heading(
         match section {
             "devices" | "system" | "buffers" => "设置",
             "priority" => "Smart Switch 优先级",
             "rules" => "应用分配",
-            other => info(other).0,
+            other => alias(other).unwrap_or(info(other).0),
         }
         .into(),
     );
@@ -686,8 +736,11 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
                         .map(|r| channel(s(&r["id"]))),
                 );
             }
+            for target in &mut targets {
+                if let Some(name) = alias(target.id.as_str()) { target.title = name.into(); }
+            }
             update(d.get_targets(), targets, |v| d.set_targets(v));
-            let (total, page, rows) = rules(
+            let (total, page, mut rows) = rules(
                 state,
                 scan,
                 section,
@@ -696,6 +749,9 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
                 d.get_query().as_str(),
                 d.get_page().max(0) as usize,
             );
+            for row in &mut rows {
+                if let Some(name) = alias(row.value.as_str()) { row.detail = name.into(); }
+            }
             d.set_total(total as i32);
             d.set_page(page as i32);
             d.set_pages(total.div_ceil(PAGE_SIZE).max(1) as i32);
@@ -707,6 +763,13 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn search_cache_survives_backspace_and_replacement() {
+        for q in ["a","au","aud","a","game",""] {
+            let expected=catalogue().iter().filter(|(k,e)|k.contains(q)||e.lower.contains(q)).count();
+            assert_eq!(builtin_hits(q).len(),expected);
+        }
+    }
     #[test]
     fn buffer_selection_persists_across_auto() {
         let mut state = json!({});

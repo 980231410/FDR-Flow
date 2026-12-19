@@ -5,12 +5,20 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../src/FDMixer.csproj"/></ItemGroup>
   <ItemGroup>
+    <Compile Include="../host/UsbImports.cs;../host/HostBridge.cs;../host/IUsbPort.cs;../host/NativeUsbPort.cs;../host/UsbPortFactory.cs"/>
     <Compile Include="../host/UsbAudio.cs" Link="UsbAudio.cs"/>
     <Compile Include="../host/WindowsDefaults.cs" Link="WindowsDefaults.cs"/>
     <Compile Include="../host/EndpointSwitch.cs" Link="EndpointSwitch.cs"/>
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(FlowNativeDll)')">
+    <None Include="$(FlowNativeDll)" Link="flow_rt.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never"/>
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../native/flow-rt/src/pcm/recovery.csv" LogicalName="recovery.csv"/>
   </ItemGroup>
 </Project>

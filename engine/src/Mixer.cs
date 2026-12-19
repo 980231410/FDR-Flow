@@ -4,11 +4,11 @@ namespace FDMixer;
 internal record Feed(int Row,ISampleBuffer Buffer);
 internal record Destination(int Bus,ISampleBuffer Buffer,bool IsMonitor=false);
 internal record Wiring(Feed[] Feeds, Destination[] Outputs, string[] Errors);
-internal readonly record struct InputDelay(double Capture,double Queue,double Frame,double Model,EffectTimes Effects,double Other,long Missed=0)
+internal readonly record struct InputDelay(double Capture,double Queue,double Frame,double Model,EffectTimes Effects,double Other,long Missed=0,ReserveInfo Reserve=default,double Level=0,BlockStats Blocks=default)
 {
     public double Total()=>Capture+Queue+Frame+Model+Effects.Total()+Other;
 }
-internal readonly record struct OutputDelay(double Mix,double Queue,double Render,double Padding=-1,long Underruns=0,long Dropped=0,int Reason=0)
+internal readonly record struct OutputDelay(double Mix,double Queue,double Render,double Padding=-1,long Underruns=0,long Dropped=0,int Reason=0,ReserveInfo Reserve=default,double Level=0,int DeviceFrames=-1,int PeriodFrames=0,int CapacityFrames=0,int AfterFrames=-1)
 {
     public double Total()=>Mix+Queue+Render;
 }
@@ -21,6 +21,7 @@ internal sealed class Mixer : IDisposable
     readonly float[][] rows=Buffers(8), buses=Buffers(7);
     readonly float[] lastPlayback=new float[960];
     int monitorMs;
+    internal int neuralLead=5;
     readonly Processor[] simple=Enumerable.Range(0,8).Select(_=>new Processor()).ToArray();
     void ReleaseProcessor(int i)
     {
@@ -82,15 +83,63 @@ internal sealed class Mixer : IDisposable
     readonly string?[] errors=new string?[8];
     readonly bool realtime;
     readonly Action? beforeNeural;
+    readonly BlockStats[] published=new BlockStats[8];
+    readonly BlockStats[] reported=new BlockStats[8];
+    long reportRoute;
+    internal void ReportBlocks(){
+        Span<BlockStats> copy=stackalloc BlockStats[8];
+        int v=Volatile.Read(ref revision);
+        if((v&1)!=0)return;
+        long epoch=route;
+        published.AsSpan().CopyTo(copy);
+        Thread.MemoryBarrier();
+        if(v!=Volatile.Read(ref revision))return;
+        if(epoch!=reportRoute){Array.Clear(reported);reportRoute=epoch;}
+        for(int i=0;i<8;i++){
+            var a=copy[i];var b=reported[i];
+            if(a.Missing!=b.Missing||a.Late!=b.Late||a.RateDelta!=b.RateDelta||a.State!=b.State){
+                FlowLog.Core.Write("audio","block",$"route={epoch} source={i} seq={b.Sequence+1}..{a.Sequence} state={a.State} real={a.Real-b.Real} missing={a.Missing-b.Missing} silence={a.Silence-b.Silence} correction={a.RateDelta-b.RateDelta} muted={a.Muted-b.Muted} lateBlocks={a.Late-b.Late} addedMs=0");
+            }
+            reported[i]=a;
+        }
+    }
+    readonly AudioBlockStatus[] status=new AudioBlockStatus[8];
+    internal BlockStats Stats(int source)=>status[source].Value;
+    long sequence;
     readonly NeuralLane?[] lanes=new NeuralLane?[8];
     readonly double[] modelDelay=new double[8];
     readonly double[] sampledQueue=new double[8];
     MixerState current=null!;
-    public Mixer(bool realtime=false,Action? beforeNeural=null)
+    readonly NeuralLane?[] staged=new NeuralLane?[8];
+    readonly bool stagedWorkers;
+    // Single control-side producer, render claims ownership by exchange.
+    // No model creation, thread startup or waiting on the live mix clock.
+    internal void SupplyLanes(MixerState state,Wiring plan)
+    {
+        for(int i=6;i<8;i++){
+            var speaker=state.Speakers[i];
+            ISampleBuffer? input=null;
+            if(Neural(speaker)&&Needed(state,plan,i))
+                foreach(var feed in plan.Feeds)if(feed.Row==i){input=feed.Buffer;break;}
+            var queued=Volatile.Read(ref staged[i]);
+            if(queued!=null){
+                if(input!=null&&queued.Matches(input)&&queued.Compatible(speaker))continue;
+                Interlocked.Exchange(ref staged[i],null)?.Stop(false);
+            }
+            var live=Volatile.Read(ref lanes[i]);
+            if(input==null||live!=null&&live.Matches(input)&&live.Compatible(speaker))continue;
+            Volatile.Write(ref staged[i],new NeuralLane(i,input,speaker,beforeNeural));
+        }
+    }
+    internal void CancelStaged(){
+        for(int i=6;i<8;i++)Interlocked.Exchange(ref staged[i],null)?.Stop(false);
+    }
+    public Mixer(bool realtime=false,Action? beforeNeural=null,bool stagedWorkers=false)
     {
         AudioTiming.Warm();
         this.realtime=realtime;
         this.beforeNeural=beforeNeural;
+        this.stagedWorkers=stagedWorkers;
     }
 
     internal void WarmRender()
@@ -114,13 +163,18 @@ internal sealed class Mixer : IDisposable
         {
             if(output.Bus>=5)
             {
-                if(s.Mic&&output.Bus==i-1)return true;
+                if(s.Mic&&s.Mirror&&output.Bus==i-1)return true;
                 continue;
             }
             var mix=state.Mixes[output.Bus];
             if(mix.Enabled&&s.Sends.TryGetValue(mix.Id,out var send)&&send.Audible)return true;
         }
         return false;
+    }
+    internal static int LeadMs(MixerState state,Wiring plan){
+        foreach(var f in plan.Feeds)
+            if(Neural(state.Speakers[f.Row])&&Needed(state,plan,f.Row)&&f.Buffer.BufferedMs<10)return 5;
+        return 9;
     }
     public static bool HasNeural(MixerState state,Wiring plan)
     {
@@ -169,6 +223,7 @@ internal sealed class Mixer : IDisposable
         lastPlan=plan;
         Interlocked.Increment(ref revision);
         route++;
+        Array.Clear(status);Array.Clear(published);
         sampleTime=0;
         Array.Clear(inputs);Array.Clear(outputs);Array.Fill(latency,-1);
         Array.Clear(missed);Array.Clear(effectAverage);Array.Clear(otherAverage);
@@ -194,26 +249,44 @@ internal sealed class Mixer : IDisposable
             if(!Contains(plan,d))
             {
                 d.Buffer.Clear();
-                if(d.IsMonitor)Array.Clear(lastPlayback);
+                if(d.IsMonitor){
+                    Array.Clear(lastPlayback);monitorMs=0;
+                    for(int i=6;i<8;i++)if(lanes[i]?.UsesEcho==true)lanes[i]!.Suspend();
+                }
             }
         foreach(var d in plan.Outputs)
             if(!Contains(prior,d)){d.Buffer.Clear();if(d.IsMonitor)fadeMonitor=true;}
     }
 
-    public void PrepareNeural(MixerState state,Wiring plan)
+    public void PrepareNeural(MixerState state,Wiring plan,long due=long.MaxValue)
     {
         foreach(var feed in plan.Feeds)
         {
             int i=feed.Row;
             var speaker=state.Speakers[i];
             if(!Neural(speaker)||!Needed(state,plan,i))continue;
-            if(lanes[i] is {} old && (!old.Matches(feed.Buffer)||!old.Compatible(speaker)||unused[i]>0))
+            if(lanes[i] is {} old && (!old.Matches(feed.Buffer)||!old.Compatible(speaker)))
             {
                 old.Stop(false);
                 lanes[i]=null;
             }
-            var lane=lanes[i]??=new NeuralLane(i,feed.Buffer,speaker,beforeNeural);
-            lane.Prepare(speaker,lastPlayback,monitorMs);
+            var lane=lanes[i];
+            if(lane==null){
+                lane=stagedWorkers?Interlocked.Exchange(ref staged[i],null):new NeuralLane(i,feed.Buffer,speaker,beforeNeural);
+                if(lane==null||!lane.Matches(feed.Buffer)||!lane.Compatible(speaker)){
+                    lane?.Stop(false);
+                    Array.Clear(rows[i]);
+                    int frames=feed.Buffer.Pull(rows[i])/2;
+                    status[i].Count(sequence+1,frames,feed.Buffer.InputReady);
+                    Array.Clear(rows[i]);
+                    continue;
+                }
+                Volatile.Write(ref lanes[i],lane);
+            }
+            if(due!=long.MaxValue && feed.Buffer is AudioRing {BufferedCapture:true} ring && !speaker.Echo)
+                lane.Schedule(ring,speaker,sequence+1,route,due,state.Buffers.Mic.Auto?
+                    state.Buffers.Profile switch{"stable"=>3,"balanced"=>2,_=>1}:1);
+            else lane.Prepare(speaker,lastPlayback,monitorMs,sequence+1,route,due);
         }
     }
 
@@ -223,15 +296,22 @@ internal sealed class Mixer : IDisposable
         ReleaseProcessor(i);
         idle[i]=0;
         peaks[i]*=.91f;
-        if(lanes[i]?.Take() is not {} frame)
+        var result=lanes[i]?.Take(sequence,route);
+        if(lanes[i] is {Priming:true}){frameTimes[i]=default;return;}
+        if(lanes[i] is {} lane && lane.Expected==sequence)status[i].Count(sequence,lane.ValidFrames,lane.ReadyInput);
+        if(result is not {} frame)
         {
             frameTimes[i]=default;
             
+            lanes[i]?.NoteResult(false);
+            status[i].Mark(sequence,BlockState.Late);
             missed[i]++;modelDelay[i]=0;
-            if(lanes[i]?.Loading==true)errors[i]=s.Id+" · 正在准备音效";
+            if(lanes[i]?.Loading!=false&&errors[i]==null)errors[i]=s.Id+" · 正在准备音效";
             return;
         }
+        lanes[i]?.NoteResult(true);
         frame.Audio.CopyTo(rows[i],0);
+        if(frame.Error!=null)status[i].Mark(sequence,BlockState.Fault);
         errors[i]=frame.Error;
         thresholds[i]=s.Auto?frame.Threshold:s.Threshold;
         modelDelay[i]=frame.Delay;
@@ -275,6 +355,7 @@ internal sealed class Mixer : IDisposable
     public void Tick(MixerState state,Wiring plan)
     {
         long started=Stopwatch.GetTimestamp();
+        sequence++;
         meterTime=realtime?Environment.TickCount64:meterTime+10;
         Array.Clear(active);
         foreach(var row in rows) Array.Clear(row);
@@ -285,8 +366,10 @@ internal sealed class Mixer : IDisposable
             // Offline diagnostics can intentionally omit all output devices.
             if((realtime||plan.Outputs.Length!=0)&&!Needed(state,plan,index))
             {
+                status[index].Mark(sequence,BlockState.Muted);
                 feed.Buffer.AddTo(rows[index]);
                 Array.Clear(rows[index]);
+                if(unused[index]==0)lanes[index]?.Suspend();
                 unused[index]=Math.Min(20,unused[index]+1);
                 continue;
             }
@@ -303,13 +386,14 @@ internal sealed class Mixer : IDisposable
             }
             else
             {
-                feed.Buffer.AddTo(rows[feed.Row]);
+                int received=feed.Buffer.Pull(rows[index]);
+                status[index].Count(sequence,received/2,feed.Buffer.InputReady,feed.Buffer.RateDelta/2);
                 sampledQueue[index]=feed.Buffer.QueueMs;
             }
         }
         monitorMs=0;
         foreach(var output in plan.Outputs)
-            if(output.IsMonitor&&output.Buffer is AudioRing monitor)monitorMs=monitor.PlaybackMs;
+            if(output.IsMonitor&&output.Buffer is IMonitorOutput monitor)monitorMs=monitor.Status.PlaybackMs;
         long sampled=Stopwatch.GetTimestamp();
         current=state;
         for(int i=0;i<8;i++)
@@ -367,7 +451,7 @@ internal sealed class Mixer : IDisposable
             }
             Meter(i*2,peakL,gainIn==0);Meter(i*2+1,peakR,gainIn==0);
             peaks[i]=Math.Max(peaks[i],Math.Max(peakL,peakR));
-            if(s.Mic) row.CopyTo(buses[i-1],0);
+            if(s.Mic&&s.Mirror) row.CopyTo(buses[i-1],0);
             for(int j=0;j<5;j++)
             {
                 var mix=state.Mixes[j];
@@ -431,7 +515,7 @@ internal sealed class Mixer : IDisposable
             double queued=sampledQueue[i];
             // Half a 10 ms frame on average, plus configured WASAPI buffer budgets.
             nextInputs[i]=new InputDelay(s.Mic && feed.Buffer is AudioRing capture?capture.CaptureBudget:0,Queue(inputs[i]?.Queue,queued),
-                5,model,effectAverage[i],otherAverage[i],missed[i]);
+                Neural(s)?neuralLead+(lanes[i]?.ExtraMs??0):5,model,effectAverage[i],otherAverage[i],missed[i],feed.Buffer.Reserve,queued,status[i].Value);
             for(int j=0;j<5;j++)
             {
                 var mix=state.Mixes[j];
@@ -450,11 +534,14 @@ internal sealed class Mixer : IDisposable
             }
             if((activeMixes&(1<<d.Bus))==0)continue;
             int k=d.IsMonitor?5:d.Bus;
-            var ring=d.IsMonitor?d.Buffer as AudioRing:null;
-            nextOutputs[k]=new OutputDelay(mixMs,Queue(outputs[k]?.Queue,d.Buffer.QueueMs),d.IsMonitor?monitorMs:0,
-                ring is {PaddingSamples:>=0}?ring.PaddingSamples/96d:-1,ring?.Underruns??0,(ring?.DroppedSamples??0)/2,ring?.LastReason??0);
+            var ring=d.IsMonitor?(d.Buffer as IMonitorOutput)?.Status:null;
+            double level=d.Buffer.QueueMs;
+            int padding=ring?.PaddingSamples??-1;
+            nextOutputs[k]=new OutputDelay(mixMs,Queue(outputs[k]?.Queue,level),d.IsMonitor?monitorMs:0,
+                padding>=0?padding/96d:-1,ring?.Underruns??0,(ring?.DroppedSamples??0)/2,ring?.LastReason??0,d.Buffer.Reserve,level,padding>=0?padding/2:-1,ring?.PeriodFrames??0,ring?.CapacityFrames??0,ring?.AfterFrames??-1);
         }
         Interlocked.Increment(ref revision);
+        for(int i=0;i<8;i++)published[i]=status[i].Value;
         sampleTime=Environment.TickCount64;
         nextInputs.CopyTo(inputs);nextOutputs.CopyTo(outputs);
         for(int i=0;i<8;i++)latency[i]=inputs[i] is {} row?(int)Math.Round(row.Total()):-1;
@@ -497,6 +584,7 @@ internal sealed class Mixer : IDisposable
     }
     public void Dispose()
     {
+        CancelStaged();
         foreach(var lane in lanes)lane?.Stop(true);
         for(int i=0;i<8;i++){ReleaseProcessor(i);simple[i].Dispose();}
     }

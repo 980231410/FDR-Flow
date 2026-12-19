@@ -5,6 +5,7 @@ internal static class AdaptiveCheck
 {
     public static void Run(Action<bool,string> check)
     {
+        RecoveryCheck.Run(check);
         var prefs=new MixerState();
         prefs.Normalize();
         var cfg=prefs.Buffers;
@@ -25,9 +26,33 @@ internal static class AdaptiveCheck
         check(profiles.InputMode==40&&profiles.PlaybackMode==-5,"manual queue survives profile change");
         using(var local=new AudioBridge())
         using(var host=new AudioBridge(local.Name)){
+            var pcm=new float[960];
+            for(int k=0;k<25;k++)local.Rings[8].Write(pcm);
+            host.Rings[8].Clear();
+            local.Rings[8].Write(pcm);
+            check(local.Rings[8].BufferedMs==10&&local.Rings[8].PollHealth()==null,"full clear admits the first new block");
+            host.Rings[9].Streaming(false);
+            for(int k=0;k<100;k++)local.Rings[9].Write(pcm);
+            check(local.Rings[9].BufferedMs==0&&local.Rings[9].PollHealth()==null,"idle recording has no false overflow");
+            host.Rings[9].Streaming(true);
+            for(int k=0;k<4;k++)local.Rings[9].Write(pcm);
+            for(int k=0;k<6;k++)host.Rings[9].AddTo(pcm);
+            check(local.Rings[9].PollHealth()?.Contains("missingSamples=2880 shortages=1 ")==true&&local.Rings[9].PollHealth()==null,"recording shortage reaches controller exactly once");
             var tx=host.Rings[2];var rx=local.Rings[2];rx.SetQueue(-30);
             var tone=new float[960];var data=new float[960];
             for(int j=0;j<960;j+=2){tone[j]=.125f;tone[j+1]=-.125f;}
+            for(int k=0;k<100;k++){
+                var writer=host.Rings[4];var wrapReader=local.Rings[4];
+                wrapReader.Clear();
+                for(int j=0;j<25;j++)writer.Write(pcm);
+                wrapReader.Clear();wrapReader.Clear();
+                for(int j=0;j<4;j++)writer.Write(tone);
+                Array.Clear(data);
+                wrapReader.AddTo(data);
+                if(data[480]!=.125f||data[481]!=-.125f)throw new Exception("stale queue data or stereo swap");
+            }
+            check(true,"stereo markers survive full clears across wraparound");
+            Array.Clear(data);
             int bad=0;
             for(int tick=0;tick<5050;tick++){
                 int cycle=tick%50;
@@ -96,6 +121,18 @@ internal static class AdaptiveCheck
             Console.WriteLine($"Dual channel spacing {period*10} ms: {baseline/192.0:F1} -> {candidate/192.0:F1} ms missing per channel");
             check(candidate<=baseline,"no regression on repeated stalls "+period);
         }
+        for(int offset=0;offset<2000;offset+=10){
+            var test=new PlaybackBudget();test.Start(10,10,0);
+            for(int t=3000;t<=10200+offset;t+=10){
+                int relative=t-offset;
+                if(relative is 3990 or 7090 or 10190)continue;
+                test.Observe(t,false,relative is 4000 or 7100 or 10200,true);
+            }
+            if(test.Target!=15)throw new Exception($"callback offset {offset}");
+            test.Observe(40200+offset,false,false,true);
+            if(test.Target!=10)throw new Exception("stable recovery");
+        }
+        check(true,"stable callback protection across 200 offsets with continuous normal playback");
         var sparse=new PlaybackBudget();sparse.Start(10,10,0);
         foreach(long time in new long[]{4000,7100,10200}) sparse.Observe(time,false,true,true);
         check(sparse.Target==15,"stable sparse callback protection");
@@ -110,10 +147,10 @@ internal static class AdaptiveCheck
         check(recovery.TargetMs==10,"a single stalled producer counts once");
         recovery.Take(1920,960,-10,120);
         recovery.Take(0,960,-10,140);
-        check(recovery.TargetMs==20 && recovery.Take(1920,960,-10,160)==0,"rebuffer on repeated stalls");
+        check(recovery.TargetMs==20 && recovery.Take(1920,960,-10,160)==960,"resume immediately after repeated stalls");
         recovery.Take(2880,960,-10,170);
         recovery.Take(2880,960,-10,15170);
-        check(recovery.TargetMs==10 && recovery.Take(2880,960,40,15180)==0,"recover floor, allow runtime manual change");
+        check(recovery.TargetMs==10 && recovery.Take(2880,960,40,15180)==960,"recover floor, allow runtime manual change");
         for(int i=0;i<5;i++){ recovery.Take(4800,960,40,16000+i*30);recovery.Take(0,960,40,16010+i*30); }
         check(recovery.TargetMs==40 && recovery.Take(1920,960,-10,17000)==960,"return from fixed queue to automatic");
         using(var bridge=new AudioBridge())
@@ -129,7 +166,7 @@ internal static class AdaptiveCheck
             bridge.Rings[8].SetQueue(40);
             bridge.Rings[8].Write(tmp);
             peer.Rings[8].AddTo(tmp);
-            check(bridge.Rings[8].BufferedMs==30,"host observes reserve change through bridge");
+            check(bridge.Rings[8].BufferedMs==20,"host continues reading when reserve increases");
         }
         // Continuous non-silent 440 Hz with stereo polarity inverted. Begin
         // with the 100 ms FIFO seen in the field, then inject clock drift.
@@ -338,7 +375,7 @@ internal static class AdaptiveCheck
         {
             using var port=AudioPort.Open("p:"+dev.Id,ms);
             var watch=Stopwatch.StartNew();
-            int initial=port.Buffer.PlaybackMs;
+            int initial=port.Buffer.Status.PlaybackMs;
             int recovered=-1;
             for(int i=0;i<(ms==15?2100:450);i++)
             {
@@ -348,7 +385,7 @@ internal static class AdaptiveCheck
                 long wait=(i+1)*10-watch.ElapsedMilliseconds;
                 if(wait>0)Thread.Sleep((int)wait);
             }
-            Console.WriteLine($"{dev.Name}: request={ms}, initial={initial}, current={port.Buffer.PlaybackMs}, reopen={port.RequestedRestart}, queue={port.Buffer.BufferedMs}, 100ms after burst={recovered}");
+            Console.WriteLine($"{dev.Name}: request={ms}, initial={initial}, current={port.Buffer.Status.PlaybackMs}, reopen={port.RequestedRestart}, queue={port.Buffer.BufferedMs}, 100ms after burst={recovered}");
             if(port.Stopped || port.Buffer.BufferedMs>=100 || recovered>=80)throw new Exception("Playback callback not draining");
         }
     }

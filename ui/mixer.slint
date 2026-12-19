@@ -4,11 +4,18 @@ export struct AppChip { name:string, label:string, mismatch:bool }
 export struct Route { target:string, volume:int, left:int, right:int, expanded:bool, mute:bool, connected:bool, tint:color }
 export struct MixBus { key:string, label:string, tint:color, listening:bool }
 export struct InputBus {
-    key:string, label:string, tint:color, mic:bool, volume:int, mute:bool, fx:bool,
+    key:string, label:string, tint:color, mic:bool, mirror:bool, volume:int, mute:bool, fx:bool,
     meter:int, apps:[AppChip], routes:[Route],
 }
-export struct Choice { label:string, key:string, cmd:string, extra:string, active:bool, danger:bool, divider:bool }
+export struct Choice { tint:color, label:string, key:string, cmd:string, extra:string, active:bool, danger:bool, divider:bool }
 export global MixerData {
+    in-out property <string> edit-key;
+    in-out property <string> edit-name;
+    in-out property <string> edit-cmd;
+    pure callback without-selection(string, int, int) -> string;
+    pure callback aims-at-menu(float, float, float, float, float) -> bool;
+    in-out property <[Choice]> mic-choices;
+    pure callback valid-name(string) -> bool;
     in-out property <[float]> peaks;
     pure callback db-position(float) -> float;
     in-out property <[InputBus]> rows;
@@ -18,6 +25,7 @@ export global MixerData {
     in-out property <string> output;
     in-out property <string> fallback;
     in-out property <bool> smart;
+    in-out property <bool> context-menu;
     in-out property <length> menu-x;
     in-out property <length> menu-y;
     in-out property <length> menu-w;
@@ -35,6 +43,7 @@ export global MixerData {
     callback action(string,string,string);
     callback volume(string,string,string,int);
     public function popup(kind:string,key:string,px:length,py:length,w:length) {
+        root.context-menu = kind == "disable" || kind == "disable-mix";
         root.menu-x = px;
         root.menu-y = py;
         root.menu-w = w;
@@ -261,10 +270,11 @@ component Source inherits Tile {
     }
     Chips { x:127px; y:self.height > 24px ? 7px : 17px; width:parent.width - 178px; target:root.input-bus.key; apps:root.input-bus.apps; tint:root.tint; }
     SymbolButton {
-        x:parent.width - 46px; y:root.control-inset; glyph:@image-url("../assets/icons/Settings.svg");
-        hint:root.input-bus.mic ? "选择麦克风" : "分配应用";
+        x:parent.width - 46px; y:root.control-inset; glyph:root.input-bus.mic ? @image-url("../assets/icons/Mirror.svg") : @image-url("../assets/icons/Settings.svg");
+        tint:root.input-bus.mic && root.input-bus.mirror ? root.tint : #c5cbd6;
+        hint:root.input-bus.mic ? (root.input-bus.mirror ? "关闭麦克风镜像" : "开启麦克风镜像") : "分配应用";
         click => {
-            if root.input-bus.mic {MixerData.popup("mic",root.input-bus.key,self.absolute-position.x + self.width - root.width,self.absolute-position.y + 35px,root.width);}
+            if root.input-bus.mic {MixerData.action("mirror",root.input-bus.key,"");}
             else { MixerData.action("section",root.input-bus.key,""); }
         }
     }
@@ -356,6 +366,172 @@ component AddButton inherits Rectangle {
     t := TouchArea { mouse-cursor:pointer; clicked => {root.click();} }
 }
 
+component RenameBox inherits Rectangle {
+    background:#080a1088;
+    function save() {
+        if MixerData.valid-name(field.text) {
+            MixerData.action(MixerData.edit-cmd,MixerData.edit-key,field.text);
+            MixerData.edit-cmd = "";
+        }
+    }
+    function replace-selection(a:int, b:int) {
+        field.text = MixerData.without-selection(field.text, a, b);
+        field.set-selection-offsets(min(a, b), min(a, b));
+    }
+    init => { field.focus(); field.select-all(); }
+    TouchArea { clicked => { MixerData.edit-cmd = ""; } }
+    Rectangle {
+        width:360px; height:174px; border-radius:12px; background:#222730;
+        border-width:1px; border-color:#484f5b;
+        TouchArea {}
+        Caption {x:21px;y:16px;height:26px;text:"重命名通道";font-size:18px;font-weight:600;}
+        Rectangle {
+            x:20px;y:56px;height:36px;width:parent.width - 40px;background:#161a21;border-radius:6px;
+            border-color:field.preedit-text != "" || MixerData.valid-name(field.text) ? #89bbff : #ff9292;border-width:1px;
+            field := TextInput {
+                x:10px;width:parent.width - 20px;single-line:true;vertical-alignment:center;
+                text:MixerData.edit-name; color:white;font-size:14px;accessible-label:"通道名称";
+                changed preedit-text => {
+                    if self.preedit-text != "" && self.anchor-position-byte-offset != self.cursor-position-byte-offset {
+                        root.replace-selection(self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+                    }
+                }
+                accepted => { if self.preedit-text == "" { root.save(); } }
+                key-pressed(e) => { if e.text == Key.Escape { MixerData.edit-cmd = ""; return accept; } return reject; }
+            }
+        }
+        for label[i] in ["取消","保存"] : Rectangle {
+            x:160px + i*94px;y:118px;width:86px;height:34px;border-radius:6px;
+            background:i == 0 ? (hit.has-hover ? #424956 : #353b46) : (hit.has-hover ? #a5ceff : #89bbff);
+            opacity:hit.enabled ? 1 : 0.45;
+            Caption { text:label;color:i == 0 ? white : #111823;horizontal-alignment:center; }
+            hit := TouchArea {enabled:i == 0 || (field.preedit-text == "" && MixerData.valid-name(field.text));mouse-cursor:pointer;
+                clicked => {if i == 0 { MixerData.edit-cmd = ""; } else {root.save();}}
+            }
+        }
+    }
+}
+component ChannelMenu inherits TouchArea {
+    private property <int> selected-row: -1;
+    private property <bool> expanded: selected-row >= 0;
+    private property <length> sub-width:min(354px,max(menu.x,root.width - menu.x - menu.width) - 12px);
+    private property <length> sub-height:min(root.height - 12px,355px,MixerData.mic-choices.length * 38px + 12px);
+    private property <bool> right-side:menu.x + menu.width + sub-width + 12px <= root.width;
+    private property <length> sub-x:right-side ? menu.x + menu.width + 4px : menu.x - sub-width - 4px;
+    private property <length> row-y:menu.y + 6px + selected-row * 38px;
+    private property <length> sub-y:max(6px,min(root.height - sub-height - 6px,row-y - 6px));
+    private property <length> origin-x;
+    private property <length> origin-y;
+    private property <length> last-x;
+    private property <int> grace;
+    private property <bool> in-flight:grace > 0 && expanded;
+    private property <{px:length,py:length}> point:{px:self.mouse-x,py:self.mouse-y};
+    function expand(index:int) {
+        root.selected-row=index;
+        root.origin-x=root.mouse-x;
+        root.origin-y=root.mouse-y;
+        root.last-x=root.mouse-x;
+        root.grace=0;
+    }
+    changed point => {
+        if root.expanded {
+            if root.mouse-x >= root.sub-x && root.mouse-x <= root.sub-x + root.sub-width &&
+               root.mouse-y >= root.sub-y && root.mouse-y <= root.sub-y + root.sub-height {
+                root.grace=0;
+                root.last-x=root.mouse-x;
+            } else if root.mouse-x >= menu.x && root.mouse-x <= menu.x + menu.width &&
+                      root.mouse-y >= root.row-y && root.mouse-y < root.row-y + 38px {
+                root.expand(root.selected-row);
+            } else if (root.right-side ? root.mouse-x >= root.last-x : root.mouse-x <= root.last-x) &&
+                MixerData.aims-at-menu((root.mouse-x - root.origin-x)/1px,(root.mouse-y - root.origin-y)/1px,
+                    ((root.right-side ? root.sub-x : root.sub-x + root.sub-width) - root.origin-x)/1px,
+                    (root.sub-y - root.origin-y)/1px,(root.sub-y + root.sub-height - root.origin-y)/1px) {
+                root.last-x=root.mouse-x;
+                root.grace=6;
+            } else {
+                root.selected-row=-1;
+            }
+        }
+    }
+    changed has-hover => { if !self.has-hover { root.selected-row=-1; } }
+    Timer { running:root.in-flight; interval:50ms; triggered=>{
+        root.grace -= 1;
+        if root.grace <= 0 { root.selected-row=-1; }
+    } }
+    pointer-event(e)=>{if e.kind == PointerEventKind.down {MixerData.opened = false;}}
+        menu := Rectangle {
+            width:MixerData.menu-w; height:min(root.height - 24px, 355px, MixerData.choices.length*38px + 12px);
+            x:min(root.width - self.width - 10px,max(8px,MixerData.menu-x - root.absolute-position.x));
+            private property <length> anchor-y:MixerData.menu-y - root.absolute-position.y;
+            private property <length> gap:MixerData.context-menu ? 3px : 0px;
+            y:max(6px,min(root.height - self.height - 6px,
+                anchor-y + self.height + gap > root.height - 6px
+                ? anchor-y - self.height - (MixerData.context-menu ? gap : 54px)
+                : anchor-y + gap));
+            background:#282d37; border-width:1px; border-color:#454b56; border-radius:9px;
+            drop-shadow-blur:18px; drop-shadow-color:#00000063; drop-shadow-offset-y:4px;
+            ScrollView {
+                x:6px; y:6px; width:parent.width - 12px; height:parent.height - 12px;
+                viewport-height:MixerData.choices.length*38px;viewport-width:self.visible-width;
+                for entry[i] in MixerData.choices : Rectangle {
+                    x:0px; y:i*38px; height:38px; width:parent.width;
+                    Rectangle {
+                        y:1px; height:36px; background:(entry.cmd == "choose-mic" && root.expanded) || (item-touch.has-hover && !root.in-flight) ? #414754 : entry.active ? #383f4b : transparent; border-radius:5px;
+                        if entry.active : Rectangle { x:0; y:10px; width:3px; height:16px; border-radius:2px; background:#8cbfff; }
+                        property <bool> has-icon:entry.cmd == "mic" || entry.cmd == "enable" || entry.cmd == "enable-mix";
+                        if has-icon : Glyph {key:entry.key;tint:entry.tint;x:10px;y:8px;}
+                        Caption {x:has-icon ? 39px : 13px; width:parent.width - (has-icon ? 50px : entry.cmd == "monitor" && entry.key == "smart" ? 55px : 24px); font-size:13px;
+                            text:entry.label; color:entry.danger ? #ff9292 : #f2f4f8;}
+                        if entry.cmd == "choose-mic" : Image {
+                            x:parent.width - 24px; y:11px; width:14px; height:14px; colorize:#cbd3e0;
+                            source:root.right-side ? @image-url("../assets/icons/ChevronRight.svg") : @image-url("../assets/icons/ChevronLeft.svg");
+                        }
+                        item-touch := TouchArea {
+                            mouse-cursor:pointer;
+                            pointer-event(e) => {
+                                if entry.cmd == "choose-mic" && e.kind == PointerEventKind.move { root.expand(i); }
+                            }
+                            clicked => {
+                            if entry.cmd == "choose-mic" { root.expand(i); return; }
+                            MixerData.opened = false;
+                            if entry.cmd == "rename" || entry.cmd == "rename-mix" {
+                                MixerData.edit-key = entry.key;
+                                MixerData.edit-name = entry.extra;
+                                MixerData.edit-cmd = entry.cmd;
+                            } else { MixerData.action(entry.cmd,entry.key,entry.extra); }
+                        } }
+                        if entry.cmd == "monitor" && entry.key == "smart" : SymbolButton {
+                            x:parent.width - 35px; y:2px; glyph:@image-url("../assets/icons/Settings.svg"); hint:"设备优先级";
+                            click => {MixerData.opened = false; MixerData.action("section","priority","");}
+                        }
+                    }
+                    if entry.divider : Rectangle {x:6px; y:0; height:1px; width:parent.width - 12px; background:#545961;}
+                }
+            }
+        }
+
+    if root.expanded : Rectangle {
+        x:root.sub-x; y:root.sub-y; width:root.sub-width; height:root.sub-height;
+        background:#282d37; border-width:1px; border-color:#454b56; border-radius:9px;
+        drop-shadow-blur:18px; drop-shadow-color:#00000063; drop-shadow-offset-y:4px;
+        ScrollView {
+            x:6px; y:6px; width:parent.width - 12px; height:parent.height - 12px;
+            viewport-height:MixerData.mic-choices.length*38px; viewport-width:self.visible-width;
+            for device[i] in MixerData.mic-choices : Rectangle {
+                x:0px; y:i*38px + 1px; height:36px; width:parent.width; border-radius:5px;
+                background:hit.has-hover ? #414754 : device.active ? #383f4b : transparent;
+                if device.active : Rectangle {x:0; y:10px; width:3px; height:16px; border-radius:2px; background:#8cbfff;}
+                if device.cmd == "mic" : Glyph {key:device.key;tint:device.tint;x:10px;y:8px;}
+                Caption {x:39px; width:parent.width - 50px; font-size:13px;text:device.label;}
+                hit := TouchArea {
+                    enabled:device.cmd == "mic"; mouse-cursor:pointer;
+                    clicked => { MixerData.opened=false; MixerData.action(device.cmd,device.key,device.extra); }
+                }
+            }
+        }
+    }
+}
+
 export component MixerPage inherits Rectangle {
     private property <length> gap:14px;
     private property <length> first:max(278px,min(423px,board.width * 0.34));
@@ -445,34 +621,6 @@ export component MixerPage inherits Rectangle {
         Rectangle {border-radius:6px; background:MixerData.chip-tint.with-alpha(0.24);}
         Caption {x:6px;width:parent.width - 12px;horizontal-alignment:center;font-size:13px;text:MixerData.drag-label;}
     }
-    if MixerData.opened : Rectangle {
-        TouchArea {pointer-event(e)=>{if e.kind == PointerEventKind.down {MixerData.opened = false;}}}
-        menu := Rectangle {
-            width:MixerData.menu-w; height:min(root.height - 24px, 355px, MixerData.choices.length*38px + 12px);
-            x:min(root.width - self.width - 10px,max(8px,MixerData.menu-x - root.absolute-position.x));
-            y:max(6px,min(root.height - self.height - 6px, MixerData.menu-y - root.absolute-position.y -
-              (MixerData.menu-y - root.absolute-position.y + self.height > root.height ? self.height + 54px : 0px)));
-            background:#282d37; border-width:1px; border-color:#454b56; border-radius:9px;
-            drop-shadow-blur:18px; drop-shadow-color:#00000063; drop-shadow-offset-y:4px;
-            ScrollView {
-                x:6px; y:6px; width:parent.width - 12px; height:parent.height - 12px;
-                viewport-height:MixerData.choices.length*38px;viewport-width:self.visible-width;
-                for entry[i] in MixerData.choices : Rectangle {
-                    x:0px; y:i*38px; height:38px; width:parent.width;
-                    Rectangle {
-                        y:1px; height:36px; background:item-touch.has-hover ? #414754 : entry.active ? #383f4b : transparent; border-radius:5px;
-                        if entry.active : Rectangle { x:0; y:10px; width:3px; height:16px; border-radius:2px; background:#8cbfff; }
-                        Caption {x:13px; width:parent.width - (entry.cmd == "monitor" && entry.key == "smart" ? 55px : 24px); font-size:13px;
-                            text:entry.label; color:entry.danger ? #ff9292 : #f2f4f8;}
-                        item-touch := TouchArea {mouse-cursor:pointer; clicked => {MixerData.opened = false; MixerData.action(entry.cmd,entry.key,entry.extra);} }
-                        if entry.cmd == "monitor" && entry.key == "smart" : SymbolButton {
-                            x:parent.width - 35px; y:2px; glyph:@image-url("../assets/icons/Settings.svg"); hint:"设备优先级";
-                            click => {MixerData.opened = false; MixerData.action("section","priority","");}
-                        }
-                    }
-                    if entry.divider : Rectangle {x:6px; y:0; height:1px; width:parent.width - 12px; background:#545961;}
-                }
-            }
-        }
-    }
+    if MixerData.opened : ChannelMenu {}
+    if MixerData.edit-cmd != "" : RenameBox {}
 }

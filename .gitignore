@@ -1,4 +1,5 @@
 /target/
+/native/flow-rt/target/
 /dist/
 **/obj/
 **/bin/
@@ -8,3 +9,5 @@
 .vs/
 
 /.work/
+__pycache__/
+*.pyc

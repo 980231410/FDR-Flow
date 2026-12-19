@@ -33,6 +33,10 @@ internal static class AppInventory
         {
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
             dynamic folder=shell.NameSpace("shell:AppsFolder");
+            using var root=Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+            string[]? packages=null;
+            Dictionary<string,XDocument> manifests=new(StringComparer.OrdinalIgnoreCase);
+            try{
             foreach(dynamic item in folder.Items())
             {
                 try
@@ -44,20 +48,21 @@ internal static class AppInventory
                     if(path.Contains('!'))
                     {
                         var ids=path.Split('!');
-                        using var root=Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+                        packages??=root?.GetSubKeyNames()??[];
                         var parts=ids[0].Split('_');
-                        var package=root?.GetSubKeyNames().FirstOrDefault(x=>x.StartsWith(parts[0]+"_")&&x.EndsWith("_"+parts[^1]));
+                        var package=packages.FirstOrDefault(x=>x.StartsWith(parts[0]+"_")&&x.EndsWith("_"+parts[^1]));
                         if(package==null)continue;
                         using var key=root!.OpenSubKey(package);
                         if(key?.GetValue("PackageRootFolder") is not string dir)continue;
-                        var manifest=XDocument.Load(Path.Combine(dir,"AppxManifest.xml"));
+                        if(!manifests.TryGetValue(dir,out var manifest))
+                            manifests[dir]=manifest=XDocument.Load(Path.Combine(dir,"AppxManifest.xml"));
                         var app=manifest.Descendants().FirstOrDefault(x=>x.Name.LocalName=="Application"&&(string?)x.Attribute("Id")==ids[1]);
                         if(app?.Attribute("Executable") is {} file)Add(Path.Combine(dir,file.Value),label,path);
                     }
                 }
                 catch(Exception){ }
             }
-            Marshal.FinalReleaseComObject(folder);Marshal.FinalReleaseComObject(shell);
+            }finally{Marshal.FinalReleaseComObject(folder);Marshal.FinalReleaseComObject(shell);}
         }
         try{ShellApps();}catch(Exception){}
         foreach(var root in new[]{Registry.CurrentUser,Registry.LocalMachine})

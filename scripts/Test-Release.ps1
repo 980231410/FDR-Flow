@@ -68,11 +68,23 @@ try{
         finally {Move-Item -LiteralPath "$report/held.onnx" -Destination $model}
         Test-FlowPayload $extracted $version
     }
+    Invoke-Check transport 'native USB/IP clock, protocol and pool' {
+        & "$PSScriptRoot/Build-Transport.ps1" -Test
+        if((Get-FileHash $env:FlowNativeDll).Hash -ne (Get-FileHash "$package/Runtime/flow_rt.dll").Hash){throw 'Unexpected transport binary'}
+    }
     Invoke-Check host 'compile device host' {dotnet build engine/host -c Release;if($LASTEXITCODE){throw 'host build'}}
     Invoke-Check engine '01-29 simulated routes, effects, telemetry, profiles, drivers, cleanup, logs' {
         $env:FDR_PATCH_BENCH='1'
         dotnet run --project engine/tests -c Release
         if($LASTEXITCODE){throw 'engine tests'}
+    }
+    Invoke-Check pcm-offline 'P1 and P2 interprocess PCM, lifetime, held control and GC' {
+        dotnet run --project engine/tests -c Release --no-build -- --pcm-offline
+        if($LASTEXITCODE){throw 'PCM interop'}
+    }
+    Invoke-Check usb-offline 'compare identities and cycle isolated sockets' {
+        dotnet run --project engine/tests -c Release --no-build -- --usb-offline
+        if($LASTEXITCODE){throw 'USB/IP lifecycle'}
     }
     Invoke-Check performance 'repeat synthetic mix and transport' {
         1..2|ForEach-Object {dotnet run --project engine/tests -c Release --no-build -- --perf;if($LASTEXITCODE){throw 'performance'}}

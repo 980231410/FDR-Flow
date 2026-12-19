@@ -13,6 +13,8 @@ internal interface IPlaybackRoutes:IDisposable
 // error to "use the system default".
 internal sealed class WindowsPlaybackRoutes:IPlaybackRoutes
 {
+    internal const string Prefix=@"\\?\SWD#MMDEVAPI#";
+    internal const string Suffix="#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
     internal static bool HasPreference(int hr)
     {
         if(hr is unchecked((int)0x80070002) or unchecked((int)0x80070490))return false;
@@ -60,7 +62,7 @@ internal sealed class WindowsPlaybackRoutes:IPlaybackRoutes
     public void Write(uint pid,int role,string id)
     {
         Ensure();
-        if(id.StartsWith("{"))id=PlaybackPolicy.Prefix+id+PlaybackPolicy.Suffix;
+        if(id.StartsWith("{"))id=Prefix+id+Suffix;
         IntPtr text=IntPtr.Zero;
         if(id!="") Marshal.ThrowExceptionForHR(WindowsCreateString(id,id.Length,out text));
         try {Marshal.ThrowExceptionForHR(Method<SetRoute>(25)(factory,pid,0,role,text));}

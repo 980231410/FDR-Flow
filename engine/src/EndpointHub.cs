@@ -7,8 +7,14 @@ internal sealed class EndpointHub:IDisposable
 {
     public static string Usbip=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"USBip","usbip.exe");
     public static string Key(int i)=>i<8?"speaker:"+MixerState.Inputs[i]:"mix:"+MixerState.Outputs[i-8];
-    public static string Name(int i,MixerState s)=>i<6?Cap(MixerState.Inputs[i]):i>=8?Cap(MixerState.Outputs[i-8])+" Mix":
-        s.Speakers[i].DeviceName is {Length:>0} n?n+" · FD":"麦克风 "+(i-5);
+    public static string Name(int i,MixerState s)
+    {
+        var alias=i<8?s.Speakers[i].Alias:s.Mixes[i-8].Alias;
+        if(alias.Length!=0)return alias;
+        if(i>=8)return Cap(MixerState.Outputs[i-8])+" Mix";
+        if(i<6)return Cap(MixerState.Inputs[i]);
+        return s.Speakers[i].DeviceName is {Length:>0} n?n:"麦克风 "+(i-5);
+    }
     static string Cap(string id)=>char.ToUpperInvariant(id[0])+id[1..];
     public static bool Requested(MixerState s,int i)=>i<8?s.Speakers[i].Active:s.Mixes[i-8].Enabled;
     readonly AudioBridge bridge=new();
@@ -63,7 +69,7 @@ internal sealed class EndpointHub:IDisposable
                 if(HostPid>0)
                 {
                     using var host=Process.GetProcessById(HostPid);
-                    if(!host.WaitForExit(3500))ShutdownErrors.Add("设备宿主尚未退出");
+                    if(!host.WaitForExit(14000))ShutdownErrors.Add("设备宿主尚未退出");
                 }
             }
             catch(ArgumentException){} // Already exited.
@@ -71,14 +77,24 @@ internal sealed class EndpointHub:IDisposable
         }
     }
     static NamedPipeClientStream Client()=>new(".",DeviceLink.Name,PipeDirection.InOut,PipeOptions.CurrentUserOnly|PipeOptions.Asynchronous);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out int id);
+    static int HostProcess(NamedPipeClientStream pipe)=>GetNamedPipeServerProcessId(pipe.SafePipeHandle,out var id)?id:-1;
     internal static int StopHost()
     {
         using var client=Client();
         try{client.Connect(900);}catch(TimeoutException){return 2;}
         using var writer=new StreamWriter(client,leaveOpen:true){AutoFlush=true};
         using var reader=new StreamReader(client,leaveOpen:true);
+        var pid=HostProcess(client);
         writer.WriteLine(JsonSerializer.Serialize(new DeviceCommand("stop")));
-        try{return reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult()=="ok"?0:1;}
+        try{
+            if(reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult()!="ok")return 1;
+            // "ok" only acknowledges the request. Wait for transport teardown.
+            using var host=Process.GetProcessById(pid);
+            return host.WaitForExit(14000)?0:1;
+        }
+        catch(ArgumentException){return 0;}
         catch(TimeoutException){return 1;}
     }
     static NamedPipeClientStream Connect(CancellationToken token)
@@ -109,6 +125,7 @@ internal sealed class EndpointHub:IDisposable
             {
                 EnsureDriver(cancel.Token);
                 using var pipe=Connect(cancel.Token);
+                bridge.Reoffer();
                 using var read=new StreamReader(pipe,leaveOpen:true);
                 using var write=new StreamWriter(pipe,leaveOpen:true){AutoFlush=true};
                 long generation=-1;
@@ -121,6 +138,7 @@ internal sealed class EndpointHub:IDisposable
                     var reply=JsonSerializer.Deserialize<HostReply>(line??throw new IOException("设备宿主已断开"))!;
                     if(reply.Generation<generation&&request.Action!="release")return;
                     generation=reply.Generation;
+                    if(request.Action=="open")FlowLog.Core.Write("pcm","capability",$"pid={reply.Pid} backend={reply.Pcm??"legacy-unknown"}");
                     HostPid=reply.Pid;
                     DefaultError=reply.Error??"";
                     if(reply.Ports!=null)Status=reply.Ports;

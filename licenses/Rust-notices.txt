@@ -1,5 +1,5 @@
-FDR Flow 1.0.0 / Windows x64 — Rust dependency notices
-The local i-slint-renderer-software 1.15.1 adaptation uses Swash for on-demand rasterization. Slint terms are in Slint.md.
+FDR Flow 1.1.0 / Windows x64 — Rust dependency notices
+flow_rt is an in-tree Rust component without external crate dependencies. The local i-slint-renderer-software 1.15.1 adaptation uses Swash for on-demand rasterization. Slint terms are in Slint.md.
 adler2-2.0.1  0BSD OR MIT OR Apache-2.0
 aligned-0.4.3  MIT OR Apache-2.0
 aligned-vec-0.6.4  MIT
@@ -10261,4 +10261,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
