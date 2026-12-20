@@ -8,3 +8,24 @@
 - fx 中四组各 48 块。每个交错样本 k 的值为 ((k×37+block×7) % 191−95) 乘以 0.00011 或 0.0017，按 block % 20 < 11 选择。第 14 块替换频段，第 26 块关闭，第 32 块重新打开。每块记录自动阈值和淡入边界等 12 个样本。原始公式及参数见对应 Rust 对照测试。
 
 现有 native/flow-rt/src/pcm/recovery.csv 继续作为队列的共享对照向量。原生传输、设备宿主和 UI 保留各自的单元测试。
+
+## 旧检查与新覆盖范围
+
+下表按 `managed-checks.txt` 的物理行号索引旧版检查。新测试会用一个参数化用例覆盖许多输入，多数实时路径直接使用原生实现，保留的是可比较的行为。部分映射只有实机验证，不能把旧版检查数量当成新版测试数量。
+
+| 行号 | 原覆盖主题 | Rust 侧依据 |
+| --- | --- | --- |
+| 1–8 | USB/IP 归属、驱动就绪、UI 协议 | `native/device-host`、`win/src/driver.rs`、`win/src/removal.rs`、`app/tests/preview.rs`。真实移除另测 |
+| 9–18 | 映射版本、PCM 清空和恢复 | `native/flow-rt/src/pcm/controller.rs` 的跨进程和回绕测试 |
+| 19–30 | 调度类别与计时尾部 | `mix/src/clock.rs`、`native/flow-rt/src/usb/io.rs`、满载线程计数。原托管调度器没有逐条迁移 |
+| 31–44 | 默认设备、异步确认、连接超时 | `win/tests/defaults_live.rs`、`win/tests/host_live.rs` 及宿主的设备状态机 |
+| 45–79 | 输出切换、断开、过期块、通道隔离 | `mix/tests/matrix.rs`、`mix/src/lane.rs`、`app/tests/signal.rs`、`app/tests/dual.rs` |
+| 80–102 | 按应用输出、双角色补偿与恢复 | `control/tests/policy.rs`、`app/tests/route_live.rs` |
+| 103–122 | 主配置、备份、迁移、驱动状态 | `contracts/tests/profiles.rs`、`control/tests/store.rs` 与安装辅助检查 |
+| 123–129 | 卸载状态、日志合并与恢复 | `win/src/removal.rs`、`app/src/log.rs`。系统驱动卸载不在离线回归中 |
+| 130–241 | 队列、漂移、欠载、回调、传输与时钟 | `native/flow-rt/src/{pcm,wasapi,usb}`、`mix/tests/allocation.rs`、`tools/stress/usb_isolation.py` |
+| 242–295 | 内置规则、应用识别、持续偏离和状态编辑 | `control/tests/{catalog,policy,protocol,store}.rs`、`win/tests/readonly.rs` |
+| 296–349 | 电平、矩阵、镜像、EQ、门限 | `mix/tests/matrix.rs`、`voice/tests/eq.rs`、双麦及 UI 独立验证 |
+| 350–388 | 降噪档、时延、异常切换、回声参考 | `voice/tests/reference.rs`、`voice/src/processor.rs` 和带生产资源的回归 |
+
+`voice-digests.txt` 来自相同的 1.1.1 原生音效文件和旧版处理链。`matches_reference_chain` 为每组生成 128 个双声道块，对整段浮点字节计算摘要，比较 16 组输出。摘要一致只说明这些确定性输入的结果一致。

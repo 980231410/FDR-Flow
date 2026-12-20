@@ -1,31 +1,38 @@
-# FDR Flow USB/IP 用户态传输模块
+# FDR Flow 实时传输
 
-仅 Windows x64。FDDeviceHost 管理设备和连接。默认由 Rust 完成 USB/IP 收发、PCM16 转换和共享队列读写。混音核心和效果器仍在托管进程。应用侧不能直接打开这个库控制 Windows 设备。
+`flow-rt` 面向 Windows x64。主程序和设备宿主分别静态链接本库。正式安装目录无需 `flow_rt.dll`，独立构建的 DLL 保留给传输测试。
 
-## 构建与验证
-
-从源码根目录在已配置 Rust MSVC 和 .NET 10 的 PowerShell 中执行。
+## 构建和测试
 
 ```powershell
-./scripts/Build-Transport.ps1 -Test
-dotnet run --project engine/tests -c Release -- --usb-offline
-dotnet run --project engine/tests -c Release -- --pcm-offline
-dotnet run --project engine/tests -c Release -- --perf
-python -B tools/stress/usb_isolation.py $env:FlowNativeDll
+cargo test --locked --release --manifest-path native/flow-rt/Cargo.toml
+cargo test --locked --release --manifest-path rust-engine/Cargo.toml -p flow-mix
 ```
 
-设备宿主在编译时链接 flow-rt，直接管理 USB/IP 传输与共享 PCM 队列（rust-pcm-v2）。混音进程通过 Runtime 中的 flow_rt.dll 调用原生接口。旧托管适配器只供离线兼容性测试使用。替换二进制前应退出混音器并停止快速启动宿主。设置 FDR_SCHED_TRACE=1 可开启逐窗口指标。
+可选的慢读测试只连接本机测试端口，不创建 Windows 虚拟设备。以下命令应在同一 PowerShell 进程执行，确保第二条命令能读取第一条设置的路径。
 
-## 所有权与线程
+```powershell
+.\scripts\Build-Transport.ps1 -Test
+python -B tools/stress/usb_isolation.py "$env:FlowNativeDll"
+```
 
-每个连接独占一个长驻工作线程。使用 WSAEventSelect 非阻塞收发与高精度等待定时器，连接间不共享时钟、队列或套接字锁。Windows 无法创建高精度定时器时使用普通可等待定时器。线程进入连接循环时请求 Pro Audio，失败再请求 Audio。每次处理最多 16 次读取、2 项到期工作和 16 次写入。13 个端口最多有 13 个等待线程。这个方案的真实开销仍需满载对照。
+## 线程与音频方向
 
-flow_create 复制描述符。flow_run 是唯一接单者，单次连接不复用。请求在提交 PCM 前可以取消，进入完成阶段后由发送队列保有直到最后一个字节写完。flow_bind 更新绑定代次，回调仅在当前调用期间借用 PCM。flow_stop 会唤醒等待，Dispose 等待 flow_run 返回后再释放 SafeHandle。不得在回调中销毁端口。普通槽 64 个，超长槽最多 4 个，合计在途上限 64。达到限额时仅断开本端口，宿主负责单设备恢复。
+主程序用 `Controller::create` 创建一次映射，控制侧持有可共享的 `Controller`，混音线程独占 `EngineIo`。宿主通过 `FD.Device.v1` 接受布局并校验 `Local\FD.PCM.<GUID>` 映射。13 个槽位的 v2 握手全部完成后方可使用。断开后重新握手，旧连接不得继续读写已解除绑定的缓冲区。
 
-## 共享内存
+| 对外端口 | PCM 方向 |
+| --- | --- |
+| 第 1–6 个虚拟扬声器 | 应用经 USB/IP 发送给宿主，混音器读取六路独立立体声流 |
+| 第 7–8 个虚拟扬声器 | 物理麦克风经处理后可选镜像。宿主应答，混音器不会把镜像读回 |
+| 第 9–13 个端口，即五个虚拟麦克风 | 混音器写入五路输出，宿主按应用采集节奏读取 |
 
-混音核心创建 Local\FD.PCM.<GUID> → 宿主校验布局 → 每个已绑定端口持有独立引用 → 连接线程按代次短借用。解除绑定先撤销指针，再等借用归零，超时保留引用并报错。端口 7、8 只做镜像应答。每连接预留 64 个常规槽和 4 个大槽，避免运行中扩容，13 个连接的槽容量约 8.75 MiB。
+物理麦克风采集和镜像在 `rust-engine/win/src/stream.rs`。物理监听由 `wasapi/` 实现。混音时钟与音效工作线程在 `rust-engine/mix`，模型加载和算法实现在 `rust-engine/voice`。
 
-## 诊断口径
+每个 USB/IP 连接有自己的工作线程、套接字、时钟和有限的请求槽。收发使用 WSAEventSelect 和等待定时器，线程尝试加入 MMCSS 的 Pro Audio 或 Audio 任务。停止时先唤醒等待，再回收连接资源。解除绑定先撤销访问，再等活动借用归零，不能在回调中销毁端口。
 
-arrivalUs 和 deliveryUs 分别是相邻完整收包、交付的间隔超出上一包时长的微秒数。它们含用户态唤醒时间。bodyUs、deadlineUs、workUs 和 sendUs 是窗口峰值。adjust、severe 是校正和重建时基次数。gapFrames 是按时钟落后量折算的帧数，不能当作实测丢帧。recoveryUs 是触发校正的请求从收齐到完成 PCM 的耗时。highWater、poolFull、canceled 和 reconfigs 是连接级统计。mmcss 的 0、1、2 分别代表未注册、Pro Audio、Audio。性能测试的 CPU 时间包含模拟收发双方，托管分配量仅计托管堆。原生 alloc/free 仅统计连接循环内的 Rust 分配器调用，排除启动、销毁和操作系统内部分配。
+## 回归与诊断
+
+- `pcm/controller.rs` 覆盖跨进程握手、双向传输、环形队列回绕、端口隔离和释放。`pcm/queue.rs` 覆盖补包、停顿和不同步时钟。`wasapi/budget.rs` 覆盖回调相位、设备周期和播放预算。
+- `arrivalUs` 和 `deliveryUs` 表示收包与交付间隔超出前一包时长的部分，包含用户态调度。`gapFrames` 是对时钟落后的折算，不能直接算作丢帧。
+- `bodyUs`、`deadlineUs`、`workUs`、`sendUs` 是统计窗口内的峰值。`adjust` 和 `severe` 分别记录时钟校正和时基重建。`mmcss` 的 0、1、2 分别表示未注册、Pro Audio 和 Audio。
+- 音频循环中的分配计数只覆盖被观测线程经过 Rust 全局分配器的调用。系统音频服务、驱动和第三方原生库内部分配不在其中。有关信号回环和测量限制，见[稳定性测试说明](../../tools/stress/README.md)。

@@ -1,71 +1,89 @@
 # FDR Flow 开发说明
 
-## 构建与测试
+本分支把混音引擎、桌面控制、安装维护、信号探针和打包工具迁移到了 Rust。应用保留原有 Slint 界面、USB/IP 设备标识、配置格式和音效模型。历史实现和参考检查保存在 Git 标签 `v1.1.1`。当前分支还没有发布新版本。
 
-目标为 Windows x64。使用 Rust MSVC stable、Visual Studio C++ Build Tools、Windows SDK、.NET 10 SDK 与 PowerShell 7。默认使用系统安装的开发工具。仅在已准备好 `%LOCALAPPDATA%\FDRFlow-Build` 工具目录时才需加上 `-LocalTools`。
+## 构建 Windows x64 安装包
 
-从“源码”目录执行以下命令。输出目录必须为空或尚未创建，避免覆盖正在运行的程序。
+准备 x86_64-pc-windows-msvc 的 Rust stable、Visual Studio C++ Build Tools、Windows SDK 和系统的 `tar.exe`。首次在线构建还需要 `curl.exe`。构建不需要 .NET SDK、C# 编译器或本机已安装的 FDR Flow。运行应用时仍需要 USB/IP 驱动，安装程序会检测并按需安装。
+
+在仓库根目录打开开发者终端。为每次打包选择一个新的输出目录。
 
 ```powershell
-pwsh -NoProfile -File .\scripts\Build.ps1 -Test -Setup -OutputDir '.\dist\FDR Flow 1.1.1-x64'
-pwsh -NoProfile -File .\scripts\Preview.ps1 -Package '.\dist\FDR Flow 1.1.1-x64' -Screenshots '.\target\preview'
+$out = Join-Path $PWD 'dist\rust-check'
+cargo run --locked --manifest-path rust-engine/Cargo.toml -p xtask -- package --out "$out" --test --setup
+cargo run --locked --manifest-path rust-engine/Cargo.toml -p xtask -- verify --out "$out"
 ```
 
-`-Test` 运行 Rust 单元测试与引擎的离线测试。Preview 只启动独立的内存预览，通过该进程的窗口句柄操作并截图。不得将测试通过视为完成真实设备的听感、插拔、恢复与压力验证。硬件回归前提见 [引擎说明](engine/README.md)。
+`package` 构建核心、更新工具、宿主和界面，写入图标与版本资源，校验原生 DLL 和模型。`--test` 运行四个 Cargo 工程的离线回归及含模型的音效对照。`--setup` 额外生成 Inno Setup 安装包。首次运行会下载缺少的依赖。输出物包括以下文件。
 
-## 工程结构
+| 位置 | 用途 |
+| --- | --- |
+| `FDR Flow/` | 供安装器使用的文件树。可从这里启动预览 |
+| `manifest.json` | 文件路径、长度及 SHA-256。`verify` 会重新计算并核对 |
+| `FDR Flow-Setup-<版本>-x64.exe` | 含 USB/IP 安装器的安装程序 |
+| `SHA256SUMS.txt` | 安装程序校验值 |
 
-- `src/main.rs` 在 Slint 事件循环处理状态和页面切换。专用线程只负责读引擎消息，拖动过程合并为约 16 ms 一次的配置提交。关闭时先提交最后一帧配置。
-- `src/mixer.rs` 与 `ui/mixer.slint` 处理路由矩阵、应用拖放、监听选择与物理麦克风。`settings.rs` 和 `settings.slint` 提供设备、优先级和规则编辑。`effects.rs` 和 `effects.slint` 处理 EQ 频响及参数编辑。`latency.rs` 根据实际输出路径生成延迟明细。
-- `engine/desktop` 以继承的标准输入输出连接子进程，不启动网络服务。消息是 UTF-8 单行 JSON。界面发出 ready 之后核心回传 state、scan、levels，配置通过 state 发送完整快照。控制消息与实时 PCM 数据分离。主程序退出时，界面收到 quit 或输入管道关闭便退出。
-- `engine/src` 负责应用路由、DSP、配置和音频引擎。`native/device-host` 是独立的 Rust 设备宿主，静态链接 USB/IP 传输代码，沿用原有的 USB 序列号、设备标识和管道协议。`native/flow-rt` 也构建为 `Runtime/flow_rt.dll` 供引擎调用原生 WASAPI 监听。
-- `vendor/i-slint-renderer-software` 从 Slint 1.15.1 同版本源码派生，通过 Cargo 的本地补丁启用。系统字体以共享数据和字形映射元数据保留，中文版优先使用 Microsoft YaHei UI。Swash 对包含汉字的字体禁用逐字网格拟合，按需绘制字形，复用 Slint 的 1 MiB 位图缓存。修改涉及 Cargo.toml、fonts.rs、fonts/systemfonts.rs、fonts/vectorfont.rs 和 lib.rs。升级 Slint 时需同步评估该补丁及中英文、不同字重和 DPI 的表现。依赖变动后在对应 Cargo 环境运行 `scripts/Notices.ps1` 刷新第三方许可清单。
-- 原版及其构建项目独立保留在同级 FD Mixer 的归档目录中。新版工程不引用原版源码或发行目录进行构建。
+不要在暂存目录里生成截图、变更配置或写测试日志。打包后目录有变化，`verify` 会拒绝通过。已有程序目录要单独制作安装器时，可执行 `xtask` 的 `setup --out <目录>`，它会先核对清单，拒绝覆盖同名安装器和校验文件。
 
-## 0.1.0 本机验证记录
+### 离线重建
 
-发布前使用 Test-Release.ps1 验证安装包和暂存文件。
+在有网络的环境完成一次带 `--test --setup` 的构建，保留 Cargo 缓存和以下四个原始文件。打包工具先查已有的 NuGet 缓存，再查 `.work/native-deps`。仅从 NuGet 归档提取 x64 原生依赖。无需安装 NuGet 客户端。
 
-使用 `pwsh -NoProfile -File .\scripts\Test-Controls.ps1 -Package '.\dist\FDR Flow 1.1.1-x64'` 可单独启动 Rust 界面并注入测试配置，不启动真实引擎。已验证推子、交叉格连接、切换监听、音效旁通、拖动应用到 Chat 和关闭窗口返回的消息。交互脚本按 1200 × 780 逻辑像素的初始窗口布局编写。
+- `microsoft.ml.onnxruntime.1.24.4.nupkg`
+- `soundflow.extensions.webrtc.apm.1.4.2.nupkg`
+- `tools.innosetup.7.1.1.nupkg`
+- `USBip-0.9.8.1-x64.exe`
 
-界面进程在 100% 缩放、四路默认混音预览下的单次测量如下。测量时间为首次打开并绘制混音页后，尚未打开其他页面，不含音频核心及设备宿主。数值不能直接用于推断旧版 WebView2 或整机真实音频工作负载的内存差异。
+将原始文件放入 `.work/native-deps`。`--` 前的 `--offline` 约束 Cargo，后面的选项约束打包工具及其子构建。原始归档、模型和音效 DLL 的哈希在 `rust-engine/xtask/src/main.rs` 中固定。驱动及安装编译器还会进行发布者检查。
 
-| 渲染路径 | 工作集 | 私有内存 |
-| --- | ---: | ---: |
-| Slint 1.15.1 软件渲染原始版本 | 383.3 MiB | 334.9 MiB |
-| 按需加载字形，解压后运行 | 26.3 MiB | 9.0 MiB |
+```powershell
+cargo run --locked --offline --manifest-path rust-engine/Cargo.toml -p xtask -- package --out .\dist\offline-check --test --setup --offline
+```
 
-0.1.4 的物理播放测试只发送静音数据，仍需在独立音频环境验证真实应用分配、麦克风/耳机插拔、托盘重开、实际音效与延迟、退出后的原路由恢复。升级渲染器时需复查特殊字体和高 DPI 下的文字显示。
+PowerShell 7 包装脚本提供相同的构建入口。`-OutputDir` 接受程序文件夹，`Test-Release.ps1 -Folder` 接受它的上级目录。`-LocalTools` 仅用于预先准备好专用工具目录的机器。常规开发者终端可省略。
 
-## 0.1.4 监控与卸载
+```powershell
+.\scripts\Build.ps1 -OutputDir '.\dist\check-ps\FDR Flow' -Test -Setup
+.\scripts\Test-Release.ps1 -Folder '.\dist\check-ps'
+```
 
-- 应用输入、物理麦克风、麦克风镜像、物理监听和虚拟麦克风的读端以 30 ms 为固定队列目标。首次读取和欠载后重新预填，正常时允许消耗储备来吸收抖动。高水位优先跳过静音，持续积压时匹配双声道波形并交叉淡化，低水位时优先利用静音补充。极端积压仍可能丢弃音频。物理播放缓冲独立自适应。旧版后台宿主需要正常退出并更新后才会使用新的虚拟麦克风读端。
-- 进程路径优先用有限查询权限获取，无法访问时采用同一 PID 的 Core Audio 会话路径并核对文件名。标准输出设备仍可被应用自行指定，持续 2.4 秒在错误设备发声时用橙色边框提示。
-- WASAPI 播放目标按 5、10、15、20、30 ms 自适应，受设备周期限制。启动前 3 秒忽略短读，稳定 15 秒后降一档。界面上的播放缓冲为目标值，队列显示平滑后的采样值。手工测试可在退出应用后运行 `dotnet run --project engine/tests -c Release -- --monitor-silence`。
-- 标准卸载入口沿用 Inno Setup 的 UninstallString，移除自动生成的 QuietUninstallString，显式传入 /SILENT 仍然生效。交互式卸载确认清理选项后调用 Runtime 下的 FD-SetupUpdate.exe，按当前会话和可执行文件的完整路径定位托盘程序，等待其恢复路由并退出后再释放设备宿主。强制清理工具可能完全绕过卸载程序。
+## 源码分工
 
-## 0.1.5 应用路由
+| 目录 | 职责 |
+| --- | --- |
+| `src/`、`ui/`、`vendor/i-slint-renderer-software/` | Rust + Slint 界面、矩阵、音效、设置和按需绘制字形的渲染器补丁 |
+| `rust-engine/contracts` | 8 路输入、5 路混音、配置迁移、音效参数与 UI、设备协议 |
+| `rust-engine/control` | 应用分类、按角色记录和恢复播放偏好、修订号、配置保存与错误恢复 |
+| `rust-engine/win` | Core Audio 会话和设备、WASAPI 采集及镜像、驱动检测、宿主连接、单实例、托盘和开机项 |
+| `rust-engine/app` | 主程序、桌面消息循环、控制线程、异步设备切换、诊断与日志 |
+| `rust-engine/mix` | 48 kHz 音频时钟、480 帧处理块、固定矩阵、两路独立麦克风工作线程、延迟与电平 |
+| `rust-engine/voice` | 高通、AEC、RNNoise、DeepFilterNet3、EQ、噪声门与模型切换 |
+| `native/device-host`、`native/flow-rt` | 独立 USB/IP 宿主、共享 PCM、队列恢复、WASAPI 监听。参见[实时传输说明](native/flow-rt/README.md) |
+| `rust-engine/setup`、`rust-engine/xtask` | 更新退出握手、旧文件清理、构建、资源、清单及隔离 UI 验证 |
+| `rust-engine/probe`、`tools/stress` | Rust 数值信号和负载探针，另有 PowerShell 与 Python 实机测试工具 |
+| `assets/audio` | 应用与游戏数据、RNNoise 原生库、模型和初始状态。参见[音效组件清单](licenses/Voice-sources.md) |
 
-- SessionSampler 观察各播放设备上的音频会话，PlaybackPolicy 按可执行文件完整路径和应用身份合并会话，并优先选用正在发声的 PID。已缓存的 PID 仅用于恢复时排序，恢复前重新校验路径和身份。
-- WindowsPlaybackRoutes 封装 Windows 按应用保存的播放偏好。只有查询偏好时才将 0x80070002 和 0x80070490 视为没有覆盖，写入、读回和文件保存失败仍需处理。先读取普通和多媒体两个角色，再分别记录、设定、确认。通信角色和会话音量不参与调整。
-- 普通回归使用 `dotnet run --project engine/tests -c Release`。只读诊断使用 `--inspect-route 应用.exe`。测试机可使用 `--game-probe` 检查独立进程切换、静音、Media 和还原。打包环境请将测试项目自包含发布到工作区的独立目录，避免 Windows 应用数据目录重定向影响桌面进程启动。
-- `--live-media-probe PID 应用.exe` 是可选的真实播放测试，会临时接管指定进程的默认播放、启用 Media 与 Personal Mix 并在结束时恢复。仅适用于未固定输出且正在物理默认设备播放的桌面应用。测试会短暂中断声音，不随构建或普通回归自动运行。
+## 运行边界
 
-## 0.1.6 缓冲与音效
+- 主程序通过标准输入输出的 UTF-8 单行 JSON 驱动 `UI/FlowUI.exe`。关闭到托盘会释放界面进程。重开后界面按最新修订号同步。命令、配置和遥测与音频数据分开传递。
+- 控制侧编译路由图，在音频块边界交给混音线程。设备打开、模型资源准备、配置保存和日志写入均在混音线程外进行。麦克风工作线程互相独立。迟到结果按序号和代次丢弃，禁止把未处理原声作为降级输出。
+- 六路应用输入来自虚拟扬声器。两路物理麦克风通过 WASAPI 采集，处理后可同时送入矩阵和两个镜像端点。镜像不作为应用源回读。每个交叉格的 L/R 是总音量的独立比例。物理监听使用选定混音的结果。
+- `%LOCALAPPDATA%\FDRFlow\mixer.json` 保存通道、音效和分流规则。`playback-restore.json` 记录需还原的 Windows 播放偏好，按应用身份和角色核对。普通和多媒体角色独立处理。正常退出先还原受管应用，再结束音频、释放设备。默认输入恢复，默认输出按现有产品规则跟随本次物理监听，通信角色保持独立。快速启动只保留禁用端点的设备宿主。
+- Slint 渲染器锁定 1.15.1，系统字体优先使用 Microsoft YaHei UI。升级依赖时复查本地补丁、中英文字形、字重、DPI 和窗口首帧。
 
-- 配置字段 `buffers` 下的 app、capture、mic、monitor、recording、playback 各自保存 auto 和 ms。旧配置及空对象使用默认自动模式，切回手动可恢复上一次手动档位。软件队列可选 10、20、30、40 ms，采集可选 10、20、30 ms，物理播放可选 5、10、15、20、30 ms，实际播放受设备周期限制。
-- 应用和麦克风输入队列默认 10 ms，物理监听及虚拟麦克风输出默认 20 ms。自动队列 2 秒内两次独立欠载升一档，连续供给 15 秒后回落一档。桥接区原有 64 字节头中的第 4 个 64 位槽存放队列策略，负数代表自动起始档位，正数代表固定目标，零保留旧版 30 ms 行为。旧宿主需重启更新。
-- 实时混音时仅为启用 AI 且强度大于零的输入启动独立线程，在混音前约 5 ms 投递 10 ms 帧，最多保留一帧迟到结果。截止时没有结果则该路暂时静音，其他输入继续。延迟统计使用该路读入时的队列长度及提交到取回间隔，将推理耗时与等待时间分开，模型算法仍为 42 ms。离线处理按调用顺序同步运行。
-- 系统虚拟设备页只在宿主报告连接中的端点时显示作者提示。噪声门自动阈值只在处理器内跟随噪声底，界面保留手动值。
+## 检查与发布
 
-## 0.1.7 混音与均衡器
+```powershell
+cargo test --locked --release --workspace --manifest-path rust-engine/Cargo.toml
+cargo test --locked --release --manifest-path native/device-host/Cargo.toml
+cargo test --locked --release --manifest-path native/flow-rt/Cargo.toml
+cargo test --locked --release
+cargo clippy --locked --workspace --all-targets --no-deps --manifest-path rust-engine/Cargo.toml -- -D warnings
+cargo run --locked --manifest-path rust-engine/Cargo.toml -p flow-probe -- selftest
+```
 
-- 首行渐变遮罩按最后一个混音列的位置裁切，并随横向滚动更新。
-- 每个输入保留 8 个 EQ 收藏位。读取旧版的 5 位数组时按原顺序补 3 个空位。旧版本只接受 5 位数组，回退前请恢复旧配置备份。
-- 仅将验证通过的安装程序发布到打包产物目录。
-
-## 0.1.9 启动与交互
-
-- Windows 软件渲染器在启动前三帧完整绘制，窗口定位后再请求刷新，随后继续按变化区域绘制。
-- 混音区左上使用直角。应用卡片保留拖动分配，取消单击菜单。系统虚拟设备页常显 [作者的话]。
-- 准备安装页和安装步骤共用 USB/IP 检测。缺少驱动时提醒用户先完成 USB 文件传输、暂停录音和通话。
+- 运行 `& "$out\FDR Flow\FDR Flow.exe" --preview-host` 使用内存预览，无需接管音频或写用户配置。`--diagnose` 只读枚举设备并使用合成信号检查模型，写出 `%LOCALAPPDATA%\FDRFlow\diagnostics.json`。
+- `Test-Release.ps1` 在独立报告目录保存校验结果、截图和日志。`-Headless` 会跳过界面检查。`NOT_RUN` 代表需要单独验证。硬件测试只按具体测试名和环境变量启用，避免批量执行所有忽略项。
+- [回归样本](rust-engine/tests/fixtures/v1.1.1/README.md)保留了旧实现的行为依据。[实机探针说明](tools/stress/README.md)给出设备、负载、标记和报告口径。[本轮验收记录](docs/Rust重构验收.md)区分了已验证和待验证项。
+- 正式改版本时，运行 `.\scripts\Set-Version.ps1 -Version <主.次.修订>` 同步产品工程和锁文件。变更依赖后用 `.\scripts\Notices.ps1` 刷新许可清单。在新的输出目录重建并重新验证。当前版本号与已发布的 1.1.1 相同，候选安装程序共享原 AppId，直接安装会覆盖同目录版本。
+- 升级和卸载演练请用可恢复的系统。先验证安装选项、驱动、热更新握手和卸载范围，再决定是否发布。回退时先正常退出当前版本并确认待恢复项，随后使用已验证的原安装程序。避免并行打开新旧引擎、清空恢复记录或用旧备份覆盖用户的新编辑。
