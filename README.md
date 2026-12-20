@@ -2,7 +2,7 @@
 <h1 align="center">FDR Flow</h1>
 <p align="center"><strong>Windows 实时音频路由与混音工具</strong></p>
 <p align="center">
-  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版</strong></a>　·　
+  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版 · 1.2.0</strong></a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　<a href="https://github.com/980231410/FDR-Flow/issues">反馈问题</a>　·　
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
@@ -11,6 +11,8 @@
   <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="49%" alt="FDR Flow 混音矩阵"></a>
   <a href="docs/images/voice.png"><img src="docs/images/voice.png" width="49%" alt="FDR Flow 音效面板"></a>
 </p>
+
+**1.2.0** 的混音核心已迁移到 Rust，安装包比 1.1.1 缩小约 41%。可直接覆盖升级，保留原有通道、应用分配和音效预设。[查看本次更新](https://github.com/980231410/FDR-Flow/releases/tag/v1.2.0)
 
 ## 功能
 
@@ -25,9 +27,11 @@
 | **延迟与缓冲** | 分通道延迟估算、分段耗时、自适应缓冲与手动设置、低延迟 / 平衡 / 稳定优先三种策略 |
 | **系统集成** | Windows 默认输入输出设置、退出时恢复应用路由、Rust 原生快速启动宿主、托盘运行、开机自启动 |
 
-## 从源码构建
+## 安装与升级
 
-本分支使用 Rust 编写混音核心、设备宿主、桌面控制和安装维护工具，界面使用 Rust + Slint。目标平台为 Windows x64。构建步骤见[开发说明](DEVELOPMENT.md)，当前重构的验证范围见[验收记录](docs/Rust重构验收.md)。顶部下载链接仍指向已发布的正式版。
+支持 Windows x64。安装程序会检测并按需安装 USB/IP 驱动。首次连接时，Windows 需要一些时间识别 13 个虚拟设备。升级会短暂中断混音，建议先暂停直播或录音。
+
+[使用说明](docs/使用说明.md) · [Rust 重构验收记录](docs/Rust重构验收.md)
 
 ## 贡献者
 

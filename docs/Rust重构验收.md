@@ -1,8 +1,8 @@
-# FDR Flow · Rust 重构验收记录
+# FDR Flow 1.2.0 · Rust 重构验收记录
 
-2026 年 12 月 20 日 · Windows x64 · 基线 [v1.1.1](https://github.com/980231410/FDR-Flow/tree/v1.1.1) · 本地候选
+2026 年 12 月 20 日 · Windows x64 · 基线 [v1.1.1](https://github.com/980231410/FDR-Flow/tree/v1.1.1) · 1.2.0 发布前验证
 
-**主程序、设备宿主、界面、安装辅助和压力探针已能以 Rust 构建。** 本轮验证支持进入候选试用。正式版未覆盖，未变更公开版本号。软件继续使用 Slint、Windows Core Audio、USB/IP、RNNoise、WebRTC APM、ONNX Runtime、DeepFilterNet3 和 Inno Setup。构建与测试入口见[开发说明](../DEVELOPMENT.md)。
+**本记录来自 1.2.0 开发期间的 Rust 候选版。** 候选版沿用 1.1.1 版本号，正式版统一为 1.2.0。主程序、设备宿主、界面、安装辅助和压力探针均使用 Rust。软件继续使用 Slint、Windows Core Audio、USB/IP、RNNoise、WebRTC APM、ONNX Runtime、DeepFilterNet3 和 Inno Setup。构建与测试入口见[开发说明](../DEVELOPMENT.md)。
 
 ## 验收范围
 
@@ -54,4 +54,4 @@
 
 这组数字不能当作双麦开质量档、运行完整应用分流、前台 UI 或其他硬件的资源承诺。满载时宿主 CPU 略高于旧版历史记录，各轮负载不同。此次没有验证长时间连续运行、所有音频设备插拔、混合 DPI、不同 Windows 版本、全新系统首次装驱动或实际覆盖用户安装。系统回环也不能证明声卡、蓝牙和耳机输出绝对无断流。
 
-候选安装包沿用原应用 ID。要先看界面，可从独立构建目录运行 `FDR Flow.exe --preview-host`。如需回退已安装的候选，请先从托盘正常退出，确认应用偏好与设备释放完成，保留当前配置与恢复日志的副本，再运行原版安装程序。仍有未恢复项目时先处理设备缺失或占用，避免直接删除日志或整份覆盖配置。
+1.2.0 安装包沿用原应用 ID。要先看界面，可从独立构建目录运行 `FDR Flow.exe --preview-host`。如需回退到 1.1.1，请先从托盘正常退出，确认应用偏好与设备释放完成，保留当前配置与恢复日志的副本，再运行 [1.1.1 安装程序](https://github.com/980231410/FDR-Flow/releases/tag/v1.1.1)。仍有未恢复项目时先处理设备缺失或占用，避免直接删除日志或整份覆盖配置。

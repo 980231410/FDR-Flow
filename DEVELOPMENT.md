@@ -1,6 +1,6 @@
 # FDR Flow 开发说明
 
-本分支把混音引擎、桌面控制、安装维护、信号探针和打包工具迁移到了 Rust。应用保留原有 Slint 界面、USB/IP 设备标识、配置格式和音效模型。历史实现和参考检查保存在 Git 标签 `v1.1.1`。当前分支还没有发布新版本。
+从 1.2.0 起，混音引擎、桌面控制、安装维护、信号探针和打包工具均使用 Rust。应用保留原有 Slint 界面、USB/IP 设备标识、配置格式和音效模型。历史实现和参考检查保存在 Git 标签 `v1.1.1`。
 
 ## 构建 Windows x64 安装包
 
@@ -85,5 +85,5 @@ cargo run --locked --manifest-path rust-engine/Cargo.toml -p flow-probe -- selft
 - 运行 `& "$out\FDR Flow\FDR Flow.exe" --preview-host` 使用内存预览，无需接管音频或写用户配置。`--diagnose` 只读枚举设备并使用合成信号检查模型，写出 `%LOCALAPPDATA%\FDRFlow\diagnostics.json`。
 - `Test-Release.ps1` 在独立报告目录保存校验结果、截图和日志。`-Headless` 会跳过界面检查。`NOT_RUN` 代表需要单独验证。硬件测试只按具体测试名和环境变量启用，避免批量执行所有忽略项。
 - [回归样本](rust-engine/tests/fixtures/v1.1.1/README.md)保留了旧实现的行为依据。[实机探针说明](tools/stress/README.md)给出设备、负载、标记和报告口径。[本轮验收记录](docs/Rust重构验收.md)区分了已验证和待验证项。
-- 正式改版本时，运行 `.\scripts\Set-Version.ps1 -Version <主.次.修订>` 同步产品工程和锁文件。变更依赖后用 `.\scripts\Notices.ps1` 刷新许可清单。在新的输出目录重建并重新验证。当前版本号与已发布的 1.1.1 相同，候选安装程序共享原 AppId，直接安装会覆盖同目录版本。
+- 正式改版本时，运行 `.\scripts\Set-Version.ps1 -Version <主.次.修订>` 同步产品工程和锁文件。变更依赖后用 `.\scripts\Notices.ps1` 刷新许可清单。在新的输出目录重建并重新验证。安装程序沿用原 AppId，直接安装会覆盖同目录版本。
 - 升级和卸载演练请用可恢复的系统。先验证安装选项、驱动、热更新握手和卸载范围，再决定是否发布。回退时先正常退出当前版本并确认待恢复项，随后使用已验证的原安装程序。避免并行打开新旧引擎、清空恢复记录或用旧备份覆盖用户的新编辑。
