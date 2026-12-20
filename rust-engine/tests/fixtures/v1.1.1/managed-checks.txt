@@ -1,0 +1,388 @@
+USB/IP controller slot independent of logical device
+USB/IP reject wrong product or incomplete identity
+USB/IP reused slot does not match previous lease
+cancel only matching USB/IP retry
+reject malformed saved import
+missing cancellation evidence preserves lease
+USB/IP delayed availability and timeout
+Slint IPC and legacy profile migration
+host accepts bridge name across versions
+recording queue primes to 30 ms
+shared mic transport
+shared reader retains 30 ms
+shared queue reports reserve plus next frame
+discarded audio not counted in latency
+separate USB queues
+shared queue bounded at 250 ms
+overflow preserves continuous audio and trims excess
+transport recovers without stale audio
+audio scheduling groups
+single MMCSS registration
+MMCSS fallback
+MMCSS unavailable
+trace overflow bounded
+trace drain and reuse
+timing tail 5
+timing tail 30
+timing tail 100
+timing tail 300
+timing tail 600
+timing tail 2300
+default change acknowledged late
+offline default retained independently
+persisted original restored after reconnection
+manual default respected on shutdown
+exit follows smart priority even after a manual override
+exit monitor persists across reopen
+offline monitor restores prior defaults
+package helpers share a single playback policy
+per-process playback preferences excluded from system defaults
+slow device started
+slow endpoint does not block peer
+late confirmation completes
+ready endpoint reused without toggling
+timeout never issues duplicate enable
+detaching monitor preserves shared source and stream
+reconnect starts with clean prefill
+no audio from previous connection
+switching monitor bus clears old padding
+overflow while detached cannot replay old data
+producer resumes after dropping a full disconnected queue
+alternating frame snapshots use only the selected monitor gain
+gap=1 ms, no invented samples
+gap=3 ms, no invented samples
+gap=4 ms, no invented samples
+gap=10 ms, no invented samples
+gap=11 ms, no invented samples
+gap=30 ms, no invented samples
+gap=31 ms, no invented samples
+gap=100 ms, no invented samples
+mapped application partial read, preserve raw count
+no replay across empty reads
+clear invalidates history before prefill
+one input read, three sends, saturated third sink
+single cell mute leaves other sends alive
+user mute never counted as a missing input
+no dry leak before staged worker handoff
+reject staged worker after generation change
+pipeline waits for real blocks
+capture notification drives two frames
+ordered live voice 3
+ordered live voice 4
+no queued speech after suspend
+100 ordered blocks vs reference quality max error 0
+100 ordered blocks vs reference performance max error 0
+isolated worker 5 ms, late and cancelled frames rejected
+isolated worker 10 ms, late and cancelled frames rejected
+isolated worker 20 ms, late and cancelled frames rejected
+isolated worker 50 ms, late and cancelled frames rejected
+isolated worker 200 ms, late and cancelled frames rejected
+both missing per-app role results mean system default
+access denied is not treated as a default preference
+active audio utility before silent helper
+paused identity c:\review\audio-test.exe
+paused identity pkg:package_x!app
+watch suspect even with slow device refresh
+stale stream cancels suspicion
+invalid helper PID retries known session, both roles set
+unchanged preference avoids repeat writes
+unset roles return to default
+retarget preserves distinct previous roles
+second role failure compensates the first role
+failed retarget preserves both previously assigned roles
+original pair survives compensation
+missing target on write is reported once
+retry preserves journal
+unacknowledged write cannot pass routing verification
+external selection wins on release
+one actionable error, no mismatch warning on failed initial read
+write error is not duplicated for roles or helpers
+retry after failed write applies the selected Media device once per role
+verified active session does not churn output preferences
+unavailable endpoint releases both roles
+verified backup preserves disconnected send, L/R, slot eight, overrides
+damaged original retained
+locked at startup cannot overwrite after unlock
+recover flushed first write
+unsafe write blocked
+unsafe write blocked {
+unsafe write blocked {}
+unsafe write blocked {"schema":4}
+unsafe write blocked {"schema":5}
+setup cannot take defaults
+save retries without UI timer
+exit flushes latest version
+two same-name paths, helper processes and inherited filename
+removing precise rule restores filename override
+package identity survives upgrade
+predictions match game and monitoring policy
+60 ms peak hold, cadence 5
+60 ms peak hold, cadence 10
+60 ms peak hold, cadence 15
+driver readiness states
+independent removal status and failure precedence
+log flush deadline
+journal first/last, separate endpoints and recovery
+bounded rotation preserves route recovery
+locked journal backs off
+unwritable journal cannot stop cleanup
+recover interrupted log
+legacy monitor estimates
+native rejects missing device without using default
+reject invalid monitor request
+shared Rust and managed recovery vectors, wrap and capacity
+756 recovery combinations with no added wait
+30 simulated minutes clock drift -1
+30 simulated minutes clock drift 1
+live padding target without reopening
+lower hardware period requires negotiation
+raise on negotiated 10 ms device
+reuse proven device floor on return to low
+default latency settings
+persist buffer overrides and validate capture
+low latency defaults
+explicit stable profile
+manual queue survives profile change
+full clear admits the first new block
+idle recording has no false overflow
+recording shortage reaches controller exactly once
+stereo markers survive full clears across wraparound
+101 repeated 30 ms USB supply stalls without audible gaps or L/R changes
+report dry input before the monitor
+restart with first supplied frame and ramp
+stereo 10 ms stall, replenishment 0
+stereo 10 ms stall, replenishment 1
+stereo 10 ms stall, replenishment 2
+stereo 20 ms stall, replenishment 0
+stereo 20 ms stall, replenishment 1
+stereo 20 ms stall, replenishment 2
+stereo 30 ms stall, replenishment 0
+stereo 30 ms stall, replenishment 1
+stereo 30 ms stall, replenishment 2
+stereo 40 ms stall, replenishment 0
+stereo 40 ms stall, replenishment 1
+stereo 40 ms stall, replenishment 2
+stereo 60 ms stall, replenishment 0
+stereo 60 ms stall, replenishment 1
+stereo 60 ms stall, replenishment 2
+stereo 100 ms stall, replenishment 0
+stereo 100 ms stall, replenishment 1
+stereo 100 ms stall, replenishment 2
+stereo 150 ms stall, replenishment 0
+stereo 150 ms stall, replenishment 1
+stereo 150 ms stall, replenishment 2
+stereo 250 ms stall, replenishment 0
+stereo 250 ms stall, replenishment 1
+stereo 250 ms stall, replenishment 2
+stereo 300 ms stall, replenishment 0
+stereo 300 ms stall, replenishment 1
+stereo 300 ms stall, replenishment 2
+no regression on repeated stalls 50
+no regression on repeated stalls 100
+no regression on repeated stalls 300
+no regression on repeated stalls 500
+no regression on repeated stalls 1500
+stable callback protection across 200 offsets with continuous normal playback
+stable sparse callback protection
+stable callback hold
+stable callback recovery
+app starts at 10 ms
+a single stalled producer counts once
+resume immediately after repeated stalls
+recover floor, allow runtime manual change
+return from fixed queue to automatic
+independent input and recording floors
+host continues reading when reserve increases
+monitor FIFO 100 ms -> 31 ms in one callback
+stereo splice continuity, max step 0.057708602
+30 s clock drift: monitor FIFO 44 ms, padding 10 ms
+input and recording output retain reserve plus next packet
+30 s jitter: 60 two-tick stalls with no dropped or silent frames
+physical output preserves 30 ms reserve through 60 stalls
+two upstream outages only grow the FIFO
+repeated prefill callbacks do not raise either target
+reset queue and playback history on disconnect
+isolated late callbacks do not increase playback padding
+underflow step and ceiling 10
+underflow step and ceiling 15
+underflow step and ceiling 20
+underflow step and ceiling 30
+underflow step and ceiling 30
+no early buffer reduction at 30
+stable recovery step 20
+no early buffer reduction at 20
+stable recovery step 15
+no early buffer reduction at 15
+stable recovery step 10
+no early buffer reduction at 10
+stable recovery step 5
+no early buffer reduction at 5
+stable recovery step 5
+respect minimum device period
+empty device startup does not cause adaptation
+late callback reported
+status visible for two seconds
+healthy callbacks clear status only
+reopen resets status
+write only 5 ms in a 30 ms endpoint
+one producer outage does not repeatedly increase playback
+retain existing 5 ms of WASAPI padding
+no audio discarded on buffer recovery
+remove only surplus quiet stereo frames
+manual playback respects hardware floor and disables adaptation
+small low-latency endpoint requests shared fallback
+stable shared mode can retry a previously available 5 ms stream
+device minimum prevents repeated unsupported low latency requests
+preallocated timing and allocation-free stable mix loop
+3000 marked frames across four applications, two microphones and input swaps
+out-of-order observations preserve five second expiry
+USB 8 playback and 5 capture, stereo/sequence/ISO
+partial read, invalid ISO, full queue release all leases
+USB 8 playback and 5 capture, stereo/sequence/ISO
+partial read, invalid ISO, full queue release all leases
+first run tray, fast start and Smart Switch
+first run voice effects, manual -36 dB, strength 75%
+defaults
+unmatched apps default to direct output
+unmatched and Windows follow monitor
+fixed physical independently of monitoring
+disconnected or virtual direct destination uses smart physical
+monitoring presets use physical output independently of fallback
+manual routing independent of warning exceptions
+recognized media badge distinct from fallback
+extended catalog
+communication presets
+browser presets
+830 executable aliases, 9930 game signatures
+six active by default
+endpoint follows row
+only ready channels receive endpoint ids
+builtin rule edits
+existing endpoint cannot mask rule
+drag override wins over bound endpoint
+limited query resolves executable
+Core Audio game session path fallback
+reject misleading session path
+silent target cannot hide a bypassing game
+OBS monitoring can remain on another device without triggering mismatch
+old session before destination does not trigger a warning
+destination before old session does not trigger a warning
+a silent session cannot trigger a route warning
+continuous playback outside target still warns after 2400 ms
+retarget, observation gaps and disabled routes reset the warning
+same executable collapsed and 5000 ms expiry
+resumed app retains badge and manual assignment
+mic needs explicit selection
+mic enabled
+app precedence
+device command fallback
+smart switch hotplug and virtual exclusion
+smart output independent from fixed monitoring
+direct fallback does not override a recognized app
+manual routing takes precedence
+stereo send persists
+default choices persist
+disabled mix releases only default input
+legacy settings retain previous behaviour
+persist fast start independently of tray
+legacy default migrated, user assignment preserved
+v3 migration merges channel overrides, discards separate device switches
+v3 upgrade connects empty application rows once and preserves existing routes
+0.2 migration only fills empty sends
+explicit disconnect stays disconnected
+explicit mic effects retained
+preserve explicit AEC on, reset unused 0.5.1 voice preset
+atomic state roundtrip
+post-fader peak and unchanged frame suppression
+monitor delay separate from Game and muted send
+source x send gain
+isolated muted bus
+collapsed stereo send multiplies master and left
+independent right gain on stream
+global mute
+mute clears both meter lanes immediately
+muted input clears latency
+independent stereo peaks
+silent fader settles to zero
+biquad 1 kHz +6 dB
+expander attenuation
+tracked noise floor
+EQ history cleared on re-enable with silent input
+all sub-effects off is exact passthrough
+forced app speech effects ignored
+zero strength preserves high pass without inference
+rename only changes host layout
+mirror and mix track channel labels
+mirror toggle preserves endpoint layout
+unrenamed mirror follows physical name
+enabled AI executes actual inference
+muted AI drains input without model work
+stream remains active when monitor send muted
+no audible sends suspends processing
+mirror defaults off
+physical mic mirror keeps independent echo processing
+muted mirror no longer schedules work
+realtime AI produces audio
+short mute reuses clean worker 1
+short mute reuses clean worker 5
+short mute reuses clean worker 19
+realtime mute drains without output, submission or continued inference
+realtime resume drops old samples and accepts fresh audio
+transactional stereo and band patches
+gain and EQ skip topology and policy
+stale patch cannot recreate a deleted send
+application rule only invalidates routing
+monitor change propagates to routing, device and graph
+bounded fader allocations with 0 rules
+bounded fader allocations with 500 rules
+bounded fader allocations with 2000 rules
+preserve old enabled microphone quality and routing
+mode persists on second load
+legacy AI off defaults performance
+mode patch is parameter only
+invalid mode falls back to performance
+EQ only game
+EQ only chat
+EQ only media
+EQ only browser
+EQ only aux1
+EQ only aux2
+performance measured wet alignment 960
+performance exact dry alignment and step count over 15s
+performance mono runs only once
+performance stereo anti-phase isolation
+quality measured wet alignment 2016
+quality exact dry alignment and step count over 15s
+quality mono runs only once
+quality stereo anti-phase isolation
+neural feed initially valid
+discard hotplug or cleared input generation
+independent AEC scheduling
+mode alone never starts neural worker
+unavailable model retains active bank
+latest generation after warm fade quality
+latest generation after warm fade performance
+real-time neural processor receives work
+dry channel continues during delayed AI
+never leak an unprocessed frame on a missed deadline
+dry channel continues during delayed AI
+never leak an unprocessed frame on a missed deadline
+dry channel continues during delayed AI
+never leak an unprocessed frame on a missed deadline
+mix clock is independent of stalled inference
+neural results rejoin the correct channel after overrun
+bypass retires worker and drops stale AI output
+input and monitor queue latency counted separately
+per-component queue, frame and WASAPI budgets
+component timing separates DSP execution from fixed model latency
+published timing snapshot remains stable
+bypassed effects clear individual times
+model delay disappears with effects bypassed
+no stale estimate after disconnect
+each active input reports its own queue
+recording delays exclude channel and monitoring latency
+WebRTC desktop AEC + HPF + DFN3 + IIR + expander, 125 frames in 839 ms
+DFN3 impulse peak aligned at 2016 samples (42 ms)
+AEC can turn off without AI, no residual processing
+application audio cannot enter AEC
+AI with AEC off is independent of playback reference

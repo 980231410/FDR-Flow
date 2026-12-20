@@ -12,3 +12,4 @@
 /.work/
 __pycache__/
 *.pyc
+/rust-engine/target/
