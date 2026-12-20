@@ -96,8 +96,43 @@ windows_core::imp::define_interface!(Routes, RoutesVtbl, 0xab3d4648_e242_459f_b0
 #[repr(C)]
 pub struct RoutesVtbl {
     parent: IUnknown_Vtbl,
-    reserved: [usize; 23],
+    reserved: [usize; 22],
+    set: unsafe extern "system" fn(*mut c_void, u32, i32, i32, *mut c_void) -> HRESULT,
     get: unsafe extern "system" fn(*mut c_void, u32, i32, i32, *mut HSTRING) -> HRESULT,
+}
+/// Kept version-specific and separate from normal IMMDevice enumeration.
+pub struct ApplicationRoutes(Routes);
+impl ApplicationRoutes {
+    pub fn activate() -> Result<Self> {
+        unsafe {
+            RoGetActivationFactory::<Routes>(&HSTRING::from(
+                "Windows.Media.Internal.AudioPolicyConfig",
+            ))
+            .map(Self)
+        }
+    }
+    pub fn read(&self, pid: u32, role: usize) -> Result<String> {
+        if role > 1 || pid == 0 {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
+        let mut value = HSTRING::new();
+        let hr = unsafe { (self.0.vtable().get)(self.0.as_raw(), pid, 0, role as i32, &mut value) };
+        // Only this getter maps an absent persisted preference to the default device.
+        if matches!(hr.0 as u32, 0x80070002 | 0x80070490) {
+            return Ok(String::new());
+        }
+        hr.ok()?;
+        Ok(value.to_string_lossy())
+    }
+    pub fn write(&self, pid: u32, role: usize, device: &str) -> Result<()> {
+        if role > 1 || pid == 0 || device.contains('\0') {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
+        let value = HSTRING::from(device);
+        // Borrow only for the duration of this ABI call. An empty HSTRING is a null handle.
+        let raw = unsafe { std::mem::transmute_copy::<HSTRING, *mut c_void>(&value) };
+        unsafe { (self.0.vtable().set)(self.0.as_raw(), pid, 0, role as i32, raw).ok() }
+    }
 }
 fn overridden(id: &str, role: usize) -> bool {
     unsafe {
@@ -120,7 +155,7 @@ fn overridden(id: &str, role: usize) -> bool {
             ))
     }
 }
-fn owned(p: PWSTR) -> String {
+pub fn owned(p: PWSTR) -> String {
     unsafe {
         if p.is_null() {
             return String::new();
@@ -267,7 +302,7 @@ impl Audio {
             1000
         }
     }
-    fn device(&self, id: &str) -> Result<IMMDevice> {
+    pub fn device(&self, id: &str) -> Result<IMMDevice> {
         unsafe { self.devices.GetDevice(PCWSTR(HSTRING::from(id).as_ptr())) }
     }
     pub fn model(&self, id: &str) -> Result<String> {

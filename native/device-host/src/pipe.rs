@@ -39,7 +39,7 @@ impl Drop for Handle {
     }
 }
 
-fn sid() -> Result<String> {
+pub fn sid() -> Result<String> {
     unsafe {
         let mut token = null_mut();
         checked(OpenProcessToken(
@@ -81,11 +81,14 @@ impl Drop for Server {
 }
 impl Server {
     pub fn new() -> Result<Option<Self>> {
+        Self::for_session("FD.Device.v1")
+    }
+    pub fn for_session(prefix: &str) -> Result<Option<Self>> {
         let id = sid()?;
         let mut session = 0;
         unsafe {
             checked(ProcessIdToSessionId(GetCurrentProcessId(), &mut session))?;
-            let name = format!("FD.Device.v1.{session}.{id}");
+            let name = format!("{prefix}.{session}.{id}");
             let gate = Handle::new(CreateMutexW(
                 null(),
                 0,
@@ -177,24 +180,30 @@ impl Pipe {
         checked(GetOverlappedResult(h, &ov, &mut done, 1))?;
         Ok(done as usize)
     }
-    pub fn read(&mut self) -> Result<crate::Command> {
+    pub fn read<T: serde::de::DeserializeOwned>(&mut self) -> Result<T> {
+        let line = self.read_line(15000)?;
+        Ok(serde_json::from_slice(&line)?)
+    }
+    pub fn read_line(&mut self, timeout_ms: u32) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         loop {
             if let Some(n) = self.input.iter().position(|&v| v == b'\n') {
                 let line = &self.input[..n];
-                let parsed =
-                    serde_json::from_slice(line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(line))?;
+                let parsed = line
+                    .strip_prefix(&[0xef, 0xbb, 0xbf])
+                    .unwrap_or(line)
+                    .to_vec();
                 self.input.drain(..=n);
                 return Ok(parsed);
             }
-            if self.input.len() >= 512 * 1024 || start.elapsed().as_secs() >= 15 {
+            if self.input.len() >= 512 * 1024 || start.elapsed().as_millis() >= timeout_ms as u128 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let mut buf = [0u8; 8192];
             let n = unsafe {
                 self.operation(
                     |h, ov| ReadFile(h, buf.as_mut_ptr(), buf.len() as u32, null_mut(), ov),
-                    || 15000,
+                    || timeout_ms.saturating_sub(start.elapsed().as_millis() as u32),
                     false,
                 )?
             };

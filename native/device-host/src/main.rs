@@ -1,9 +1,8 @@
 #![windows_subsystem = "windows"]
-mod audio;
+use flow_device_host::{audio, pipe};
 mod defaults;
 mod host;
 mod imports;
-mod pipe;
 mod usb;
 
 use serde::{Deserialize, Serialize};

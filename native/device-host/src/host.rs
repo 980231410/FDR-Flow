@@ -467,7 +467,7 @@ impl Host {
     fn session(&mut self, pipe: &mut Pipe) -> Result<bool> {
         let mut sent = None;
         loop {
-            let cmd = pipe.read()?;
+            let cmd: Command = pipe.read()?;
             match cmd.action.as_str() {
                 "stop" if self.map.is_none() => {
                     pipe.send("ok")?;
