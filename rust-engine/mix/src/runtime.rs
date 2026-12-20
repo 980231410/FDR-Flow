@@ -181,7 +181,9 @@ impl Render {
                     || old.needed() != new.needed()
                     || old.fx.worker() != new.fx.worker()
                     || old.fx.echo != new.fx.echo
-                    || prior.listen != g.listen && new.fx.echo
+                    || (prior.listen != g.listen
+                        || prior.playback_generation != g.playback_generation)
+                        && new.fx.echo
                 {
                     input.reset()
                 }
@@ -237,7 +239,7 @@ impl Render {
                 if let Some(input) = src {
                     input.prepare(&VoiceRequest {
                         sequence: self.matrix.meter.sequence + 1,
-                        route: self.graph.generation,
+                        route: r.generation,
                         deadline: due,
                         fx: &r.fx,
                         reference: &self.matrix.last_playback,
@@ -269,7 +271,7 @@ impl Render {
                 port.pull(
                     &mut self.matrix.rows[i],
                     self.matrix.meter.sequence,
-                    g.generation,
+                    r.generation,
                     &r.fx,
                     g.mic_queue,
                     now,

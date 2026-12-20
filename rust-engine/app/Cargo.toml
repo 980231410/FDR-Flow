@@ -18,3 +18,4 @@ flow-win.workspace = true
 flow-rt.workspace = true
 flow-mix.workspace = true
 flow-voice.workspace = true
+windows-sys={workspace=true,features=["Win32_Foundation","Win32_System_SystemInformation"]}
