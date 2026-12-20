@@ -311,6 +311,15 @@ impl Audio {
     pub fn name(&self, id: &str) -> Result<String> {
         property(&self.device(id)?, &NAME)
     }
+    pub fn friendly_name(&self, id: &str) -> Result<String> {
+        property(
+            &self.device(id)?,
+            &PROPERTYKEY {
+                fmtid: NAME.fmtid,
+                pid: 14,
+            },
+        )
+    }
     pub fn enabled(&self, id: &str) -> Result<Option<bool>> {
         let state = unsafe { self.device(id)?.GetState()? };
         Ok(if state == DEVICE_STATE_ACTIVE {

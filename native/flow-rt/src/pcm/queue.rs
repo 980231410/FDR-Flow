@@ -1,4 +1,4 @@
-// Recording reader only. Application-input fast recovery remains in the core.
+// Shared queue policy. Only live application inputs can use fast reserve recovery.
 const MS: usize = 96;
 #[derive(Default)]
 pub struct Queue {
@@ -16,6 +16,8 @@ pub struct Queue {
     started: bool,
     first: bool,
     credit: usize,
+    fraction: usize,
+    quiet_after: usize,
     previous_after: usize,
     pub slew: i64,
     pub reason: i64,
@@ -30,6 +32,7 @@ impl Queue {
         if self.target == next {
             return;
         }
+        self.fraction = 0;
         self.previous = self.target;
         self.target = next;
         self.reason = reason;
@@ -49,6 +52,7 @@ impl Queue {
             self.high = 0;
             self.low = 0;
             self.credit = 0;
+            self.fraction = 0;
             self.mode = mode;
             self.risk = 0;
             self.last_miss = None;
@@ -106,6 +110,8 @@ impl Queue {
         if !full {
             if avail == 0 {
                 self.previous_after = 0;
+                self.fraction = 0;
+                self.quiet_after = 0;
             }
             if onset {
                 self.elapsed = 0;
@@ -129,8 +135,18 @@ impl Queue {
         avail.min(want) & !1
     }
     pub fn mix(&mut self, at: impl Fn(usize) -> f32, avail: usize, out: &mut [f32]) -> usize {
+        self.mix_input(at, avail, out, false)
+    }
+    pub(super) fn mix_input(
+        &mut self,
+        at: impl Fn(usize) -> f32,
+        avail: usize,
+        out: &mut [f32],
+        app: bool,
+    ) -> usize {
         let n = out.len();
         let extra = avail - n;
+        self.quiet_after = self.quiet_after.saturating_sub(n / MS);
         let supplied = avail > self.previous_after;
         self.previous_after = extra;
         let target = self.target * MS;
@@ -174,6 +190,19 @@ impl Queue {
                 } else {
                     self.credit -= 960;
                 }
+            }
+            if app && self.mode == -30 && n == 960 && delta < 0 {
+                if self.quiet_after == 0
+                    && extra < target.saturating_sub(10 * MS)
+                    && (0..n).all(|k| at(k).abs() <= 0.00005)
+                {
+                    self.quiet_after = 250;
+                    self.previous_after += 192;
+                    return n - 192;
+                }
+                self.fraction += if target - extra > 10 * MS { 24 } else { 12 };
+                delta = -((self.fraction / 10).min(3) as i32);
+                self.fraction %= 10;
             }
             if delta != 0 {
                 self.slew += i64::from(delta);

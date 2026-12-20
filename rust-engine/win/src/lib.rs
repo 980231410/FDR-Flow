@@ -34,6 +34,22 @@ impl Drop for Handle {
         }
     }
 }
+pub mod driver;
+pub mod hub;
 pub mod inventory;
 pub mod routes;
 pub mod sessions;
+pub fn process_path_same(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let equal = |a: &std::path::Path, b: &std::path::Path| {
+        flow_control::catalog::same(
+            &a.to_string_lossy().replace('/', "\\"),
+            &b.to_string_lossy().replace('/', "\\"),
+        )
+    };
+    equal(a, b)
+        || a.canonicalize()
+            .ok()
+            .zip(b.canonicalize().ok())
+            .is_some_and(|(x, y)| equal(&x, &y))
+}
+pub mod instance;

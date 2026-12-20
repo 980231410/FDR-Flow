@@ -10,7 +10,6 @@ use std::{
 };
 #[link(name = "kernel32")]
 extern "system" {
-    #[cfg(test)]
     fn CreateFileMappingW(
         h: isize,
         attrs: usize,
@@ -41,7 +40,43 @@ impl Drop for Bridge {
         }
     }
 }
+pub(super) struct MappingHandle(pub isize);
+impl Drop for MappingHandle {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
 impl Bridge {
+    pub(super) fn create(name: &str) -> std::io::Result<(Self, MappingHandle)> {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLastError() -> u32;
+        }
+        let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+        unsafe {
+            let handle = CreateFileMappingW(-1, 0, 4, 0, SIZE as u32, name.as_ptr());
+            if handle == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let code = GetLastError();
+            let owned = MappingHandle(handle);
+            if code == 183 {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            let base = NonNull::new(MapViewOfFile(handle, 6, 0, 0, SIZE))
+                .ok_or_else(std::io::Error::last_os_error)?;
+            Ok((
+                Self {
+                    base,
+                    size: SIZE,
+                    shared: true,
+                },
+                owned,
+            ))
+        }
+    }
     fn open(name: &[u16]) -> Option<Self> {
         if name.len() != 46
             || !name.starts_with(&r"Local\FD.PCM.".encode_utf16().collect::<Vec<_>>())

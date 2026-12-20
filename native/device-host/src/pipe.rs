@@ -40,13 +40,12 @@ impl Drop for Handle {
 }
 
 pub fn sid() -> Result<String> {
+    unsafe { process_sid(GetCurrentProcess()) }
+}
+unsafe fn process_sid(process: HANDLE) -> Result<String> {
     unsafe {
         let mut token = null_mut();
-        checked(OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_QUERY,
-            &mut token,
-        ))?;
+        checked(OpenProcessToken(process, TOKEN_QUERY, &mut token))?;
         let token = Handle(token);
         let mut data = [0usize; 64];
         checked(GetTokenInformation(
@@ -144,7 +143,70 @@ pub struct Pipe {
     event: Handle,
     input: Vec<u8>,
 }
+pub fn session_id() -> Result<u32> {
+    let mut session = 0;
+    unsafe {
+        checked(ProcessIdToSessionId(GetCurrentProcessId(), &mut session))?;
+    }
+    Ok(session)
+}
 impl Pipe {
+    pub fn connect(prefix: &str, timeout: std::time::Duration) -> Result<(Self, u32)> {
+        let own = sid()?;
+        let session = session_id()?;
+        let path = wide(&format!(r"\\.\pipe\{prefix}.{session}.{own}"));
+        let started = std::time::Instant::now();
+        loop {
+            unsafe {
+                let h = CreateFileW(
+                    path.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                    null_mut(),
+                );
+                if h != INVALID_HANDLE_VALUE {
+                    let h = Handle::new(h)?;
+                    let mut pid = 0;
+                    checked(GetNamedPipeServerProcessId(h.0, &mut pid))?;
+                    let mut other = 0;
+                    checked(ProcessIdToSessionId(pid, &mut other))?;
+                    let token_owner =
+                        Handle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))?;
+                    if session != other || process_sid(token_owner.0)? != own {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    return Ok((
+                        Self {
+                            h,
+                            event: Handle::new(CreateEventW(null(), 1, 0, null()))?,
+                            input: Vec::with_capacity(4096),
+                        },
+                        pid,
+                    ));
+                }
+                let err = GetLastError();
+                if !matches!(err, ERROR_PIPE_BUSY | ERROR_FILE_NOT_FOUND) {
+                    return Err(io::Error::from_raw_os_error(err as i32));
+                }
+                if started.elapsed() >= timeout {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        }
+    }
+    pub fn exchange(
+        &mut self,
+        request: &impl serde::Serialize,
+        timeout_ms: u32,
+    ) -> Result<Vec<u8>> {
+        let msg = serde_json::to_string(request)?;
+        self.send(&msg)?;
+        self.read_line(timeout_ms)
+    }
     // Wait callbacks allow late endpoint operations to finish after an early exit.
     // A final INFINITE leaves the host completely asleep in steady standby.
     unsafe fn operation(

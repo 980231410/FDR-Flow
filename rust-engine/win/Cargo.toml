@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 flow-contracts.workspace = true
+flow-rt.workspace = true
 flow-control.workspace = true
 flow-device-host = {path = "../../native/device-host"}
 anyhow.workspace = true

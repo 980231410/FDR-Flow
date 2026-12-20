@@ -86,6 +86,7 @@ dependencies = [
  "flow-contracts",
  "flow-control",
  "flow-device-host",
+ "flow-rt",
  "roxmltree",
  "serde",
  "serde_json",

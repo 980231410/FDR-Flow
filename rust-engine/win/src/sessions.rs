@@ -355,8 +355,13 @@ impl Sampler {
             .map(|d| Device {
                 r#virtual: d.virtual_device(),
                 default: outputs[d.input as usize].as_ref() == Some(&d.id),
+                name: self
+                    .audio
+                    .friendly_name(&d.id)
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(d.name),
                 id: d.id,
-                name: d.name,
                 input: d.input,
             })
             .collect();

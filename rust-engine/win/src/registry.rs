@@ -95,6 +95,26 @@ impl Key {
         status(rc)?;
         Ok(Some(text(&data)))
     }
+    pub fn dword(&self, key: &str) -> io::Result<Option<u32>> {
+        let mut result = 0u32;
+        let mut n = 4u32;
+        let rc = unsafe {
+            RegGetValueW(
+                self.0,
+                null(),
+                wide(key).as_ptr(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                (&mut result as *mut u32).cast(),
+                &mut n,
+            )
+        };
+        if rc == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        status(rc)?;
+        Ok(Some(result))
+    }
     pub fn put(&self, key: &str, value: Option<&str>) -> io::Result<()> {
         let name = wide(key);
         if let Some(value) = value {

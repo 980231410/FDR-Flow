@@ -7,6 +7,9 @@ use crate::abi::Port;
 use std::sync::atomic::{AtomicI64, Ordering::*};
 #[derive(Default)]
 pub struct Reader {
+    pub(super) received: usize,
+    pub(super) adjustment: i32,
+    pub(super) ready: bool,
     epoch: u64,
     clear: i64,
     discard: i64,
@@ -27,6 +30,9 @@ impl Drop for InFlight<'_> {
 pub(super) fn write(b: &Bridge, i: usize, src: &[f32]) {
     let h = |k| b.h(i, k);
     let cap = b.capacity();
+    if src.len() > cap {
+        return;
+    }
     let pos = h(0).load(Acquire);
     let mut read = h(1).load(Acquire);
     let discard = h(2).load(Acquire);
@@ -50,7 +56,10 @@ pub(super) fn write(b: &Bridge, i: usize, src: &[f32]) {
     h(0).store(pos + src.len() as i64, Release);
 }
 impl Reader {
-    fn read(&mut self, b: &Bridge, i: usize, epoch: u64, out: &mut [f32]) {
+    pub(super) fn read(&mut self, b: &Bridge, i: usize, epoch: u64, out: &mut [f32]) {
+        self.received = 0;
+        self.adjustment = 0;
+        self.ready = false;
         out.fill(0.);
         let h = |k| b.h(i, k);
         let meta = |k| b.meta(i, k);
@@ -95,15 +104,19 @@ impl Reader {
         let consumed = if n == 0 {
             0
         } else {
-            self.q.mix(
+            self.q.mix_input(
                 |k| {
                     assert!(k < avail);
                     unsafe { data.add((pos as usize % cap + k) % cap).read() }
                 },
                 avail,
                 &mut out[..n],
+                i < 6,
             )
         };
+        self.received = n;
+        self.ready = ready || n > 0;
+        self.adjustment = consumed as i32 - n as i32;
         let restored = self.incident > 0 && self.recovered == 0 && consumed > 0 && n == out.len();
         if restored {
             self.recovered = now as i64
