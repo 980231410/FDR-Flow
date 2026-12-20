@@ -74,3 +74,21 @@ fn replay() {
     b.observe(33100, false, true);
     assert_eq!(b.ms(), 10);
 }
+
+#[test]
+fn sparse_late_callbacks_are_independent_of_observation_phase() {
+    for offset in (0..2000).step_by(10) {
+        let mut b = Budget::new(10, 0);
+        for t in (3000 + offset..=10200 + offset).step_by(10) {
+            if matches!(t - offset, 3990 | 7090 | 10190) {
+                continue;
+            }
+            b.observe(t, matches!(t - offset, 4000 | 7100 | 10200), true);
+        }
+        assert_eq!(b.ms(), 15);
+        b.observe(39999 + offset, false, true);
+        assert_eq!(b.ms(), 15);
+        b.observe(40200 + offset, false, true);
+        assert_eq!(b.ms(), 10);
+    }
+}

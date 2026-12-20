@@ -337,3 +337,186 @@ fn shared_recovery_vectors() {
         }
     }
 }
+
+#[cfg(test)]
+mod legacy_timing {
+    use super::*;
+    fn stereo(k: usize) -> f32 {
+        if k.is_multiple_of(2) {
+            0.25
+        } else {
+            -0.25
+        }
+    }
+    #[test]
+    fn all_756_stall_combinations() {
+        let mut trials = 0usize;
+        for mode in [-10i64, -20, -30, 10, 20, 30, 40] {
+            for size in [96, 480, 960, 1920] {
+                for gap in [10, 20, 30, 40, 60, 100, 150, 250, 300] {
+                    for refill in 0..=2 {
+                        let mut q = Queue::default();
+                        let cap = if trials % 2 == 0 { 7680 } else { 24000 };
+                        trials += 1;
+                        let mut count = mode.unsigned_abs() as usize * MS + size;
+                        let stop = gap * MS / size + 1;
+                        let mut data = vec![0.; size];
+                        for k in 0..=stop + 2 {
+                            if k == stop {
+                                count = cap.min(
+                                    count
+                                        + size
+                                        + if refill == 1 {
+                                            gap * MS
+                                        } else {
+                                            refill * size / 2
+                                        },
+                                )
+                            }
+                            if k > stop {
+                                count = cap.min(count + size)
+                            }
+                            let n = q.take(count, size, mode, (k * size / MS) as u64, cap);
+                            assert_eq!(n, count.min(size), "mode={mode} gap={gap} tick={k}");
+                            data.fill(0.);
+                            if n > 0 {
+                                let used = q.mix(
+                                    |i| {
+                                        assert!(i < count);
+                                        stereo((cap - 2 + i) % cap)
+                                    },
+                                    count,
+                                    &mut data[..n],
+                                );
+                                assert!(used <= count);
+                                count -= used
+                            }
+                            q.smooth(&mut data, n);
+                            assert!(count <= cap && count.is_multiple_of(2));
+                            assert!(data
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .all(|v| v[0] == -v[1] && v[0].is_finite()))
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(trials, 756)
+    }
+    #[test]
+    fn drift_both_signs_for_thirty_simulated_minutes() {
+        for sign in [-1, 1] {
+            let mut q = Queue::default();
+            let mut count = 1920usize;
+            let mut block = [0.; 960];
+            for tick in 0..180000 {
+                count += if tick % 50 == 49 {
+                    (960 + sign * 2) as usize
+                } else {
+                    960
+                };
+                let n = q.take(count, 960, -20, tick * 10, 24000);
+                assert_eq!(n, 960);
+                assert!(count <= 6000);
+                let used = q.mix(stereo, count, &mut block);
+                count -= used;
+                assert!(block[0] == -block[1] && block[958] == -block[959]);
+            }
+            assert!((14 * MS..=26 * MS).contains(&count))
+        }
+    }
+    #[test]
+    fn application_stall_and_refill() {
+        for gap in [10, 20, 30, 40, 60, 100, 150, 250, 300] {
+            for refill in 0..=2 {
+                let mut q = Queue::default();
+                let mut block = [0.; 960];
+                let mut count = 0usize;
+                let mut pending = 0;
+                let mut restored = None;
+                let mut head = 0usize;
+                let mut previous = 0.;
+                for t in 0..900usize {
+                    let mut feed = 1;
+                    if (10..10 + gap / 10).contains(&t) {
+                        pending += 1;
+                        feed = 0
+                    } else if pending > 0 && refill != 0 {
+                        let extra = if refill == 1 { pending } else { 1 };
+                        pending -= extra;
+                        feed += extra
+                    }
+                    count = (count + feed * 960).min(24000);
+                    let n = q.take(count, 960, -30, t as u64 * 10, 24000);
+                    block.fill(0.);
+                    if n > 0 {
+                        let used = q.mix_input(
+                            |k| {
+                                assert!(k < count);
+                                let x = ((head + k) / 2 + 1) as f32 / 500000.;
+                                if k % 2 == 0 {
+                                    x
+                                } else {
+                                    -x
+                                }
+                            },
+                            count,
+                            &mut block[..n],
+                            true,
+                        );
+                        count -= used;
+                        head += used;
+                    }
+                    q.smooth(&mut block, n);
+                    if t >= 3 {
+                        assert!(block
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .all(|v| v[0].is_finite() && v[0] == -v[1]));
+                        if block[480] > 0. {
+                            assert!(block[480] > previous, "old material replayed");
+                            previous = block[480]
+                        } else {
+                            assert!(gap > 30 && t <= 10 + gap / 10, "extra silence {gap}, {t}")
+                        }
+                    }
+                    if t >= 10 + gap / 10 && count >= 25 * MS && restored.is_none() {
+                        restored = Some((t - 10 - gap / 10) * 10)
+                    }
+                }
+                assert!(
+                    restored.is_some_and(|ms| ms <= 8000),
+                    "did not rebuild {gap} {refill}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn repeated_stalls_do_not_regress() {
+        fn missing(period: usize, fast: bool) -> usize {
+            let mut queue = Queue::default();
+            let mut count = 0usize;
+            let mut missing = 0;
+            let mut block = [0.; 960];
+            for t in 0..period * 4 + 50 {
+                if t < 50 || (t - 50) % period >= 4 {
+                    count += 960
+                }
+                let n = queue.take(count, 960, -30, t as u64 * 10, 24000);
+                if t > 5 {
+                    missing += 960 - n
+                }
+                if n > 0 {
+                    count -= queue.mix_input(stereo, count, &mut block[..n], fast)
+                }
+            }
+            missing
+        }
+        for period in [50, 100, 300, 500, 1500] {
+            assert!(missing(period, true) <= missing(period, false))
+        }
+    }
+}
