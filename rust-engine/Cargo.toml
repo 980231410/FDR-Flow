@@ -1,5 +1,5 @@
 [workspace]
-members = ["mix", "voice", "win", "app", "control", "contracts"]
+members = ["probe", "xtask", "setup", "mix", "voice", "win", "app", "control", "contracts"]
 resolver = "2"
 
 [workspace.package]

@@ -27,7 +27,7 @@ def usage(pid):
         return v
     finally:K.CloseHandle(h)
 def sourcefile(stem,suf):
-    return base/(stem+'.log'+suf)
+    return (Path(os.environ['FLOW_TEST_LOGS']) if stem=='error' and os.environ.get('FLOW_TEST_LOGS') else base)/(stem+'.log'+suf)
 idx={}
 def collect(out,t0,tend):
     for stem in ['error','host']:

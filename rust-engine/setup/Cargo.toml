@@ -1,0 +1,11 @@
+[package]
+name = "flow-setup"
+version.workspace=true
+edition.workspace=true
+publish.workspace=true
+[[bin]]
+name="FD-SetupUpdate"
+path="src/main.rs"
+[dependencies]
+flow-win.workspace=true
+windows-sys={workspace=true,features=["Win32_Security_Cryptography","Win32_System_Threading","Win32_Foundation","Win32_UI_WindowsAndMessaging"]}

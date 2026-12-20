@@ -1,4 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod desktop;
+mod diagnose;
 mod ui;
 use anyhow::{Context, Result};
 use flow_contracts::Profile;
@@ -74,11 +76,128 @@ fn run() -> Result<i32> {
     if args == ["--preview-stdio"] || args == ["--preview-host"] {
         return preview(root, args[0] == "--preview-stdio");
     }
-    anyhow::bail!("开发版暂仅支持独立预览")
+    use flow_app::log::Journal;
+    use flow_control::{session::apply_script, store::Store};
+    use flow_win::{
+        autostart, hub,
+        instance::{forward, Instance},
+        removal,
+    };
+    let local =
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").context("找不到本地应用目录")?);
+    let folder = local.join("FDRFlow");
+    if args == ["--uninstall-fd-devices"] {
+        let log = Journal::open(&folder, "cleanup");
+        let result =
+            removal::uninstall(|n, s, why| log.logger.event("remove", s, &format!("{n:02}"), why));
+        log.finish();
+        return result;
+    }
+    if args == ["--diagnose"] {
+        diagnose::self_check(root, &folder)?;
+        return Ok(0);
+    }
+    let lock = Instance::claim()?;
+    if args == ["--stop-device-host"] {
+        return if lock.is_some() {
+            hub::stop(None)
+        } else {
+            Ok(3)
+        };
+    }
+    if args == ["--prepare-devices"] {
+        if lock.is_none() {
+            return Ok(3);
+        }
+        let log = Journal::open(&folder, "setup");
+        let result = hub::prepare(root, |n| {
+            println!("FD_PORTS={n}");
+            let _ = std::io::stdout().flush();
+            log.logger
+                .event("prepare", "progress", "", format!("{n}/13"));
+        });
+        log.finish();
+        return result;
+    }
+    if args == ["--release-setup-host"] || args == ["--release-uninstall-host"] {
+        return if lock.is_some() {
+            hub::stop_for_setup(root, args[0] == "--release-uninstall-host")
+        } else {
+            Ok(3)
+        };
+    }
+    let tray_only = args == ["--tray"];
+    let Some(_gate) = lock else {
+        if !tray_only {
+            forward(&args)?
+        }
+        return Ok(0);
+    };
+    if args == ["--exit-for-update"] {
+        return Ok(0);
+    }
+    // Used only by the standalone acceptance runner. The original configuration and all
+    // per-app preferences stay untouched. There is no command to supply a different path.
+    if args == ["--test-mixer"] {
+        let dir = root.join("Validation");
+        anyhow::ensure!(dir.join("mixer.json").is_file(), "需要独立验收配置");
+        let mut store = Store::new(&dir);
+        let (mut state, warning) = store.load(None);
+        anyhow::ensure!(!store.blocked() && warning.is_empty(), "验收配置无效");
+        state.windows_input.clear();
+        state.windows_output.clear();
+        state.fast_start = true;
+        let log = Journal::open(&dir, "error");
+        let result = desktop::run(desktop::Options {
+            root: root.to_owned(),
+            folder: dir,
+            state,
+            warning,
+            store,
+            log: log.logger.clone(),
+            tray_only: true,
+            scope: Some(0),
+        });
+        log.finish();
+        return result;
+    }
+    let mut store = Store::new(&folder);
+    let (mut state, warning) = store.load(Some(&local.join("FDMixer/mixer.json")));
+    if !args.is_empty() && !tray_only {
+        apply_script(&mut state, &args)?;
+        state.profile_revision = state
+            .profile_revision
+            .checked_add(1)
+            .context("配置修订号超出范围")?;
+        store.save(&state)?;
+        if args[0] != "--endpoint" || args[3] != "on" {
+            return Ok(0);
+        }
+    }
+    let log = Journal::open(&folder, "error");
+    if let Err(e) = autostart::migrate(root) {
+        log.logger
+            .event("startup", "migration-failed", "", format!("{e:#}"))
+    }
+    let result = desktop::run(desktop::Options {
+        root: root.to_owned(),
+        folder,
+        state,
+        warning,
+        store,
+        log: log.logger.clone(),
+        tray_only,
+        scope: None,
+    });
+    log.finish();
+    result
 }
 fn main() {
     let code = run().unwrap_or_else(|e| {
         eprintln!("{e:#}");
+        if std::env::args_os().len() == 1 {
+            flow_win::shell::alert(&format!("{e:#}"), false);
+        }
         1
     });
     std::process::exit(code);

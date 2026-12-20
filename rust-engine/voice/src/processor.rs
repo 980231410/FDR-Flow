@@ -332,7 +332,7 @@ impl Processor {
             result.runs = bank.active.runs();
             result.quality = bank.active.quality;
         }
-        for (i, pair) in audio.chunks_exact_mut(2).enumerate() {
+        for (i, pair) in audio.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             pair[0] = signal[0][i];
             pair[1] = signal[1][i]
         }

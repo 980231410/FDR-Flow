@@ -43,7 +43,9 @@ Type: files; Name: "{app}\licenses\FastEnhancer.txt"
 [Files]
 Source: "{#BuildDir}\*"; DestDir: "{app}"; Excludes: "Drivers\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#UpdateTool}"; Flags: dontcopy noencryption
+#ifndef RustEngine
 Source: "{#UpdateTool}"; DestDir: "{app}\Runtime"; Flags: ignoreversion
+#endif
 Source: "{#Driver}"; DestName: "FD-USBip.exe"; Flags: dontcopy noencryption
 
 [Run]
@@ -540,6 +542,20 @@ begin
   WizardForm.FilenameLabel.Caption := 'Windows 已就绪 ' + IntToStr(Count) + ' / 13';
 end;
 
+#ifdef RustEngine
+procedure RemoveManagedPayload;
+var Code: Integer;
+begin
+  { Cleanup runs only after this upgrade has installed and validated the replacements. }
+  if not IsUpgrade then Exit;
+  Code := -1;
+  if not Exec(ExpandConstant('{app}\Runtime\FD-SetupUpdate.exe'),
+    AddQuotes(ExpandConstant('{app}')) + ' --clean-legacy', ExpandConstant('{app}'),
+    SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Log('Managed payload cleanup deferred. Code ' + IntToStr(Code));
+end;
+#endif
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer; StartupCommand: String;
 begin
@@ -565,6 +581,9 @@ begin
   Prepared := ExecAndLogOutput(ExpandConstant('{app}\FDR Flow.exe'), '--prepare-devices',
     ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code, @DeviceProgress) and (Code = 0);
   Log('FDR Flow device preparation result: ' + IntToStr(Code));
+#ifdef RustEngine
+  if Prepared then RemoveManagedPayload;
+#endif
   if Prepared then WizardForm.ProgressGauge.Position := WizardForm.ProgressGauge.Max
   else SuppressibleMsgBox('软件已安装，但未能确认所有设备就绪。请退出其他 FDR Flow 实例，打开软件后在“设置 → 系统虚拟设备”中查看重试进度。', mbError, MB_OK, IDOK);
 end;

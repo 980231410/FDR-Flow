@@ -108,7 +108,7 @@ fn test(root: PathBuf) -> Result<()> {
             }
             if feed.client.wait(15)? {
                 feed.fill(|data| {
-                    for pair in data.chunks_exact_mut(2) {
+                    for pair in data.as_chunks_mut::<2>().0 {
                         let x = (serial as f64 * std::f64::consts::TAU * 997.0 / 48000.).sin()
                             as f32
                             * 0.002;
@@ -123,7 +123,7 @@ fn test(root: PathBuf) -> Result<()> {
                 if !(450..925).contains(&(time % 1000)) {
                     return;
                 }
-                for pair in data.chunks_exact(2) {
+                for pair in data.as_chunks::<2>().0 {
                     for side in 0..2 {
                         sums[phase][side] += (pair[side] as f64).powi(2)
                     }
@@ -148,14 +148,14 @@ fn test(root: PathBuf) -> Result<()> {
             "native monitor did not consume"
         );
         ensure!(n.iter().all(|n| *n > 8000), "too few samples");
-        for i in 0..4 {
-            for k in 0..2 {
+        for (i, pair) in rms.iter().enumerate() {
+            for (k, &value) in pair.iter().enumerate() {
                 let audible = i != 2 && (i != 1 || k == 0);
                 ensure!(
                     if audible {
-                        rms[i][k] > 0.0002
+                        value > 0.0002
                     } else {
-                        rms[i][k] < 0.00005
+                        value < 0.00005
                     },
                     "incorrect channel {k} in step {i}"
                 )

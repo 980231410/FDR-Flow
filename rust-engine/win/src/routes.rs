@@ -120,12 +120,12 @@ impl Playback for WindowsPlayback {
     }
     fn write(&mut self, c: &Client, role: usize, value: &str) -> Result<()> {
         let _hold = self.verify(c)?;
-        let full;
-        if value.starts_with('{') {
-            full = endpoint_id(value)
+
+        let full = if value.starts_with('{') {
+            endpoint_id(value)
         } else {
-            full = value.to_string()
-        }
+            value.to_string()
+        };
         self.api()?.write(c.pid, role, &full).map_err(error)
     }
     fn stored(&mut self, c: &Client, role: usize) -> Result<Option<StoredOutput>> {

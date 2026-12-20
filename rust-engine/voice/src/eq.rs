@@ -125,7 +125,7 @@ impl Gate {
             return;
         }
         let mut power = 0f64;
-        for v in block.chunks_exact(2) {
+        for v in block.as_chunks::<2>().0 {
             power += (v[0] * v[0] + v[1] * v[1]) as f64
         }
         let level = 10. * (power / block.len() as f64).max(1e-10).log10();
@@ -143,7 +143,7 @@ impl Gate {
         }
         let target = 10f64.powf((2. * (level - self.threshold as f64)).clamp(-65., 0.) / 20.);
         let slew = if target > self.gain { 0.007 } else { 0.00026 };
-        for pair in block.chunks_exact_mut(2) {
+        for pair in block.as_chunks_mut::<2>().0 {
             self.gain += (target - self.gain) * slew;
             for x in pair {
                 *x *= self.gain as f32

@@ -153,7 +153,7 @@ fn preference_and_real_signal() -> Result<()> {
     let text = std::fs::read_to_string(folder.join("player.log"))?;
     ensure!(!text.contains("volume-change"), "session volume changed");
     ensure!(
-        text.lines().skip(1).next() == text.lines().last(),
+        text.lines().nth(1) == text.lines().last(),
         "signal did not return to its original output"
     );
     result

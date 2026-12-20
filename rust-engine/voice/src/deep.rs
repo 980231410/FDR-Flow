@@ -86,7 +86,9 @@ fn parse_initial(data: &[u8], names: &[String; N]) -> Result<Vec<Vec<f32>>> {
         let count = SHAPES[i].iter().product::<i64>() as usize;
         ensure!(body.len() - start == count * 4, "模型张量长度错误");
         let values: Vec<_> = body[start..]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect();
         ensure!(values.iter().all(|x| x.is_finite()), "初始状态包含无效数值");

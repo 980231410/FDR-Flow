@@ -373,8 +373,8 @@ impl<B: Playback> Policy<B> {
         let mut attempted = 0;
         let mut finished = staged.clone();
         let result = (|| -> Result<()> {
-            for role in 0..2 {
-                if let Some(v) = &writes[role] {
+            for (role, proposed) in writes.iter().enumerate() {
+                if let Some(v) = proposed {
                     attempted = role + 1;
                     self.commit(&client, role, v)
                         .context(match (next.is_some(), role) {

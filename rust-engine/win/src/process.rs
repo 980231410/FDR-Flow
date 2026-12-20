@@ -220,3 +220,9 @@ fn resolves_nt_and_dos_sessions() {
             )
     );
 }
+impl Process {
+    pub fn exit_code(&self) -> Option<u32> {
+        let mut code = 0;
+        unsafe { (GetExitCodeProcess(self.0 .0, &mut code) != 0).then_some(code) }
+    }
+}

@@ -38,14 +38,14 @@ fn managed_all_40_connections() {
         mix.transition(&g);
         for tick in 0..2 {
             mix.begin();
-            for pair in mix.rows[i].chunks_exact_mut(2) {
+            for pair in mix.rows[i].as_chunks_mut::<2>().0 {
                 pair[0] = 0.5;
                 pair[1] = -0.3125
             }
             mix.render(&g, tick * 10);
         }
         for (dst, want) in mix.outputs.iter().zip(outcome) {
-            for pair in dst.chunks_exact(2) {
+            for &pair in dst.as_chunks::<2>().0 {
                 assert_eq!(pair, want, "source {i}, bus {j}")
             }
         }
@@ -72,7 +72,11 @@ fn coherent_sends_silence_and_stereo() {
     mix.render(&g, 0);
     assert_eq!(mix.outputs[0], [1.; SAMPLES]);
     assert_eq!(mix.last_playback, mix.outputs[0]);
-    assert!(mix.outputs[1].chunks_exact(2).all(|v| v == [0., 0.2]));
+    assert!(mix.outputs[1]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|v| *v == [0., 0.2]));
     p.speaker_mut(0).mute = true;
     g = Graph::offline(&p);
     mix.transition(&g);

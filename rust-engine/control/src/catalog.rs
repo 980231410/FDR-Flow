@@ -118,13 +118,10 @@ impl Catalog {
                 }
             }
         }
-        ensure!(games.len() % 16 == 0, "游戏指纹文件不完整");
+        ensure!(games.len().is_multiple_of(16), "游戏指纹文件不完整");
         Ok(Self {
             known,
-            games: games
-                .chunks_exact(16)
-                .map(|v| v.try_into().unwrap())
-                .collect(),
+            games: games.as_chunks::<16>().0.iter().copied().collect(),
         })
     }
     pub fn counts(&self) -> (usize, usize) {

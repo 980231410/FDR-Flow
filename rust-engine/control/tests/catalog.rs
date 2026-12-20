@@ -30,17 +30,19 @@ fn full_rule_table_matches_ui() {
 #[test]
 fn routes_match_reference() {
     let c = load();
-    let mut s = Profile::default();
-    s.rules = Arc::new(vec![
-        Rule {
-            pattern: "team?.exe".into(),
-            target: "chat".into(),
-        },
-        Rule {
-            pattern: "audio*.exe".into(),
-            target: "media".into(),
-        },
-    ]);
+    let mut s = Profile {
+        rules: Arc::new(vec![
+            Rule {
+                pattern: "team?.exe".into(),
+                target: "chat".into(),
+            },
+            Rule {
+                pattern: "audio*.exe".into(),
+                target: "media".into(),
+            },
+        ]),
+        ..Default::default()
+    };
     for (k, v) in [
         ("game.exe", "chat"),
         ("msedge.exe", "unassigned"),

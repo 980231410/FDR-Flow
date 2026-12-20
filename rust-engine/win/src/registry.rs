@@ -22,7 +22,7 @@ fn status(s: u32) -> io::Result<()> {
     }
 }
 impl Key {
-    pub fn open(root: HKEY, path: &str, write: bool) -> io::Result<Option<Self>> {
+    pub(crate) fn open(root: HKEY, path: &str, write: bool) -> io::Result<Option<Self>> {
         let mut result = null_mut();
         let rc = unsafe {
             RegOpenKeyExW(
@@ -140,5 +140,24 @@ impl Key {
                 status(rc)
             }
         }
+    }
+}
+impl Key {
+    pub fn user_key(path: &str) -> io::Result<Self> {
+        let mut h = null_mut();
+        status(unsafe {
+            RegCreateKeyExW(
+                CURRENT,
+                wide(path).as_ptr(),
+                0,
+                null(),
+                0,
+                KEY_READ | KEY_SET_VALUE,
+                null(),
+                &mut h,
+                null_mut(),
+            )
+        })?;
+        Ok(Self(h))
     }
 }

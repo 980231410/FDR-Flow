@@ -81,12 +81,14 @@ fn matches_reference_chain() {
                         let mut max = 0f32;
                         let mut diff = 0usize;
                         let mut first = 0;
-                        for (i, (x, y)) in
-                            file.chunks_exact(4).zip(bytes.chunks_exact(4)).enumerate()
+                        for (i, (x, y)) in file
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(bytes.as_chunks::<4>().0)
+                            .enumerate()
                         {
-                            let err = (f32::from_le_bytes(x.try_into().unwrap())
-                                - f32::from_le_bytes(y.try_into().unwrap()))
-                            .abs();
+                            let err = (f32::from_le_bytes(*x) - f32::from_le_bytes(*y)).abs();
                             if err != 0. {
                                 if diff == 0 {
                                     first = i
@@ -151,7 +153,7 @@ fn mono_stereo_alignment_and_switch() {
             assert_eq!(m.runs * 2, s.runs);
             runs = m.runs;
             assert_eq!(m.delay, if quality { 42. } else { 20. });
-            assert!(x.chunks_exact(2).all(|v| v[0] == v[1]));
+            assert!(x.as_chunks::<2>().0.iter().all(|v| v[0] == v[1]));
         }
         assert_eq!(runs, if quality { 75 } else { 80 });
         let mut rev = fx;

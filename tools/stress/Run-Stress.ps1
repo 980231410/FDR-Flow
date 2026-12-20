@@ -5,17 +5,27 @@ param(
     [ValidateSet('Direct','Mixer')][string]$Scenario='Mixer',
     [ValidateRange(10,1800)][int]$Seconds=1800,
     [ValidateRange(95,100)][int]$TargetCpu=95,
+    [switch]$NoLoad,
     [ValidateSet(250)][int]$SampleMs=250,
     [string]$OutputDir,
     [string]$MonitorId,
     [string]$MicId,
-    [switch]$Live
+    [switch]$Live,
+    [string]$ProbePath,
+    [string]$LogDirectory
 )
 $ErrorActionPreference='Stop'
-$probe=Join-Path $PSScriptRoot 'Probe'
-& dotnet build "$probe\Probe.csproj" -c Release -p:NuGetAudit=false
-if($LASTEXITCODE){throw 'probe build failed'}
-$exe="$probe\bin\Release\net10.0-windows\Probe.exe"
+if($NoLoad){$TargetCpu=0}
+if($LogDirectory){$env:FLOW_TEST_LOGS=(Resolve-Path -LiteralPath $LogDirectory).Path}
+if($ProbePath){
+    $exe=(Resolve-Path -LiteralPath $ProbePath).Path
+}else{
+    $manifest=(Resolve-Path -LiteralPath "$PSScriptRoot/../../rust-engine/Cargo.toml").Path
+    & cargo build --release --locked --manifest-path $manifest -p flow-probe
+    if($LASTEXITCODE){throw 'Rust probe build failed'}
+    $target=(& cargo metadata --locked --manifest-path $manifest --no-deps --format-version 1|ConvertFrom-Json).target_directory
+    $exe=(Resolve-Path -LiteralPath "$target/release/flow-probe.exe").Path
+}
 & $exe selftest
 if($LASTEXITCODE){throw 'marker test failed'}
 & python "$PSScriptRoot\report.py" --selftest
@@ -31,7 +41,7 @@ foreach($name in $programs.Keys){
     $procs=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($path))|Where-Object {$_.Path -eq $path})
     if($procs.Count -ne 1){throw "Wrong running package or host: $path"}
     $ids[$name]=$procs[0].Id
-    $binary=if($name -eq 'core'){"$root/Runtime/FDR Flow.dll"}elseif(Test-Path -LiteralPath "$root/Runtime/FDDeviceHost.dll"){"$root/Runtime/FDDeviceHost.dll"}else{$path}
+    $binary=if($name -eq 'core' -and (Test-Path -LiteralPath "$root/Runtime/FDR Flow.dll")){"$root/Runtime/FDR Flow.dll"}elseif($name -eq 'host' -and (Test-Path -LiteralPath "$root/Runtime/FDDeviceHost.dll")){"$root/Runtime/FDDeviceHost.dll"}else{$path}
     $hashes[$name]=(Get-FileHash -LiteralPath $binary).Hash
 }
 $devices=foreach($flow in 'Render','Capture'){

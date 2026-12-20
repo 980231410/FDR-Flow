@@ -61,9 +61,8 @@ fn main() -> Result<()> {
                 continue;
             }
             let filled = out.fill(|b| {
-                for pair in b.chunks_exact_mut(2) {
-                    let y =
-                        (n as f64 * std::f64::consts::TAU * 440. / 48000.).sin() as f32 * 0.002;
+                for pair in b.as_chunks_mut::<2>().0 {
+                    let y = (n as f64 * std::f64::consts::TAU * 440. / 48000.).sin() as f32 * 0.002;
                     pair.fill(y);
                     n += 1;
                 }

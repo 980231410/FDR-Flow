@@ -52,5 +52,8 @@ pub fn process_path_same(a: &std::path::Path, b: &std::path::Path) -> bool {
             .zip(b.canonicalize().ok())
             .is_some_and(|(x, y)| equal(&x, &y))
 }
+pub mod autostart;
 pub mod instance;
+pub mod removal;
+pub mod shell;
 pub mod stream;

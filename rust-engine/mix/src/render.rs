@@ -56,11 +56,22 @@ fn fade(data: &mut Block, pending: &mut bool) {
     if !*pending {
         return;
     }
-    let Some(pos) = data.chunks_exact(2).position(|v| v[0] != 0. || v[1] != 0.) else {
+    let Some(pos) = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|v| v[0] != 0. || v[1] != 0.)
+    else {
         return;
     };
     let length = (480 - pos).min(240);
-    for (i, pair) in data[2 * pos..].chunks_exact_mut(2).take(length).enumerate() {
+    for (i, pair) in data[2 * pos..]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .take(length)
+        .enumerate()
+    {
         let x = (i + 1) as f32 / length as f32;
         pair[0] *= x;
         pair[1] *= x
@@ -178,7 +189,7 @@ impl Matrix {
             let block = &mut self.rows[i];
             fade(block, &mut self.fades[i]);
             let mut peak = [0f32; 2];
-            for v in block.chunks_exact_mut(2) {
+            for v in block.as_chunks_mut::<2>().0 {
                 for side in 0..2 {
                     v[side] = limit(v[side] * row.gain);
                     peak[side] = peak[side].max(v[side].abs())
@@ -192,7 +203,12 @@ impl Matrix {
                 if *gain == [0., 0.] {
                     continue;
                 }
-                for (out, x) in bus.chunks_exact_mut(2).zip(block.chunks_exact(2)) {
+                for (out, x) in bus
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(block.as_chunks::<2>().0)
+                {
                     out[0] += x[0] * gain[0];
                     out[1] += x[1] * gain[1];
                 }
