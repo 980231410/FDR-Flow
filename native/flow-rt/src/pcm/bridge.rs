@@ -77,7 +77,7 @@ impl Bridge {
             ))
         }
     }
-    fn open(name: &[u16]) -> Option<Self> {
+    pub(super) fn open(name: &[u16]) -> Option<Self> {
         if name.len() != 46
             || !name.starts_with(&r"Local\FD.PCM.".encode_utf16().collect::<Vec<_>>())
             || name[45] != 0

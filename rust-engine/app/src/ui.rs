@@ -90,9 +90,6 @@ impl Ui {
     pub fn disconnect(&mut self) {
         self.input.take();
     }
-    pub fn exited(&mut self) -> bool {
-        self.child.try_wait().is_ok_and(|v| v.is_some())
-    }
     pub fn wait_close(&mut self, duration: Duration) -> Result<i32> {
         self.disconnect();
         let until = Instant::now() + duration;

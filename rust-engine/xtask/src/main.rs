@@ -256,11 +256,11 @@ fn verify(dir: &Path) -> Result<BTreeMap<String, serde_json::Value>> {
     );
     Ok(list)
 }
-fn build(root: &Path, target: &Path, offline: bool) -> Result<()> {
+fn build(root: &Path, target: &Path, offline: bool, baseline: bool) -> Result<()> {
     for (manifest, profile) in [
         ("rust-engine/Cargo.toml", "release"),
         ("native/device-host/Cargo.toml", "release"),
-        ("Cargo.toml", "compact"),
+        ("Cargo.toml", if baseline { "release" } else { "compact" }),
     ] {
         let mut c = cargo();
         c.current_dir(root)
@@ -284,8 +284,18 @@ fn build(root: &Path, target: &Path, offline: bool) -> Result<()> {
     }
     Ok(())
 }
-fn stage(root: &Path, target: &Path, dir: &Path, cache: &Path, offline: bool) -> Result<()> {
-    ensure!(!dir.exists(), "build directory must be new");
+fn stage(
+    root: &Path,
+    target: &Path,
+    dir: &Path,
+    cache: &Path,
+    offline: bool,
+    baseline: bool,
+) -> Result<()> {
+    ensure!(
+        !dir.exists() || dir.read_dir()?.next().is_none(),
+        "build directory must be new or empty"
+    );
     for name in [
         "UI", "Runtime", "Effects", "Devices", "Rules", "Models", "licenses", "scripts",
     ] {
@@ -293,7 +303,14 @@ fn stage(root: &Path, target: &Path, dir: &Path, cache: &Path, offline: bool) ->
     }
     for (from, to) in [
         ("release/flow-app.exe", "FDR Flow.exe"),
-        ("compact/FlowUI.exe", "UI/FlowUI.exe"),
+        (
+            if baseline {
+                "release/FlowUI.exe"
+            } else {
+                "compact/FlowUI.exe"
+            },
+            "UI/FlowUI.exe",
+        ),
         ("release/FDDeviceHost.exe", "Devices/FDDeviceHost.exe"),
         ("release/FD-SetupUpdate.exe", "Runtime/FD-SetupUpdate.exe"),
     ] {
@@ -302,9 +319,9 @@ fn stage(root: &Path, target: &Path, dir: &Path, cache: &Path, offline: bool) ->
         resource::stamp(&exe, &root.join("assets/fd.ico"), VERSION)?;
     }
     for (from, to) in [
-        ("engine/src/Native/rnnoise.dll", "Effects/rnnoise.dll"),
-        ("engine/src/Catalog/apps.json", "Rules/apps.json"),
-        ("engine/src/Catalog/games.bin", "Rules/games.bin"),
+        ("assets/audio/Native/rnnoise.dll", "Effects/rnnoise.dll"),
+        ("assets/audio/Catalog/apps.json", "Rules/apps.json"),
+        ("assets/audio/Catalog/games.bin", "Rules/games.bin"),
         ("assets/classification.json", "Rules/classification.json"),
         ("docs/使用说明.md", "README.md"),
     ] {
@@ -312,13 +329,13 @@ fn stage(root: &Path, target: &Path, dir: &Path, cache: &Path, offline: bool) ->
     }
     for n in ["denoiser_model.onnx", "initial_states.npz", "meta.json"] {
         fs::copy(
-            root.join("engine/src/Model").join(n),
+            root.join("assets/audio/Model").join(n),
             dir.join("Models").join(n),
         )?;
     }
     for n in ["Set-FDDevice.ps1", "Stop-FDDeviceHost.ps1"] {
         fs::copy(
-            root.join("engine/scripts").join(n),
+            root.join("scripts/devices").join(n),
             dir.join("scripts").join(n),
         )?;
     }
@@ -367,7 +384,7 @@ fn stage(root: &Path, target: &Path, dir: &Path, cache: &Path, offline: bool) ->
     }
     Ok(())
 }
-fn setup(root: &Path, dir: &Path, cache: &Path, offline: bool) -> Result<()> {
+fn setup(root: &Path, dir: &Path, cache: &Path, offline: bool, baseline: bool) -> Result<()> {
     let output = dir.parent().context("No destination")?;
     let driver = local(
         cache,
@@ -402,6 +419,10 @@ fn setup(root: &Path, dir: &Path, cache: &Path, offline: bool) -> Result<()> {
     let name = format!("FDR Flow-Setup-{VERSION}-x64.exe");
     let exe = output.join(&name);
     ensure!(!exe.exists(), "Setup already exists");
+    ensure!(
+        !output.join("SHA256SUMS.txt").exists(),
+        "refusing to overwrite existing checksums"
+    );
     let mut cmd = Command::new(iscc);
     for (param, location) in [
         ("Destination", output),
@@ -411,16 +432,99 @@ fn setup(root: &Path, dir: &Path, cache: &Path, offline: bool) -> Result<()> {
     ] {
         cmd.arg(format!("/D{param}={}", location.display()));
     }
-    cmd.arg("/DPackMode=lzma2/max")
-        .arg("/DRustEngine=1")
-        .arg(format!("/DVersion={VERSION}"))
-        .arg(format!("/DDriverHash={DRIVER_HASH}"))
-        .arg(root.join("scripts/FDR-Flow.iss"));
+    cmd.arg(if baseline {
+        "/DPackMode=lzma2/fast"
+    } else {
+        "/DPackMode=lzma2/max"
+    })
+    .arg("/DRustEngine=1")
+    .arg(format!("/DVersion={VERSION}"))
+    .arg(format!("/DDriverHash={DRIVER_HASH}"))
+    .arg(root.join("scripts/FDR-Flow.iss"));
     exec(&mut cmd)?;
     let hash = sha(&fs::read(&exe)?)?;
     fs::write(output.join("SHA256SUMS.txt"), format!("{hash}  {name}\n"))?;
     println!("{} {hash}", exe.display());
     Ok(())
+}
+fn inspect_source(root: &Path) -> Result<()> {
+    for (path, key) in [
+        ("Cargo.toml", "fdr-flow-ui"),
+        ("native/device-host/Cargo.toml", "flow-device-host"),
+        ("rust-engine/Cargo.toml", "[workspace.package]"),
+    ] {
+        let toml = fs::read_to_string(root.join(path))?;
+        ensure!(
+            toml.contains(key)
+                && toml
+                    .lines()
+                    .any(|s| s.trim() == format!("version = \"{VERSION}\"")),
+            "Version drift in {path}"
+        );
+    }
+    let header = fs::read_to_string(root.join("docs/使用说明.md"))?;
+    ensure!(
+        header
+            .trim_start_matches('\u{feff}')
+            .starts_with(&format!("# FDR Flow {VERSION}")),
+        "guide version mismatch"
+    );
+    let notices = fs::read_to_string(root.join("licenses/Rust-notices.txt"))?;
+    ensure!(
+        notices.starts_with(&format!("FDR Flow {VERSION}"))
+            && notices.contains("ort-sys-2.0.0-rc.12"),
+        "Update Rust dependency notices"
+    );
+    Ok(())
+}
+fn test_suites(root: &Path, target: &Path, offline: bool) -> Result<()> {
+    for manifest in [
+        "native/flow-rt/Cargo.toml",
+        "native/device-host/Cargo.toml",
+        "Cargo.toml",
+        "rust-engine/Cargo.toml",
+    ] {
+        let mut c = cargo();
+        c.current_dir(root)
+            .args([
+                "test",
+                "--locked",
+                "--release",
+                "--manifest-path",
+                manifest,
+                "--target-dir",
+            ])
+            .arg(target);
+        if manifest == "rust-engine/Cargo.toml" {
+            c.arg("--workspace");
+        }
+        if offline {
+            c.arg("--offline");
+        }
+        exec(&mut c)?;
+    }
+    Ok(())
+}
+fn assets_test(root: &Path, target: &Path, dir: &Path, offline: bool) -> Result<()> {
+    let mut c = cargo();
+    c.current_dir(root)
+        .env("FLOW_TEST_PACKAGE", dir)
+        .args([
+            "test",
+            "--locked",
+            "--release",
+            "--manifest-path",
+            "rust-engine/Cargo.toml",
+            "-p",
+            "flow-voice",
+            "--target-dir",
+        ])
+        .arg(target);
+    if offline {
+        c.arg("--offline");
+    }
+    c.args(["--", "--include-ignored", "--nocapture"]);
+    exec(&mut c)
 }
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -448,7 +552,19 @@ fn main() -> Result<()> {
             .map(|p| p[1].parse::<usize>())
             .transpose()?
             .unwrap_or(1);
-        return ui::check(&std::path::absolute(package)?, kind, opt("--screens"), runs);
+        let ms = args
+            .windows(2)
+            .find(|p| p[0] == "--hold-ms")
+            .map(|p| p[1].parse::<u64>())
+            .transpose()?
+            .unwrap_or(480);
+        return ui::check(
+            &std::path::absolute(package)?,
+            kind,
+            opt("--screens"),
+            runs,
+            ms,
+        );
     }
     let cache = root.join(".work/native-deps");
     let out = opt("--out")
@@ -459,26 +575,48 @@ fn main() -> Result<()> {
             .or_else(|| env::var_os("CARGO_TARGET_DIR").map(PathBuf::from))
             .unwrap_or(root.join("rust-engine/target")),
     )?;
-    let dir = out.join("FDR Flow");
+    let sub = opt("--app-name").unwrap_or_else(|| PathBuf::from("FDR Flow"));
+    ensure!(
+        sub.components().count() == 1
+            && matches!(
+                sub.components().next(),
+                Some(std::path::Component::Normal(_))
+            ),
+        "invalid package name"
+    );
+    let dir = out.join(sub);
+    let baseline = has("--baseline");
     let offline = has("--offline");
     fs::create_dir_all(&cache)?;
     match args.first().map(|s| s.as_str()) {
         Some("package") => {
             ensure!(
-                !out.exists() || out.read_dir()?.next().is_none(),
+                !out.join("manifest.json").exists()
+                    && (!dir.exists() || dir.read_dir()?.next().is_none())
+                    && (!has("--setup")
+                        || !out
+                            .join(format!("FDR Flow-Setup-{VERSION}-x64.exe"))
+                            .exists()),
                 "destination not empty"
             );
-            if !has("--prebuilt") {
-                build(&root, &target, offline)?
+            inspect_source(&root)?;
+            if has("--test") {
+                test_suites(&root, &target, offline)?;
             }
-            stage(&root, &target, &dir, &cache, offline)?;
+            if !has("--prebuilt") {
+                build(&root, &target, offline, baseline)?
+            }
+            stage(&root, &target, &dir, &cache, offline, baseline)?;
+            if has("--test") {
+                assets_test(&root, &target, &dir, offline)?;
+            }
             let files = verify(&dir)?;
             fs::write(
                 out.join("manifest.json"),
                 serde_json::to_vec_pretty(&files)?,
             )?;
             if has("--setup") {
-                setup(&root, &dir, &cache, offline)?
+                setup(&root, &dir, &cache, offline, baseline)?
             }
         }
         Some("setup" | "verify") => {
@@ -490,7 +628,7 @@ fn main() -> Result<()> {
                 "release changed after packaging"
             );
             if args[0] == "setup" {
-                setup(&root, &dir, &cache, offline)?
+                setup(&root, &dir, &cache, offline, baseline)?
             }
         }
         _ => bail!("unknown xtask command"),

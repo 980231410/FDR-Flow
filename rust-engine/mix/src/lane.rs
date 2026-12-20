@@ -134,6 +134,7 @@ impl Microphone {
                     counters.task.store(task, Relaxed);
                 });
                 let mut failure: Option<(bool, bool, bool, bool)> = None;
+                let mut had_warning = false;
                 while let Ok(mut frame) = jobs.recv() {
                     let key = (
                         frame.fx.ai,
@@ -145,7 +146,10 @@ impl Microphone {
                         failure = None;
                         last_epoch = frame.epoch;
                         processor = Processor::new(assets.clone(), mono);
-                        *counters.warning.lock().unwrap() = None;
+                        if had_warning || failure.is_some() {
+                            *counters.warning.lock().unwrap() = None;
+                        }
+                        had_warning = false;
                     }
                     counters
                         .peak_dispatch
@@ -177,10 +181,8 @@ impl Microphone {
                                 frame.source.threshold = processed.threshold;
                                 frame.source.processed = true;
                                 let warning = processor.warning();
-                                if failure.is_some()
-                                    || warning.is_some()
-                                    || counters.warning.lock().unwrap().is_some()
-                                {
+                                if failure.is_some() || warning.is_some() || had_warning {
+                                    had_warning = warning.is_some();
                                     *counters.warning.lock().unwrap() = warning;
                                 }
                                 failure = None;
@@ -189,6 +191,7 @@ impl Microphone {
                             Err(e) => {
                                 frame.source.fault = true;
                                 failure = Some(key);
+                                had_warning = true;
                                 *counters.warning.lock().unwrap() =
                                     Some(format!("音效处理失败 · {e:#}").into());
                             }

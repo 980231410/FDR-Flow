@@ -3,7 +3,7 @@ use flow_win::{inventory, now, process, routes::WindowsPlayback, sessions::Sampl
 use std::{path::Path, sync::Arc, time::Duration};
 fn catalog() -> Arc<Catalog> {
     Arc::new(
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/src/Catalog"))
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio/Catalog"))
             .unwrap(),
     )
 }

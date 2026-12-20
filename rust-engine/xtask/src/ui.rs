@@ -81,14 +81,16 @@ fn screenshot(h: HWND, file: &Path) -> Result<()> {
         let last = SelectObject(mem, bitmap);
         let ok = PrintWindow(h, mem, 3);
         SelectObject(mem, last);
-        let mut desc = BITMAPINFO::default();
-        desc.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as _,
-            biWidth: w,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
+        let mut desc = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as _,
+                biWidth: w,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let lines = GetDIBits(
@@ -270,7 +272,6 @@ impl Ui {
     }
     fn edit(&mut self, x: i32, y: i32) -> Result<()> {
         self.tap(x, y)?;
-        eprintln!("Checking edit {x},{y}");
         self.change()
             .with_context(|| format!("unexpected edit at {x},{y}"))
     }
@@ -283,9 +284,9 @@ impl Ui {
         self.point(WM_LBUTTONUP, x2, *ys.last().unwrap(), 0)
     }
     fn shot(&self, name: &str) -> Result<()> {
+        pause(160);
         if let Some(path) = &self.shots {
             fs::create_dir_all(path)?;
-            pause(150);
             screenshot(self.h, &path.join(format!("{name}.png")))?;
         }
         Ok(())
@@ -301,11 +302,30 @@ impl Ui {
         ensure!(self.child.wait()?.success(), "UI failed on close");
         Ok(())
     }
-    fn measure(&self) -> Result<()> {
+    fn measure(&self, hold: u64) -> Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        pause(hold.saturating_sub(480).min(30000));
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as _,
+            ..Default::default()
+        };
+        ensure!(
+            unsafe {
+                K32GetProcessMemoryInfo(
+                    self.child.as_raw_handle(),
+                    (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+                    counters.cb,
+                )
+            } != 0,
+            "cannot read UI resource snapshot"
+        );
         let end = bounds(self.h)?;
         println!(
             "{}",
-            json!({"visibleMs":self.visible_ms,"initial":self.initial,"settled":end,"dpi":self.dpi})
+            json!({"workingSet":counters.WorkingSetSize,"privateBytes":counters.PrivateUsage,"visibleMs":self.visible_ms,"initial":self.initial,"settled":end,"dpi":self.dpi})
         );
         ensure!(
             end == self.initial && end[4].abs() <= 1 && end[5].abs() <= 1,
@@ -551,7 +571,13 @@ impl Ui {
         Ok(())
     }
 }
-pub fn check(package: &Path, mode: &str, shots: Option<PathBuf>, runs: usize) -> Result<()> {
+pub fn check(
+    package: &Path,
+    mode: &str,
+    shots: Option<PathBuf>,
+    runs: usize,
+    hold_ms: u64,
+) -> Result<()> {
     ensure!((1..=20).contains(&runs), "run count");
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -562,7 +588,7 @@ pub fn check(package: &Path, mode: &str, shots: Option<PathBuf>, runs: usize) ->
             "controls" => ui.controls()?,
             "display" => ui.display()?,
             "voice" => ui.voice()?,
-            "measure" => ui.measure()?,
+            "measure" => ui.measure(hold_ms)?,
             _ => bail!("unknown scenario"),
         }
         ui.close()?;

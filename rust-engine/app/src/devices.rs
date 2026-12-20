@@ -312,7 +312,7 @@ impl Ports {
                 })
             }
         }
-        let mut patch = Box::new(Patch::default());
+        let mut patch = Patch::default();
         for (i, (slot, request)) in self.ports.iter_mut().zip(wanted).enumerate() {
             let fx = if (1..=2).contains(&i) {
                 flow_voice::Fx::from(p.speakers[5 + i].as_ref())
@@ -363,7 +363,7 @@ impl Ports {
         }
         if !self.configured || g != self.graph {
             patch.graph = g;
-            clock.publish(patch)?;
+            clock.publish(Box::new(patch))?;
             self.graph = g;
             self.configured = true;
         }

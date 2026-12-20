@@ -120,6 +120,8 @@ def report(folder):
            all(200<=z['interval']<=300 for z in samples) and min(pct)>=plan['target'] and
            abs(data[-1]['duration']-plan['seconds']*1000)<50)
     results={k:inspect(folder/(k+'.csv'),lanes,start,end) for k,lanes in plan['read'].items()}
+    if plan.get('isolateMonitor'):
+        results['core']=inspect(folder/'core.csv',[0,1,2],start,end)
     short={}
     for name in plan['send']:
         with (folder/(name+'.csv')).open()as f:
@@ -145,7 +147,7 @@ def report(folder):
         name='read'+k
         info=mic_clock(folder/(name+'.csv'),start,end)
         if info:clocks[name]=info
-    summary=dict(micClocks=clocks,start=start,end=end,seconds=len(seconds),validLoad=valid,minCpu=min(pct),
+    summary=dict(noLoad=not plan['target'],cpuAverage=sum(pct)/len(pct),cpuMaximum=max(pct),micClocks=clocks,start=start,end=end,seconds=len(seconds),validLoad=valid,minCpu=min(pct),
         below=sum(q<plan['target'] for q in pct),minSourcePadding=short,paths=results,evidence=evidence,
         verdict='REVIEW_REQUIRED' if valid else 'INVALID_LOAD')
     (folder/'result.json').write_text(json.dumps(summary,indent=2))
@@ -156,6 +158,10 @@ def report(folder):
         '|---|---:|---:|---:|---:|---:|']
     for k,r in results.items():
         lines.append(f"| {k} | {r['durationMs']} | {r['noMarkersMs']} | {r['unobservedMs']} | {r['positionJumps']} | {r['discontinuities']} |")
+    if not plan['target']:
+        lines[2]=f"日常负载组没有额外加压。测量 {len(seconds)} 秒，整机 CPU 均值 {summary['cpuAverage']:.3f}%，范围 {min(pct):.3f}% 至 {max(pct):.3f}%。"
+    if 'core' in results:
+        lines+=['','core 为 FDR Flow 播放进程的独立标记数据，read3 包含同一物理设备上其他应用的声音。']
     lines+=['','read0 为 Chat，read1 为 Game，read2 为 Media，read3 为物理监听，read4 为 Personal Mix。','',
         '窗口按收包时间粗分。缺失、静音和标记偏弱不能相加。序列异常需要校正设备时钟、增益与处理延迟后复核。此报告不自动宣告音频连续性通过。']
     if clocks:

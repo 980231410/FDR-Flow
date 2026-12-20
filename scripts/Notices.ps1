@@ -9,6 +9,8 @@ try {
   if ($LASTEXITCODE -ne 0){ throw 'cargo tree failed' }
   $names+=cargo tree --manifest-path "$base/native/device-host/Cargo.toml" --locked --prefix none --format "{p}" --edges normal --target x86_64-pc-windows-msvc
   if ($LASTEXITCODE -ne 0){ throw 'host cargo tree failed' }
+  $names+=cargo tree --manifest-path "$base/rust-engine/Cargo.toml" --locked --prefix none --format "{p}" --edges normal --target x86_64-pc-windows-msvc -p flow-app -p flow-setup
+  if ($LASTEXITCODE -ne 0){ throw 'engine cargo tree failed' }
   $out=[Text.StringBuilder]::new()
   . "$PSScriptRoot/Version.ps1"
   [void]$out.AppendLine("FDR Flow $(Get-FlowVersion) / Windows x64 — Rust dependency notices")
@@ -35,5 +37,5 @@ try {
     [void]$out.AppendLine(($map[$key].names -join ', '))
     [void]$out.AppendLine($map[$key].text)
   }
-  [IO.File]::WriteAllText("$base\licenses\Rust-notices.txt",$out.ToString().TrimEnd()+"`n")
+  [IO.File]::WriteAllText("$base\licenses\Rust-notices.txt",($out.ToString().TrimEnd() -replace "(?m)[ `t]+(?=`r?$)","").Replace("`r`n","`n")+"`n")
 } finally {Pop-Location}

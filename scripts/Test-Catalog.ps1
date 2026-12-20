@@ -3,10 +3,10 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $map=[System.Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
 $ui=[System.Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText("$root/assets/classification.json"))
-$core=[System.Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText("$root/engine/src/Catalog/apps.json"))
+$core=[System.Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText("$root/assets/audio/Catalog/apps.json"))
 try {
     foreach($row in $ui.RootElement.EnumerateObject()){$map.Add($row.Name,$row.Value)}
-    $games=[IO.File]::ReadAllBytes("$root/engine/src/Catalog/games.bin")
+    $games=[IO.File]::ReadAllBytes("$root/assets/audio/Catalog/games.bin")
     if(!$games.Length -or $games.Length%16){throw 'Invalid games.bin'}
     $hashes=[Collections.Generic.HashSet[string]]::new()
     for($i=0;$i -lt $games.Length;$i+=16){

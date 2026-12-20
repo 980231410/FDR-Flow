@@ -348,3 +348,157 @@ impl Processor {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf, time::Duration};
+    fn package() -> PathBuf {
+        PathBuf::from(
+            std::env::var_os("FLOW_TEST_PACKAGE").expect("provide verified local voice assets"),
+        )
+    }
+    #[test]
+    #[ignore = "uses fixed production DLLs"]
+    fn dry_alignment_and_exact_runs_over_fifteen_seconds() {
+        let a = Assets::new(package());
+        for quality in [false, true] {
+            let mut f = Filter::open(&a, quality).unwrap();
+            let delay = if quality { DELAY } else { 960 };
+            let mut impulse = (0, 0f32);
+            for t in 0..16 {
+                let mut block = [0.; 480];
+                if t == 0 {
+                    block[0] = 0.9
+                }
+                f.run(&mut block, 1.).unwrap();
+                for (i, x) in block.iter().enumerate() {
+                    if x.abs() > impulse.1 {
+                        impulse = (480 * t + i, x.abs())
+                    }
+                }
+            }
+            assert_eq!(impulse.0, delay);
+            assert!(impulse.1 > 0.);
+            for t in 0..1500 {
+                let waveform = |i: usize| (i % 191) as f32 / 200.;
+                let mut block = std::array::from_fn(|i| waveform(480 * t + i));
+                f.run(&mut block, 0.).unwrap();
+                for (i, &x) in block.iter().enumerate() {
+                    if 480 * t + i >= delay {
+                        assert_eq!(x, waveform(t * 480 + i - delay))
+                    }
+                }
+            }
+            assert_eq!(f.runs(), 1516 * 480 / if quality { 512 } else { 480 });
+        }
+    }
+    #[test]
+    #[ignore = "uses synthetic data and a private copy of the voice assets"]
+    fn unavailable_second_bank_preserves_first_and_can_retry() {
+        let input = package();
+        let root = std::env::temp_dir().join(format!(
+            "FDR-voice-check-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        for d in ["Effects", "Runtime", "Models"] {
+            fs::create_dir(root.join(d)).unwrap()
+        }
+        for f in [
+            "Effects/rnnoise.dll",
+            "Effects/webrtc-apm.dll",
+            "Runtime/onnxruntime.dll",
+            "Runtime/onnxruntime_providers_shared.dll",
+            "Models/initial_states.npz",
+            "Models/meta.json",
+        ] {
+            fs::copy(input.join(f), root.join(f)).unwrap();
+        }
+        let mut cfg = Fx {
+            on: true,
+            mic: true,
+            ai: true,
+            strength: 10,
+            ..Default::default()
+        };
+        let assets = Arc::new(Assets::new(root.clone()));
+        let mut proc = Processor::new(assets.clone(), true);
+        let tick = |p: &mut Processor, fx: &Fx| {
+            // A DC test would be removed by the actual high-pass filter. Use exactly four 400 Hz periods.
+            let mut v: Block = std::array::from_fn(|i| {
+                0.20 * ((i / 2) as f32 * std::f32::consts::TAU / 120.).sin()
+            });
+            let r = p.process(fx, &mut v, &[0.; 960], 15).unwrap();
+            assert!(v.iter().all(|x| x.is_finite()));
+            (r, (v.iter().map(|x| x * x).sum::<f32>() / 960.).sqrt())
+        };
+        for _ in 0..12 {
+            tick(&mut proc, &cfg);
+        }
+        cfg.quality = true;
+        for _ in 0..1000 {
+            let (r, rms) = tick(&mut proc, &cfg);
+            assert!(!r.quality && rms > 0.05);
+            if proc.warning().is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(proc.warning().is_some());
+        cfg.quality = false;
+        tick(&mut proc, &cfg);
+        assert!(proc.warning().is_none());
+        let target = root.join("Models/denoiser_model.onnx");
+        fs::copy(input.join("Models/denoiser_model.onnx"), target).unwrap();
+        for i in 0..19 {
+            cfg.quality = i % 2 == 0;
+            tick(&mut proc, &cfg);
+        }
+        for quality in [true, false] {
+            cfg.quality = quality;
+            let mut finished = false;
+            for _ in 0..1000 {
+                let (r, rms) = tick(&mut proc, &cfg);
+                assert!(rms > 0.05);
+                if r.quality == quality
+                    && proc.warning().is_none()
+                    && proc.bank.as_ref().is_some_and(|b| !b.pending(quality))
+                {
+                    finished = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(finished);
+        }
+        drop(proc);
+        drop(assets);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    #[ignore = "uses pinned DLLs and private corrupt content"]
+    fn malformed_native_code_and_missing_model_are_rejected() {
+        let root = std::env::temp_dir().join(format!(
+            "FDR-voice-invalid-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("Effects")).unwrap();
+        let assets = Assets::new(root.clone());
+        assert!(Filter::open(&assets, false).is_err());
+        fs::write(root.join("Effects/rnnoise.dll"), b"MZ\0\0").unwrap();
+        assert!(Filter::open(&assets, false).is_err());
+        assert!(Filter::open(&assets, true).is_err());
+        assert_eq!(assets.loaded(), [false; 3]);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

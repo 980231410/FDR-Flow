@@ -292,3 +292,111 @@ mod tests {
         assert_eq!(delta(-20, true), delta(-20, false));
     }
 }
+
+#[cfg(test)]
+mod process_fixture {
+    use super::*;
+    use std::{
+        env,
+        io::{BufRead, Write},
+        process::{Command, Stdio},
+    };
+    const KEY: &str = "FDR_TEST_ISOLATED_PCM_MAP";
+
+    #[test]
+    fn peer_process() {
+        let Ok(name) = env::var(KEY) else { return };
+        let b = Bridge::open(&name.encode_utf16().chain([0]).collect::<Vec<_>>())
+            .expect("shared mapping");
+        let mut rows = std::io::stdin().lock().lines();
+        let mut out = std::io::stdout().lock();
+        let mut readers: [Reader; 5] = std::array::from_fn(|_| Reader::default());
+        for n in 0..96 {
+            assert_eq!(rows.next().unwrap().unwrap(), format!("step {n}"));
+            for i in 0..6 {
+                let marker = 0.1 * (i + 1) as f32;
+                let data =
+                    std::array::from_fn::<_, 960, _>(|k| if k % 2 == 0 { marker } else { -marker });
+                write(&b, i, &data);
+            }
+            if n > 2 {
+                for (j, reader) in readers.iter_mut().enumerate() {
+                    let mut block = [0.; 960];
+                    reader.read(&b, j + 8, 1, &mut block);
+                    assert!(block.iter().all(|v| *v == (j + 1) as f32 / 8.));
+                }
+            }
+            writeln!(out, "ACK={n}").unwrap();
+            out.flush().unwrap();
+        }
+    }
+    #[test]
+    fn independent_process_bidirectional_ring_wrap() {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+        let (ctrl, mut io) = Controller::create().unwrap();
+        let mut child = Command::new(env::current_exe().unwrap())
+            .env(KEY, ctrl.name())
+            .args([
+                "--exact",
+                "pcm::controller::process_fixture::peer_process",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stdout = child.stdout.take().unwrap();
+        let pump = thread::spawn(move || {
+            for row in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if let Some((_, v)) = row.split_once("ACK=") {
+                    let _ = tx.send(v.parse::<usize>().unwrap());
+                }
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(8);
+        while !ctrl.connected() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5))
+        }
+        if !ctrl.connected() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("handshake timed out")
+        }
+        for n in 0..96 {
+            for j in 0..5 {
+                io.send(j, &[(j + 1) as f32 / 8.; 960]);
+            }
+            writeln!(child.stdin.as_mut().unwrap(), "step {n}").unwrap();
+            assert_eq!(rx.recv_timeout(Duration::from_secs(4)).unwrap(), n);
+            for i in 0..6 {
+                let mut dst = [0.; 960];
+                let t = io.pull(i, &mut dst);
+                if n > 0 {
+                    assert_eq!(t.received, 960);
+                    let marker = 0.1 * (i + 1) as f32;
+                    assert!(dst
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .all(|pair| *pair == [marker, -marker]));
+                } else {
+                    assert_eq!(t.received, 0);
+                }
+            }
+        }
+        assert!(child.wait().unwrap().success());
+        pump.join().unwrap();
+        for i in 0..13 {
+            let h = ctrl.health(i);
+            assert_eq!((h.lost, h.dropped, h.shortages), (0, 0, 0));
+        }
+    }
+}

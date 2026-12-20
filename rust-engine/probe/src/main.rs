@@ -1,5 +1,6 @@
 //! Test tool, never included in the software package.
 mod audio;
+mod isolated;
 mod load;
 use anyhow::{bail, ensure, Result};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -37,11 +38,16 @@ fn main() -> Result<()> {
             );
             load::run(seconds, target)
         }
+        [verb, pid, id, limit] if verb == "monitor" => {
+            let seconds = limit.parse::<u64>()?;
+            ensure!((1..=1920).contains(&seconds), "duration");
+            audio::run(false, id, 3, seconds, Some(pid.parse()?))
+        }
         [verb, lane, id, limit] if verb == "send" || verb == "read" => {
             let key = lane.parse::<usize>()?;
             let sec = limit.parse::<u64>()?;
             ensure!(key <= 7 && (1..=1920).contains(&sec), "probe arguments");
-            audio::run(verb == "send", id, key, sec)
+            audio::run(verb == "send", id, key, sec, None)
         }
         _ => bail!(
             "Use selftest, read/send <lane> <device-id> <seconds> or load <seconds> <0|95..100>"

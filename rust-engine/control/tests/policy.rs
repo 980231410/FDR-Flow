@@ -229,8 +229,9 @@ fn packaged_rollback_defers_until_device_returns() {
 fn preference_ack_is_not_audio_confirmation() {
     let dir = Temp::new();
     let mut p = dir.policy();
-    let c = Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/src/Catalog"))
-        .unwrap();
+    let c =
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio/Catalog"))
+            .unwrap();
     let mut s = Profile::default();
     Arc::make_mut(&mut s.rule_edits).insert("douyin.exe".into(), "media".into());
     let d = Device {

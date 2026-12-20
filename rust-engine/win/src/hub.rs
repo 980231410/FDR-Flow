@@ -119,8 +119,13 @@ pub fn stop(only_root: Option<&Path>) -> Result<i32> {
 pub fn stop_for_setup(root: &Path, shared: bool) -> Result<i32> {
     let session = process::current_session()?;
     for (pid, name) in process::list()? {
-        if !name.eq_ignore_ascii_case("FDDeviceHost.exe") || process::session(pid) != Some(session)
-        {
+        if !name.eq_ignore_ascii_case("FDDeviceHost.exe") {
+            continue;
+        }
+        if process::session(pid) != Some(session) {
+            if shared {
+                return Ok(3);
+            }
             continue;
         }
         let Ok(p) = Process::open(pid) else { continue };

@@ -373,9 +373,10 @@ mod tests {
     use super::*;
     #[test]
     fn parse_npz_is_bounded() {
-        let data = include_bytes!("../../../engine/src/Model/initial_states.npz");
+        let data = include_bytes!("../../../assets/audio/Model/initial_states.npz");
         let meta: Meta =
-            serde_json::from_slice(include_bytes!("../../../engine/src/Model/meta.json")).unwrap();
+            serde_json::from_slice(include_bytes!("../../../assets/audio/Model/meta.json"))
+                .unwrap();
         let state = parse_initial(data, &meta.input_names).unwrap();
         assert_eq!(state.len(), 13);
         assert_eq!(state.iter().map(Vec::len).sum::<usize>(), 46648);

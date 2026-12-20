@@ -1,20 +1,14 @@
-param([Parameter(Mandatory)][string]$Report)
+#requires -Version 7.0
+param([Parameter(Mandatory)][string]$Package,[string]$Report)
 $ErrorActionPreference='Stop'
-$src="$PSScriptRoot/../engine/tests/bin/Release/net10.0-windows/win-x64"
-$test=New-Item -ItemType Directory "$Report/isolated-voice"
-foreach($file in Get-ChildItem -LiteralPath $src -File){Copy-Item -LiteralPath $file.FullName -Destination $test.FullName}
-foreach($name in 'Models','Effects','runtimes'){if(Test-Path "$src/$name"){Copy-Item -LiteralPath "$src/$name" -Destination $test.FullName -Recurse}}
-foreach($pair in @('quality/Models/denoiser_model.onnx','performance/Effects/rnnoise.dll')){
-    $mode,$file=$pair.Split('/',2)
-    $path=Join-Path $test.FullName $file
-    Move-Item -LiteralPath $path -Destination "$Report/held-resource"
-    try{
-        & "$test/FDMixer.Tests.exe" --fault-mode $mode
-        if($LASTEXITCODE){throw "failed fault injection $mode"}
-        if($mode -eq 'performance'){
-            [IO.File]::WriteAllBytes($path,[byte[]]@(0x4D,0x5A,0,0))
-            & "$test/FDMixer.Tests.exe" --fault-mode $mode
-            if($LASTEXITCODE){throw "invalid library did not mute"}
-        }
-    }finally{Move-Item -LiteralPath "$Report/held-resource" -Destination $path -Force}
-}
+$manifest=(Resolve-Path "$PSScriptRoot/../rust-engine/Cargo.toml").Path
+$old=$env:FLOW_TEST_PACKAGE
+try{
+    $env:FLOW_TEST_PACKAGE=(Resolve-Path -LiteralPath $Package).Path
+    $options=@('test','--manifest-path',$manifest,'-p','flow-voice','--locked','--release','--','--include-ignored','--nocapture')
+    if($Report){
+        New-Item -ItemType Directory -Path $Report -Force|Out-Null
+        & cargo @options 2>&1|Tee-Object -FilePath "$Report/voice-native.log"
+    }else{& cargo @options}
+    if($LASTEXITCODE){throw "Voice model verification failed"}
+}finally{$env:FLOW_TEST_PACKAGE=$old}

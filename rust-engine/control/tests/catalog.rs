@@ -3,7 +3,8 @@ use flow_control::catalog::{key, Catalog, History, Session};
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::Path, sync::Arc};
 fn load() -> Catalog {
-    Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/src/Catalog")).unwrap()
+    Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio/Catalog"))
+        .unwrap()
 }
 #[test]
 fn full_rule_table_matches_ui() {

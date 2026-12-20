@@ -302,7 +302,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                 update = true;
                 prior = Some(snapshot.clone())
             }
-            if snapshot.ports.iter().any(|p| p.enabled) && first_ready.is_none() {
+            if snapshot.connected && first_ready.is_none() {
                 first_ready = Some(time)
             }
             if let Some(m) = clock.latest() {

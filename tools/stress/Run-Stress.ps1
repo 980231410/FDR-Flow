@@ -6,6 +6,7 @@ param(
     [ValidateRange(10,1800)][int]$Seconds=1800,
     [ValidateRange(95,100)][int]$TargetCpu=95,
     [switch]$NoLoad,
+    [switch]$IsolateMonitor,
     [ValidateSet(250)][int]$SampleMs=250,
     [string]$OutputDir,
     [string]$MonitorId,
@@ -15,7 +16,8 @@ param(
     [string]$LogDirectory
 )
 $ErrorActionPreference='Stop'
-if($NoLoad){$TargetCpu=0}
+if($IsolateMonitor -and $Scenario -ne 'Mixer'){throw 'Isolated monitoring requires Mixer'}
+$effectiveTarget=if($NoLoad){0}else{$TargetCpu}
 if($LogDirectory){$env:FLOW_TEST_LOGS=(Resolve-Path -LiteralPath $LogDirectory).Path}
 if($ProbePath){
     $exe=(Resolve-Path -LiteralPath $ProbePath).Path
@@ -74,7 +76,7 @@ if($MicId){
     }
 }
 $out=New-Item -Path $OutputDir -ItemType Directory -ErrorAction Stop
-@{exe=$exe;ports=$ports;pids=$ids;hashes=$hashes;scenario=$Scenario;seconds=$Seconds;target=$TargetCpu;sampleMs=$SampleMs} |
+@{exe=$exe;ports=$ports;pids=$ids;hashes=$hashes;scenario=$Scenario;seconds=$Seconds;target=$effectiveTarget;sampleMs=$SampleMs;isolateMonitor=[bool]$IsolateMonitor} |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$($out.FullName)\input.json" -Encoding utf8
 & python "$PSScriptRoot\run.py" $out.FullName
 if($LASTEXITCODE){throw "Run incomplete. See $($out.FullName)"}

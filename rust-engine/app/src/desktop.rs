@@ -208,9 +208,7 @@ impl Desktop {
         }
         let reply = self.coordinator.script(&args)?;
         self.publish(true);
-        if self.coordinator.ready && !self.closing {
-            self.send(&reply)?
-        }
+        self.send_if_ready(&reply);
         Ok(())
     }
     fn publish(&mut self, immediate: bool) {
@@ -264,6 +262,10 @@ impl Desktop {
             return Ok(());
         }
         let r = self.coordinator.receive(&msg)?;
+        // A closed stdin must not discard a valid edit already accepted from stdout.
+        if matches!(r.action, Action::Patch | Action::Replace) {
+            self.publish(false);
+        }
         if let Some(reply) = r.reply {
             self.send(&reply)?
         }
@@ -285,7 +287,7 @@ impl Desktop {
                     self.pulse(true)?
                 }
             }
-            Action::Patch | Action::Replace => self.publish(false),
+            Action::Patch | Action::Replace => (),
             Action::Retry(key) => {
                 if let Some(e) = &self.engine {
                     e.retry(&key)
@@ -390,7 +392,7 @@ impl Desktop {
         for _ in 0..64 {
             let Some(ui) = self.ui.as_mut() else { break };
             let next = ui.events.try_recv();
-            let ended = next.is_err();
+            let ended = matches!(next, Err(TryRecvError::Disconnected));
             match next {
                 Ok(bytes) => {
                     if let Err(e) = self.receive(&bytes) {
@@ -398,14 +400,11 @@ impl Desktop {
                         self.send(&result)?
                     }
                 }
-                Err(TryRecvError::Empty) => {
-                    if !ui.exited() {
-                        break;
-                    }
-                }
+                // Drain the reader through EOF, including the final close and patch, even if the process has already exited.
+                Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => (),
             }
-            if self.closing || !self.ui.as_ref().is_some_and(|u| !u.events.is_empty()) && ended {
+            if self.closing || ended {
                 let Some(mut old) = self.ui.take() else { break };
                 let ok = self.coordinator.ready;
                 let expected = self.closing;
@@ -434,6 +433,26 @@ impl Desktop {
         }
         Ok(())
     }
+    fn lost_ui(&mut self, err: &anyhow::Error) {
+        self.log.event("ui", "failed", "", format!("{err:#}"));
+        self.ui.take();
+        self.coordinator.disconnected();
+        self.closing = false;
+        if let Some(engine) = &self.engine {
+            engine.visible(false)
+        }
+        if !self.quitting {
+            self.tray
+                .balloon("界面已断开，混音仍在运行。双击托盘图标可重新打开。")
+        }
+    }
+    fn send_if_ready(&mut self, msg: &Value) {
+        if self.coordinator.ready && !self.closing {
+            if let Err(e) = self.send(msg) {
+                self.lost_ui(&e)
+            }
+        }
+    }
     fn event_loop(&mut self, tray_only: bool) -> Result<()> {
         self.open_requested = !tray_only;
         self.start_check()?;
@@ -448,7 +467,10 @@ impl Desktop {
                 break;
             }
             if events.show {
-                self.show()?
+                if let Err(e) = self.show() {
+                    self.log.event("ui", "show-failed", "", format!("{e:#}"));
+                    self.tray.balloon("界面未能打开，请检查 UI 文件夹。");
+                }
             }
             while let Ok(r) = self.server.incoming.try_recv() {
                 let answer = match self.script(r.args) {
@@ -467,20 +489,19 @@ impl Desktop {
                     bail!("音频引擎已停止")
                 }
             }
-            if self.ui.is_some() && !self.coordinator.ready && now() > self.handshake_deadline {
-                bail!("等待界面启动超时")
-            }
-            if let Err(e) = self.ui_events().and_then(|_| self.pulse(false)) {
-                self.log.event("ui", "failed", "", format!("{e:#}"));
+            let ui_result = if self.ui.is_some()
+                && !self.coordinator.ready
+                && now() > self.handshake_deadline
+            {
+                Err(anyhow::anyhow!("等待界面启动超时"))
+            } else {
+                self.ui_events().and_then(|_| self.pulse(false))
+            };
+            if let Err(e) = ui_result {
                 if self.engine.is_none() {
                     return Err(e);
                 }
-                self.ui.take();
-                self.coordinator.disconnected();
-                self.closing = false;
-                self.engine.as_ref().unwrap().visible(false);
-                self.tray
-                    .balloon("界面已断开，混音仍在运行。双击托盘图标可重新打开。")
+                self.lost_ui(&e)
             }
             if let Some(rx) = &self.inventory {
                 match rx.try_recv() {
@@ -488,7 +509,9 @@ impl Desktop {
                         self.cache = Some(data);
                         self.inventory = None;
                         self.refresh_after = now() + 60000;
-                        self.send_inventory()?
+                        if let Err(e) = self.send_inventory() {
+                            self.lost_ui(&e)
+                        }
                     }
                     Err(TryRecvError::Disconnected) => self.inventory = None,
                     Err(_) => (),
@@ -499,14 +522,14 @@ impl Desktop {
                     let msg = format!("配置保存失败，将自动重试。{e}");
                     self.log.event("profile", "failed", "", &msg);
                     if self.coordinator.ready {
-                        self.send(&json!({"warning":msg}))?
+                        self.send_if_ready(&json!({"warning":msg}))
                     } else {
                         self.tray.balloon(&msg)
                     }
                 } else {
                     self.coordinator.saved = saved.revision;
                     if self.coordinator.ready {
-                        self.send(&json!({"saved":saved.revision}))?
+                        self.send_if_ready(&json!({"saved":saved.revision}))
                     }
                 }
             }

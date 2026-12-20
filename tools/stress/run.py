@@ -43,6 +43,8 @@ def main(folder):
             for name in plan['send']+list(plan['read'])+['read'+k for k in ports if int(k)>=5]:
                 key=name[-1]
                 launch(name,name+'.csv',[name[:-1],key,ports[key],str(seconds+90)])
+            if plan.get('isolateMonitor'):
+                launch('core','core.csv',['monitor',str(plan['pids']['core']),ports['3'],str(seconds+90)])
             time.sleep(4)
             watch()
             for name in tasks:

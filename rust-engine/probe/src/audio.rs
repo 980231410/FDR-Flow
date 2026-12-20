@@ -111,7 +111,7 @@ fn counter() -> i64 {
     }
     k
 }
-pub fn run(send: bool, id: &str, lane: usize, seconds: u64) -> Result<()> {
+pub fn run(send: bool, id: &str, lane: usize, seconds: u64, core: Option<u32>) -> Result<()> {
     let epoch = Epoch::new();
     let mut sig = Signal::new();
     let a = Audio::new(false)?;
@@ -140,8 +140,28 @@ pub fn run(send: bool, id: &str, lane: usize, seconds: u64) -> Result<()> {
     let timing = lane >= 5;
     let mut out = io::BufWriter::with_capacity(65536, io::stdout().lock());
     unsafe {
-        let api: IAudioClient = endpoint.Activate(CLSCTX_ALL, None)?;
-        let fmt = api.GetMixFormat()?;
+        let (api, _hold): (IAudioClient, _) = match core {
+            Some(pid) => {
+                ensure!(!send && lane == 3, "invalid process capture");
+                let (api, owner) = crate::isolated::activate(pid)?;
+                (api, Some(owner))
+            }
+            None => (endpoint.Activate(CLSCTX_ALL, None)?, None),
+        };
+        let mut probe_format = WAVEFORMATEX {
+            wFormatTag: 3,
+            nChannels: 2,
+            nSamplesPerSec: 48000,
+            nAvgBytesPerSec: 384000,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        let fmt = if core.is_some() {
+            &mut probe_format as *mut _
+        } else {
+            api.GetMixFormat()?
+        };
         ensure!(!fmt.is_null(), "no mix format");
         let rate = (*fmt).nSamplesPerSec;
         let channels = (*fmt).nChannels;
@@ -182,7 +202,9 @@ pub fn run(send: bool, id: &str, lane: usize, seconds: u64) -> Result<()> {
             cfg,
             None,
         );
-        CoTaskMemFree(Some(fmt.cast()));
+        if core.is_none() {
+            CoTaskMemFree(Some(fmt.cast()));
+        }
         result?;
         ensure!(
             timing
@@ -193,7 +215,11 @@ pub fn run(send: bool, id: &str, lane: usize, seconds: u64) -> Result<()> {
                     && (rate == 48000 || lane == 3 && rate == 44100),
             "expected stereo float at 48/44.1 kHz"
         );
-        let cap = api.GetBufferSize()?;
+        let cap = if core.is_some() {
+            api.GetBufferSize().unwrap_or(0)
+        } else {
+            api.GetBufferSize()?
+        };
         let writer: Option<IAudioRenderClient> = if send { Some(api.GetService()?) } else { None };
         let reader: Option<IAudioCaptureClient> = if send { None } else { Some(api.GetService()?) };
         let write = |wr: &IAudioRenderClient, s: &mut Signal, n: u32| -> Result<()> {
