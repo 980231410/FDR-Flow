@@ -1,0 +1,156 @@
+use flow_contracts::{Profile, SendLevel, MIXES};
+use flow_mix::*;
+use serde::Deserialize;
+#[derive(Deserialize)]
+struct Ref {
+    i: usize,
+    j: usize,
+    outcome: [[f32; 2]; 5],
+}
+#[test]
+fn managed_all_40_connections() {
+    let cases: Vec<Ref> =
+        serde_json::from_slice(include_bytes!("../../tests/fixtures/v1.1.1/matrix.json")).unwrap();
+    assert_eq!(cases.len(), 40);
+    for Ref { i, j, outcome } in cases {
+        let mut s = Profile::default();
+        for i in 0..8 {
+            s.speaker_mut(i).sends.clear()
+        }
+        s.mixes[j].enabled = true;
+        let r = s.speaker_mut(i);
+        r.enabled = true;
+        r.volume = 85 - i as i32;
+        if i >= 6 {
+            r.device = "mic".into()
+        }
+        r.sends.insert(
+            MIXES[j].into(),
+            SendLevel {
+                volume: 93 - j as i32,
+                left: 23 + i as i32,
+                right: 85 - j as i32,
+                ..Default::default()
+            },
+        );
+        let g = Graph::offline(&s);
+        let mut mix = Matrix::default();
+        mix.transition(&g);
+        for tick in 0..2 {
+            mix.begin();
+            for pair in mix.rows[i].chunks_exact_mut(2) {
+                pair[0] = 0.5;
+                pair[1] = -0.3125
+            }
+            mix.render(&g, tick * 10);
+        }
+        for (dst, want) in mix.outputs.iter().zip(outcome) {
+            for pair in dst.chunks_exact(2) {
+                assert_eq!(pair, want, "source {i}, bus {j}")
+            }
+        }
+    }
+}
+#[test]
+fn coherent_sends_silence_and_stereo() {
+    let mut p = Profile::default();
+    let r = p.speaker_mut(0);
+    r.sends.insert(
+        "stream".into(),
+        SendLevel {
+            left: 0,
+            right: 25,
+            ..Default::default()
+        },
+    );
+    let mut mix = Matrix::default();
+    let mut g = Graph::offline(&p);
+    mix.transition(&g);
+    mix.begin();
+    mix.rows[0].fill(0.8);
+    mix.rows[1].fill(0.4);
+    mix.render(&g, 0);
+    assert_eq!(mix.outputs[0], [1.; SAMPLES]);
+    assert_eq!(mix.last_playback, mix.outputs[0]);
+    assert!(mix.outputs[1].chunks_exact(2).all(|v| v == [0., 0.2]));
+    p.speaker_mut(0).mute = true;
+    g = Graph::offline(&p);
+    mix.transition(&g);
+    mix.begin();
+    mix.rows[0].fill(0.8);
+    mix.rows[1].fill(-0.2);
+    mix.render(&g, 10);
+    assert_eq!(mix.outputs[1], [0.; SAMPLES]);
+    assert_eq!(mix.outputs[0], [-0.2; SAMPLES]);
+    assert_eq!(mix.meter.peaks[..2], [0., 0.]);
+    p.speaker_mut(1).sends.clear();
+    g = Graph::offline(&p);
+    mix.transition(&g);
+    mix.begin();
+    mix.rows[1].fill(1.);
+    mix.render(&g, 20);
+    assert_eq!(mix.last_playback, [0.; SAMPLES]);
+}
+#[test]
+fn monitor_switch_never_fades_recording() {
+    let mut p = Profile::default();
+    p.speaker_mut(0)
+        .sends
+        .insert("stream".into(), SendLevel::default());
+    let mut mix = Matrix::default();
+    let g = Graph::offline(&p);
+    mix.transition(&g);
+    p.listen = "stream".into();
+    let g = Graph::offline(&p);
+    mix.transition(&g);
+    mix.begin();
+    mix.render(&g, 0);
+    mix.begin();
+    mix.rows[0].fill(0.5);
+    mix.render(&g, 10);
+    assert_eq!(mix.outputs[1], [0.5; SAMPLES]);
+    assert_eq!(mix.last_playback[0], 0.5 / 240.);
+    assert_eq!(mix.last_playback[479], 0.5);
+}
+#[test]
+fn no_unfiltered_voice_when_a_worker_misses() {
+    let mut p = Profile::default();
+    let mic = p.speaker_mut(6);
+    mic.device = "mic".into();
+    mic.mirror = true;
+    mic.fx = true;
+    mic.ai = true;
+    mic.sends.insert("stream".into(), SendLevel::default());
+    let mut m = Matrix::default();
+    let g = Graph::offline(&p);
+    m.transition(&g);
+    m.begin();
+    m.rows[6].fill(0.7);
+    m.rows[0].fill(0.31);
+    m.render(&g, 10);
+    assert_eq!(m.rows[6], [0.; SAMPLES]);
+    assert_eq!(m.outputs[1], [0.; SAMPLES]);
+    assert_eq!(m.outputs[0], [0.31; SAMPLES]);
+    assert_eq!(m.meter.blocks[6].late, 1);
+}
+#[test]
+fn latency_hides_idle_recorders() {
+    let g = Graph::offline(&Profile::default());
+    let mut m = Matrix::default();
+    m.transition(&g);
+    m.begin();
+    m.rows[0].fill(0.5);
+    m.render(&g, 0);
+    let mut fields = [0i64; 40];
+    fields[2] = 480;
+    fields[4] = 2880;
+    fields[7] = 480;
+    let mut info = [flow_rt::PortInfo::default(); 5];
+    m.latency(&g, 0, info, Some(&fields));
+    let v = m.meter.levels.details;
+    assert!(v.inputs[0].is_some() && v.outputs[0].is_none());
+    assert_eq!(v.outputs[5].unwrap().render, 10.);
+    info[0].position = 960;
+    m.latency(&g, 100, info, Some(&fields));
+    assert_eq!(m.meter.levels.details.outputs[0].unwrap().render, 0.);
+}

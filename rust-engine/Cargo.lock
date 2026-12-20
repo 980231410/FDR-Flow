@@ -37,6 +37,10 @@ dependencies = [
  "crossbeam-channel",
  "flow-contracts",
  "flow-control",
+ "flow-mix",
+ "flow-rt",
+ "flow-voice",
+ "flow-win",
  "serde_json",
 ]
 
@@ -74,8 +78,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "flow-mix"
+version = "1.1.1"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "flow-contracts",
+ "flow-rt",
+ "flow-voice",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "flow-rt"
 version = "0.1.0"
+
+[[package]]
+name = "flow-voice"
+version = "1.1.1"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "flow-contracts",
+ "flow-rt",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
 
 [[package]]
 name = "flow-win"

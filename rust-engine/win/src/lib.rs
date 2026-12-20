@@ -53,3 +53,4 @@ pub fn process_path_same(a: &std::path::Path, b: &std::path::Path) -> bool {
             .is_some_and(|(x, y)| equal(&x, &y))
 }
 pub mod instance;
+pub mod stream;

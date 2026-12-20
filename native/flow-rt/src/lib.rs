@@ -7,6 +7,7 @@ mod diagnostics;
 mod pcm;
 mod usb;
 mod wasapi;
+pub use diagnostics::AllocationWatch;
 pub use pcm::local::{pcm_pair, PcmReader, PcmWriter};
 pub use usb::io::Priority;
 pub use wasapi::output::{Playback, PlaybackInfo};

@@ -1,0 +1,167 @@
+//! A channel is evaluated once; sends and mirrors consume the processed block.
+use flow_contracts::{flat, Band, Speaker};
+use serde::Serialize;
+use std::time::Instant;
+mod eq;
+pub use eq::{Equalizer, Gate};
+
+pub const RATE: usize = 48_000;
+pub const FRAMES: usize = 480;
+pub const SAMPLES: usize = FRAMES * 2;
+pub type Block = [f32; SAMPLES];
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct EffectTimes {
+    pub web: f64,
+    pub denoise: f64,
+    pub eq: f64,
+    pub gate: f64,
+}
+impl EffectTimes {
+    pub fn total(&self) -> f64 {
+        self.web + self.denoise + self.eq + self.gate
+    }
+    pub fn smoothed(self, last: Self) -> Self {
+        let smooth = |a: f64, b: f64| {
+            if a == 0. || b == 0. {
+                b
+            } else {
+                a + (b - a) * 0.1
+            }
+        };
+        Self {
+            web: smooth(last.web, self.web),
+            denoise: smooth(last.denoise, self.denoise),
+            eq: smooth(last.eq, self.eq),
+            gate: smooth(last.gate, self.gate),
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fx {
+    pub on: bool,
+    pub eq: bool,
+    pub mic: bool,
+    pub ai: bool,
+    pub echo: bool,
+    pub gate: bool,
+    pub auto: bool,
+    pub strength: u8,
+    pub threshold: i32,
+    pub quality: bool,
+    pub bands: [Band; 10],
+}
+impl Default for Fx {
+    fn default() -> Self {
+        Self {
+            on: false,
+            eq: false,
+            mic: false,
+            ai: false,
+            echo: false,
+            gate: false,
+            auto: false,
+            strength: 75,
+            threshold: -36,
+            quality: false,
+            bands: flat(),
+        }
+    }
+}
+impl From<&Speaker> for Fx {
+    fn from(s: &Speaker) -> Self {
+        let mic = s.physical();
+        Self {
+            on: s.fx,
+            eq: s.eq,
+            mic,
+            ai: mic && s.ai,
+            echo: mic && s.echo,
+            gate: mic && s.gate,
+            auto: mic && s.auto,
+            strength: s.strength.clamp(0, 100) as u8,
+            threshold: s.threshold,
+            quality: s.denoise_mode == "quality",
+            bands: s.bands,
+        }
+    }
+}
+impl Fx {
+    pub fn worker(self) -> bool {
+        self.on && self.mic && (self.echo || self.ai)
+    }
+    pub fn enabled(self) -> bool {
+        self.on && (self.eq || self.mic && (self.gate || self.echo || self.ai))
+    }
+}
+pub fn ms(s: Instant) -> f64 {
+    s.elapsed().as_secs_f64() * 1000.
+}
+#[derive(Default)]
+pub struct Simple {
+    equalizer: Equalizer,
+    gate: Gate,
+    idle: u16,
+}
+impl Simple {
+    pub fn reset(&mut self) {
+        self.equalizer.reset();
+        self.gate = Gate::default();
+        self.idle = 0;
+    }
+    pub fn process_row(&mut self, block: &mut Block, fx: &Fx) -> (EffectTimes, i32) {
+        if !fx.on || (!fx.enabled() && !self.equalizer.active()) {
+            self.reset();
+            return (EffectTimes::default(), fx.threshold);
+        }
+        self.apply(block, fx)
+    }
+    pub fn apply(&mut self, block: &mut Block, fx: &Fx) -> (EffectTimes, i32) {
+        let mut times = EffectTimes::default();
+        if !fx.on || !fx.enabled() && !self.equalizer.active() {
+            self.equalizer.reset();
+            self.idle = 0;
+            return (
+                times,
+                if fx.auto {
+                    self.gate.threshold
+                } else {
+                    fx.threshold
+                },
+            );
+        }
+        if !fx.eq && self.idle > 45 {
+            self.equalizer.reset()
+        }
+        if block.iter().any(|v| *v != 0.) {
+            self.idle = 0
+        } else {
+            self.idle = self.idle.saturating_add(1)
+        }
+        if self.idle > 45 {
+            return (
+                times,
+                if fx.auto {
+                    self.gate.threshold
+                } else {
+                    fx.threshold
+                },
+            );
+        }
+        if fx.eq || self.equalizer.active() {
+            let start = Instant::now();
+            self.equalizer.process(block, fx);
+            if fx.eq {
+                times.eq = ms(start)
+            }
+        }
+        if !fx.mic {
+            return (times, fx.threshold);
+        }
+        let start = Instant::now();
+        self.gate.process(block, fx);
+        if fx.gate {
+            times.gate = ms(start)
+        }
+        (times, self.gate.threshold)
+    }
+}

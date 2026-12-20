@@ -46,3 +46,25 @@ impl Drop for Watch<'_> {
         COUNTS.with(|c| c.set(None));
     }
 }
+/// Thread-local guard for measuring allocation of project-owned realtime code.
+/// Keep it on the thread that started it. Native libraries have separate allocators.
+pub struct AllocationWatch {
+    prior: Option<(u64, u64)>,
+    _local: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+impl AllocationWatch {
+    pub fn start() -> Self {
+        Self {
+            prior: COUNTS.with(|c| c.replace(Some((0, 0)))),
+            _local: std::marker::PhantomData,
+        }
+    }
+    pub fn sample(&mut self) -> (u64, u64) {
+        COUNTS.with(Cell::get).unwrap_or_default()
+    }
+}
+impl Drop for AllocationWatch {
+    fn drop(&mut self) {
+        COUNTS.with(|c| c.set(self.prior))
+    }
+}

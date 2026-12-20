@@ -1,0 +1,16 @@
+[package]
+name="flow-mix"
+version.workspace=true
+edition.workspace=true
+publish.workspace=true
+
+[dependencies]
+flow-contracts.workspace=true
+flow-voice.workspace=true
+flow-rt.workspace=true
+serde.workspace=true
+crossbeam-channel.workspace=true
+anyhow.workspace=true
+windows-sys={workspace=true,features=["Win32_Foundation","Win32_System_Threading","Win32_System_SystemInformation","Win32_Media","Win32_Security"]}
+[dev-dependencies]
+serde_json.workspace=true

@@ -14,3 +14,7 @@ flow-contracts.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 crossbeam-channel.workspace = true
+flow-win.workspace = true
+flow-rt.workspace = true
+flow-mix.workspace = true
+flow-voice.workspace = true
