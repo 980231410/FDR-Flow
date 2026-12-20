@@ -319,7 +319,10 @@ fn stage(
     ] {
         fs::copy(root.join(from), dir.join(to))?;
     }
-    fs::copy(root.join("assets/audio/Model/DeepFilterNet3.onnx"), dir.join("Models/DeepFilterNet3.onnx"))?;
+    fs::copy(
+        root.join("assets/audio/Model/DeepFilterNet3.onnx"),
+        dir.join("Models/DeepFilterNet3.onnx"),
+    )?;
     for n in ["Set-FDDevice.ps1", "Stop-FDDeviceHost.ps1"] {
         fs::copy(
             root.join("scripts/devices").join(n),

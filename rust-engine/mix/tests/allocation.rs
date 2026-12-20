@@ -12,6 +12,8 @@ fn mix_8x5_no_heap() {
         r.eq = true;
         r.fx = true;
         r.device = "test".into();
+        r.bands.resize(31, flow_contracts::flat()[3]);
+        r.auto_gain = true;
         r.bands[2].gain = 3.;
         for id in MIXES {
             r.sends.insert(id.into(), SendLevel::default());

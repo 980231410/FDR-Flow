@@ -20,11 +20,13 @@ fn managed_eq_and_gate_trajectory() {
             freq: 370.,
             gain: 5.25,
             q: 1.5,
+            ..Default::default()
         };
         fx.bands[8] = Band {
             freq: 8120.,
             gain: -4.2,
             q: 0.68,
+            ..Default::default()
         };
         let mut proc = Simple::default();
         for n in 0..48 {
@@ -34,6 +36,7 @@ fn managed_eq_and_gate_trajectory() {
                         freq: 122.,
                         gain: -1.5,
                         q: 2.8,
+                        ..Default::default()
                     }
                 }
                 26 => {
@@ -109,4 +112,84 @@ fn unaffected_mic_and_disabled_paths() {
         assert_eq!(t.total(), 0.);
         assert_eq!(v, [0.001; SAMPLES])
     }
+}
+#[test]
+fn actual_output_matches_the_shared_response_for_all_six_types() {
+    use flow_contracts::{equalizer::Response, Kind, Speaker};
+    for kind in [
+        Kind::Peak,
+        Kind::LowShelf,
+        Kind::HighShelf,
+        Kind::HighPass,
+        Kind::LowPass,
+        Kind::Notch,
+    ] {
+        let mut row = Speaker {
+            eq: true,
+            fx: true,
+            ..Default::default()
+        };
+        row.bands = vec![Band {
+            kind,
+            freq: 1000.,
+            gain: 7.5,
+            q: 1.5,
+            ..Default::default()
+        }];
+        for hz in [100., 1000., 5000.] {
+            for auto in [false, true] {
+                row.auto_gain = auto;
+                let fx = Fx::from(&row);
+                let mut proc = Simple::default();
+                let mut v = [0.; SAMPLES];
+                for _ in 0..14 {
+                    v = std::array::from_fn(|i| {
+                        if i % 2 == 1 {
+                            0.
+                        } else {
+                            (0.01 * (std::f64::consts::TAU * (i / 2) as f64 * hz / 48000.).sin())
+                                as f32
+                        }
+                    });
+                    proc.process_row(&mut v, &fx);
+                }
+                assert!(v.iter().skip(1).step_by(2).all(|x| *x == 0.));
+                let actual =
+                    (v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / 240.).sqrt() / 0.01;
+                let target = 10.0f64.powf(Response::new(&row.bands).db(hz) / 20.) * fx.eq_scale;
+                assert!(
+                    (actual - target).abs() < 0.0001,
+                    "{kind:?}, {hz}, {auto} {actual} {target}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn disabled_shelves_and_zero_db_sections_are_identity() {
+    let mut fx = Fx {
+        on: true,
+        eq: true,
+        band_count: 31,
+        ..Default::default()
+    };
+    for (i, b) in fx.bands.iter_mut().enumerate() {
+        *b = Band {
+            freq: 200.,
+            kind: if i % 2 == 0 {
+                flow_contracts::Kind::LowShelf
+            } else {
+                flow_contracts::Kind::Notch
+            },
+            enabled: i % 2 == 0,
+            ..Default::default()
+        };
+    }
+    let mut proc = Simple::default();
+    let mut x = [0.123; SAMPLES];
+    proc.process_row(&mut x, &fx);
+    assert_eq!(x, [0.123; SAMPLES]);
+    fx.band_count = 0;
+    proc.process_row(&mut x, &fx);
+    assert_eq!(x, [0.123; SAMPLES]);
 }

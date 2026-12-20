@@ -16,6 +16,8 @@ pub struct Matrix {
     envelopes: [Envelope; 16],
     fades: [bool; 8],
     fade_monitor: bool,
+    audition_state: [[f64; 2]; 2],
+    audition_coeff: flow_contracts::equalizer::Coefficients,
     init: bool,
     previous: Graph,
     readers: [i64; 5],
@@ -37,6 +39,8 @@ impl Default for Matrix {
             envelopes: Default::default(),
             fades: [false; 8],
             fade_monitor: false,
+            audition_state: Default::default(),
+            audition_coeff: Default::default(),
             init: false,
             previous: Graph::default(),
             readers: [0; 5],
@@ -103,6 +107,18 @@ impl Matrix {
                 || g.playback_generation != self.previous.playback_generation
             {
                 self.last_playback.fill(0.);
+                self.fade_monitor = true;
+            }
+        }
+        if self.previous.solo != g.solo
+            || self.previous.playback_generation != g.playback_generation
+        {
+            self.audition_state = Default::default();
+            if let Some(a) = g.solo {
+                self.audition_coeff =
+                    flow_contracts::equalizer::Coefficients::audition(a.freq(), a.q());
+            }
+            if self.previous.solo.map(|a| a.input) != g.solo.map(|a| a.input) {
                 self.fade_monitor = true;
             }
         }
@@ -224,7 +240,24 @@ impl Matrix {
             }
         }
         self.mix_time += 0.1 * (ms(start) - self.mix_time);
-        if let Some(bus) = g.listen {
+        if let Some(a) = g.solo {
+            // The normal matrix and the mic mirror have already been rendered.
+            // Listen to a constant-peak bandpass from this input, not to another mix.
+            let c = self.audition_coeff;
+            for (i, (x, y)) in self.rows[a.input]
+                .iter()
+                .zip(&mut self.last_playback)
+                .enumerate()
+            {
+                let z = &mut self.audition_state[i % 2];
+                let x = *x as f64;
+                let v = c.b0 * x + z[0];
+                z[0] = c.b1 * x - c.a1 * v + z[1];
+                z[1] = c.b2 * x - c.a2 * v;
+                *y = limit(v as f32);
+            }
+            fade(&mut self.last_playback, &mut self.fade_monitor);
+        } else if let Some(bus) = g.listen {
             self.last_playback.copy_from_slice(&self.outputs[bus]);
             fade(&mut self.last_playback, &mut self.fade_monitor)
         } else {

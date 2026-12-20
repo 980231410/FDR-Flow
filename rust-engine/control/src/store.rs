@@ -168,7 +168,23 @@ impl Store {
         let bad = suffix(path, ".bad");
         let backup = if path.try_exists()? {
             match read(path) {
-                Ok(_) => Some(bak.as_path()),
+                Ok(_) => {
+                    // Keep one copy of the last legacy profile across subsequent saves.
+                    // Older clients cannot read arbitrary band counts or the new filter kinds.
+                    let old = suffix(path, ".before-eq-v5");
+                    if !old.try_exists()? {
+                        let bytes = read_bounded(path)?;
+                        let text = bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes);
+                        let value: serde_json::Value = serde_json::from_slice(text)?;
+                        if value["schema"].as_i64().unwrap_or(0) < 5 {
+                            let mut file =
+                                OpenOptions::new().create_new(true).write(true).open(old)?;
+                            file.write_all(&bytes)?;
+                            file.sync_all()?;
+                        }
+                    }
+                    Some(bak.as_path())
+                }
                 Err(err) if future(&err) || unavailable(&err) => return Err(err),
                 Err(_) => {
                     read(&bak).context("备份无效，已暂停保存")?;

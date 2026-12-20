@@ -288,6 +288,11 @@ impl Desktop {
                 }
             }
             Action::Patch | Action::Replace => (),
+            Action::Audition(target) => {
+                if let Some(e) = &self.engine {
+                    e.audition(target);
+                }
+            }
             Action::Retry(key) => {
                 if let Some(e) = &self.engine {
                     e.retry(&key)

@@ -73,3 +73,32 @@ fn preview_ui_controls() {
         Action::Close(Some((-100, 100)))
     );
 }
+#[test]
+fn transient_audition_preserves_profile_and_rejects_invalid_bands() {
+    let mut c = flow_control::session::Coordinator::new(
+        flow_contracts::Profile::default(),
+        false,
+        String::new(),
+        false,
+    );
+    c.receive(&json!({"cmd":"ready"})).unwrap();
+    let before = c.profile.clone();
+    let msg = json!({"cmd":"audition","id":"game","band":3,"freq":612.25,"q":1.527});
+    assert!(
+        matches!(c.receive(&msg).unwrap().action,Action::Audition(Some(a)) if a.freq()==612.25 && a.q()==1.527)
+    );
+    assert!(c
+        .receive(&json!({"cmd":"audition","id":"game","band":31}))
+        .is_err());
+    assert!(c
+        .receive(&json!({"cmd":"audition","id":"aux2","band":1}))
+        .is_err());
+    assert!(c
+        .receive(&json!({"cmd":"audition","id":"chat","band":3,"q":0}))
+        .is_err());
+    assert_eq!(
+        c.receive(&json!({"cmd":"audition"})).unwrap().action,
+        Action::Audition(None)
+    );
+    assert!(std::sync::Arc::ptr_eq(&before, &c.profile));
+}

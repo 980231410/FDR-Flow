@@ -1,41 +1,32 @@
-use crate::{Band, Block, Fx, FRAMES};
+use crate::{Block, Fx, FRAMES};
+use flow_contracts::{equalizer::Coefficients, Band, MAX_BANDS};
+
 #[derive(Clone, Copy, Default)]
-struct Biquad {
-    b0: f64,
-    b1: f64,
-    b2: f64,
-    a2: f64,
-    z1: f64,
-    z2: f64,
-    last: Option<Band>,
+struct Section {
+    coeff: Option<Coefficients>,
+    state: [[f64; 2]; 2],
 }
-impl Biquad {
-    fn process(&mut self, signal: &mut [f32], p: Band) {
-        if self.last != Some(p) {
-            let a = 10f64.powf(p.gain / 40.);
-            let w = std::f64::consts::TAU * p.freq / 48000.;
-            let alpha = w.sin() / (2. * p.q);
-            let a0 = 1. + alpha / a;
-            self.b0 = (1. + alpha * a) / a0;
-            self.b1 = -2. * w.cos() / a0;
-            self.b2 = (1. - alpha * a) / a0;
-            self.a2 = (1. - alpha / a) / a0;
-            self.last = Some(p)
+impl Section {
+    fn run(&mut self, ch: usize, signal: &mut [f32]) {
+        let Some(c) = self.coeff else { return };
+        let [mut z1, mut z2] = self.state[ch];
+        for v in signal {
+            let x = *v as f64;
+            let y = c.b0 * x + z1;
+            z1 = c.b1 * x - c.a1 * y + z2;
+            z2 = c.b2 * x - c.a2 * y;
+            *v = y as f32;
         }
-        for sample in signal {
-            let x = *sample as f64;
-            let y = self.b0 * x + self.z1;
-            self.z1 = self.b1 * x - self.b1 * y + self.z2;
-            self.z2 = self.b2 * x - self.a2 * y;
-            *sample = y as f32
-        }
+        self.state[ch] = [z1, z2];
     }
 }
 #[derive(Default)]
 pub struct Equalizer {
-    filters: [[Biquad; 10]; 2],
-    spare: [[Biquad; 10]; 2],
-    last: [Band; 10],
+    filters: [Section; MAX_BANDS],
+    spare: [Section; MAX_BANDS],
+    last: [Band; MAX_BANDS],
+    count: usize,
+    scale: f64,
     active: bool,
 }
 impl Equalizer {
@@ -43,61 +34,98 @@ impl Equalizer {
         self.active
     }
     pub fn reset(&mut self) {
-        if self.active {
-            self.filters = Default::default();
-            self.active = false
-        }
+        self.active = false;
+        self.count = 0;
+        self.scale = 1.;
     }
-    fn run(bank: &mut [Biquad; 10], buf: &mut [f32], bands: &[Band; 10]) {
-        for (filter, p) in bank.iter_mut().zip(bands) {
-            filter.process(buf, *p)
+    fn run(stages: &mut [Section], ch: usize, signal: &mut [f32], scale: f64) {
+        if scale != 1. {
+            for v in &mut *signal {
+                *v = (*v as f64 * scale) as f32;
+            }
+        }
+        for section in stages {
+            section.run(ch, signal)
         }
     }
     pub fn process(&mut self, block: &mut Block, fx: &Fx) {
-        let enable = fx.eq && fx.on;
-        let fade = enable != self.active
-            || enable
-                && self
-                    .last
-                    .iter()
-                    .zip(&fx.bands)
-                    .filter(|(a, b)| a != b)
-                    .take(2)
-                    .count()
-                    > 1;
-        if fade && enable {
-            std::mem::swap(&mut self.filters, &mut self.spare);
-            self.filters = Default::default()
+        let enabled = fx.on && fx.eq;
+        let count = fx.band_count.min(MAX_BANDS);
+        let bands = &fx.bands[..count];
+        let changed = enabled
+            && (!self.active
+                || count != self.count
+                || self.last[..count] != *bands
+                || self.scale != fx.eq_scale);
+        // Preserve the existing single-peaking-band retune behaviour. Structural
+        // changes, bypass and gain compensation use separate 5 ms transitions.
+        let fade = enabled != self.active
+            || changed
+                && (count != self.count
+                    || self.scale != fx.eq_scale
+                    || bands.iter().zip(self.last.iter()).any(|(a, b)| {
+                        a.kind != b.kind
+                            || a.enabled != b.enabled
+                            || (a.kind.gain() && (a.gain == 0.) != (b.gain == 0.))
+                    })
+                    || bands
+                        .iter()
+                        .zip(self.last.iter())
+                        .filter(|(a, b)| a != b)
+                        .take(2)
+                        .count()
+                        > 1);
+        if changed {
+            if fade && self.active {
+                self.spare = self.filters;
+            }
+            for (i, b) in bands.iter().enumerate() {
+                if !self.active || i >= self.count || self.last[i] != *b || fade {
+                    let reset = !self.active
+                        || i >= self.count
+                        || self.last[i].kind != b.kind
+                        || self.last[i].enabled != b.enabled
+                        || (fade && (self.scale == fx.eq_scale || self.count != count));
+                    if reset {
+                        self.filters[i].state = Default::default();
+                    }
+                    self.filters[i].coeff = Coefficients::for_band(*b);
+                }
+            }
         }
         for ch in 0..2 {
             let mut signal: [f32; FRAMES] = std::array::from_fn(|i| block[i * 2 + ch]);
-            let mut transition = [0.; 240];
+            let mut old = [0.; 240];
             if fade {
-                transition.copy_from_slice(&signal[..240]);
+                old.copy_from_slice(&signal[..240]);
                 if self.active {
-                    let old = if enable {
+                    let previous = if enabled {
                         &mut self.spare
                     } else {
                         &mut self.filters
                     };
-                    Self::run(&mut old[ch], &mut transition, &self.last)
+                    Self::run(&mut previous[..self.count], ch, &mut old, self.scale);
                 }
             }
-            if enable {
-                Self::run(&mut self.filters[ch], &mut signal, &fx.bands)
+            if enabled {
+                Self::run(&mut self.filters[..count], ch, &mut signal, fx.eq_scale)
             }
             if fade {
-                for (i, x) in transition.iter().enumerate() {
-                    signal[i] = *x + (signal[i] - *x) * ((i + 1) as f32 / 240.)
+                for (i, x) in old.iter().enumerate() {
+                    signal[i] = *x + (signal[i] - *x) * ((i + 1) as f32 / 240.);
                 }
             }
             for (i, x) in signal.iter().enumerate() {
                 block[i * 2 + ch] = *x
             }
         }
-        if enable {
-            self.last = fx.bands;
-            self.active = true
+        if enabled {
+            if changed {
+                self.last = fx.bands;
+                self.count = count;
+                self.scale = fx.eq_scale;
+            }
+            self.active = true;
         } else {
             self.reset()
         }

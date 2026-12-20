@@ -333,6 +333,116 @@ impl Ui {
         );
         Ok(())
     }
+    fn equalizer(&mut self) -> Result<()> {
+        pause(230);
+        self.tap(33, 92)?;
+        self.tap(515, 104)?;
+        self.shot("flat")?;
+        self.edit(652, 287)?;
+        ensure!(
+            self.state.profile.speakers[6].bands.len() == 11,
+            "create node"
+        );
+        self.shot("added")?;
+        self.edit(214, 500)?;
+        ensure!(
+            self.state.profile.speakers[6].bands[10].kind == flow_contracts::Kind::HighShelf,
+            "switch kind"
+        );
+        self.edit(1027, 500)?;
+        ensure!(self.state.profile.speakers[6].auto_gain, "compensate");
+        self.point(WM_MOUSEMOVE, 914, 199, 0)?;
+        pause(250);
+        self.shot("shelf")?;
+        for _ in 0..3 {
+            self.point(WM_MOUSEMOVE, 652, 287, 0)?;
+            self.point(WM_MBUTTONDOWN, 652, 287, 16)?;
+            for x in [405, 760, 955, 290, 652] {
+                self.point(WM_MOUSEMOVE, x, 287, 16)?;
+            }
+            self.point(WM_MBUTTONUP, 652, 287, 0)?;
+            let mut ended = false;
+            for _ in 0..50 {
+                let m = self.read("audition")?;
+                if self.state.receive(&m)?.action == Action::Audition(None) {
+                    ended = true;
+                    break;
+                }
+            }
+            ensure!(ended, "missing audition release");
+        }
+        self.point(WM_MOUSEMOVE, 914, 199, 0)?;
+        pause(250);
+        self.shot("restored")?;
+        if let Some(dir) = &self.shots {
+            ensure!(
+                fs::read(dir.join("shelf.png"))? == fs::read(dir.join("restored.png"))?,
+                "unexpected residual pixels after three full sweeps"
+            );
+        }
+        self.point(WM_MOUSEMOVE, 652, 287, 0)?;
+        self.shot("edit")?;
+        self.point(WM_MBUTTONDOWN, 652, 287, 16)?;
+        self.shot("audition")?;
+        self.point(WM_MOUSEMOVE, 680, 287, 16)?;
+        self.point(WM_MOUSEWHEEL, 680, 287, (120 << 16) | 16)?;
+        self.shot("sweep")?;
+        self.point(WM_MBUTTONUP, 680, 287, 0)?;
+        let mut started = false;
+        let mut wheeled = false;
+        for _ in 0..40 {
+            let msg = self.read("audition")?;
+            let action = self.state.receive(&msg)?.action;
+            if let Action::Audition(Some(a)) = action {
+                started = true;
+                wheeled |= a.q() > 1.15;
+            } else if matches!(action, Action::Audition(None)) {
+                break;
+            }
+        }
+        ensure!(started && wheeled, "no band audition/wheel");
+        self.change()?;
+        ensure!(
+            self.state.profile.speakers[6].bands[10].q > 1.15,
+            "wheel final commit"
+        );
+        self.point(WM_MOUSEMOVE, 652, 287, 0)?;
+        for _ in 0..2 {
+            self.point(WM_LBUTTONDOWN, 652, 287, 1)?;
+            self.point(WM_LBUTTONUP, 652, 287, 0)?;
+        }
+        self.shot("disabled")?;
+        self.change()?;
+        ensure!(
+            !self.state.profile.speakers[6].bands[10].enabled,
+            "double click"
+        );
+        self.point(WM_RBUTTONDOWN, 652, 287, 2)?;
+        self.point(WM_RBUTTONUP, 652, 287, 0)?;
+        self.change()?;
+        ensure!(self.state.profile.speakers[6].bands.len() == 10, "delete");
+        self.tap(414, 501)?;
+        self.shot("layouts")?;
+        self.edit(411, 461)?;
+        ensure!(self.state.profile.speakers[6].bands.len() == 31, "31 bands");
+        self.shot("full")?;
+        self.drag(704, 334, 911, &[302, 265, 329, 380, 280])?;
+        self.point(WM_MOUSEMOVE, 914, 199, 0)?;
+        pause(270);
+        while !self.rx.is_empty() {
+            self.change()?;
+        }
+        let moved = &self.state.profile.speakers[6].bands;
+        ensure!(
+            moved[17].freq > moved[20].freq && moved[17].gain > 5.,
+            "node did not cross"
+        );
+        self.shot("crossing")?;
+        self.tap(1044, 179)?;
+        self.shot("files")?;
+        self.tap(592, 161)?;
+        Ok(())
+    }
     fn voice(&mut self) -> Result<()> {
         self.tap(33, 92)?;
         self.shot("app-eq")?;
@@ -583,8 +693,14 @@ pub fn check(
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     for _ in 0..runs {
-        let mut ui = Ui::new(package, mode == "voice", mode == "display", shots.clone())?;
+        let mut ui = Ui::new(
+            package,
+            matches!(mode, "voice" | "equalizer"),
+            mode == "display",
+            shots.clone(),
+        )?;
         match mode {
+            "equalizer" => ui.equalizer()?,
             "controls" => ui.controls()?,
             "display" => ui.display()?,
             "voice" => ui.voice()?,

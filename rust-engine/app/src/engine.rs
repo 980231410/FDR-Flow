@@ -29,6 +29,7 @@ struct Request {
     state: Arc<Profile>,
     visible: bool,
     retries: Vec<String>,
+    solo: Option<(flow_contracts::Audition, u64)>,
 }
 struct Shared {
     request: Mutex<Request>,
@@ -59,6 +60,7 @@ impl Engine {
                 state: config.state.clone(),
                 visible: config.visible,
                 retries: vec![],
+                solo: None,
             }),
             view: Default::default(),
             wake: tx,
@@ -82,7 +84,17 @@ impl Engine {
         let _ = self.shared.wake.try_send(());
     }
     pub fn visible(&self, visible: bool) {
-        self.shared.request.lock().unwrap().visible = visible;
+        let mut r = self.shared.request.lock().unwrap();
+        r.visible = visible;
+        if !visible {
+            r.solo = None;
+        }
+        let _ = self.shared.wake.try_send(());
+    }
+    pub fn audition(&self, target: Option<flow_contracts::Audition>) {
+        let mut r = self.shared.request.lock().unwrap();
+        // A stalled or lost UI cannot leave a live monitor in solo.
+        r.solo = target.filter(|_| r.visible).map(|a| (a, now() + 800));
         let _ = self.shared.wake.try_send(());
     }
     pub fn retry(&self, key: &str) {
@@ -244,6 +256,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
         let mut last_error = String::new();
 
         let mut visible = init.visible;
+        let mut solo = None;
         let mut last_scan = Arc::new(Scan::default());
         let mut view_version = 0;
         loop {
@@ -276,6 +289,17 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                     state = r.state.clone();
                     dirty = true;
                     update = true;
+                }
+                let requested = r
+                    .solo
+                    .filter(|(a, until)| {
+                        r.visible && time < *until && state.speakers[a.input].active()
+                    })
+                    .map(|(a, _)| a);
+                if solo != requested {
+                    solo = requested;
+                    ports.audition = solo;
+                    dirty = true;
                 }
                 for retry in r.retries.drain(..) {
                     hub.retry(&retry)

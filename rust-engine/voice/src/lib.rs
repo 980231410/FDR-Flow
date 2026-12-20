@@ -1,5 +1,5 @@
 //! A channel is evaluated once; sends and mirrors consume the processed block.
-use flow_contracts::{flat, Band, Speaker};
+use flow_contracts::{equalizer::Response, Band, Speaker, FREQUENCIES, MAX_BANDS};
 use serde::Serialize;
 use std::time::Instant;
 mod eq;
@@ -9,6 +9,13 @@ pub const RATE: usize = 48_000;
 pub const FRAMES: usize = 480;
 pub const SAMPLES: usize = FRAMES * 2;
 pub type Block = [f32; SAMPLES];
+fn flat_array() -> [Band; MAX_BANDS] {
+    let mut out = [Band::default(); MAX_BANDS];
+    for (slot, frequency) in out.iter_mut().zip(FREQUENCIES) {
+        slot.freq = frequency as f64;
+    }
+    out
+}
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct EffectTimes {
     pub web: f64,
@@ -51,7 +58,9 @@ pub struct Fx {
     pub strength: u8,
     pub threshold: i32,
     pub quality: bool,
-    pub bands: [Band; 10],
+    pub bands: [Band; MAX_BANDS],
+    pub band_count: usize,
+    pub eq_scale: f64,
 }
 impl Default for Fx {
     fn default() -> Self {
@@ -66,7 +75,9 @@ impl Default for Fx {
             strength: 75,
             threshold: -36,
             quality: false,
-            bands: flat(),
+            bands: flat_array(),
+            band_count: 10,
+            eq_scale: 1.,
         }
     }
 }
@@ -84,7 +95,20 @@ impl From<&Speaker> for Fx {
             strength: s.strength.clamp(0, 100) as u8,
             threshold: s.threshold,
             quality: s.denoise_mode == "quality",
-            bands: s.bands,
+            bands: {
+                let mut b = [Band::default(); MAX_BANDS];
+                for (i, x) in s.bands.iter().take(MAX_BANDS).enumerate() {
+                    b[i] = *x;
+                }
+                b
+            },
+            band_count: s.bands.len().min(MAX_BANDS),
+            // Calculated once on the control side. Never scan a response on the audio thread.
+            eq_scale: if s.eq && s.fx && s.auto_gain {
+                10f64.powf(Response::new(&s.bands).compensation(&s.bands) / 20.)
+            } else {
+                1.
+            },
         }
     }
 }

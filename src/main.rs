@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod effects;
+mod eq_plot;
+mod eq_file;
+mod eq_session;
 mod latency;
 mod mixer;
 mod settings;
@@ -23,6 +26,8 @@ struct Session {
     scan: Value,
     levels: Value,
     selected: String,
+    solo:Option<eq_session::Solo>,
+    eq_undo:Option<(String,Value)>,
     section: String,
     previous: String,
     extras: Vec<Value>,
@@ -61,6 +66,8 @@ impl Session {
         match ui.get_page().as_str() {
             "effects" => {
                 effects::sync(ui, &self.state, &self.scan, &self.selected);
+                let fx=ui.global::<EffectsData>();
+                fx.set_can_undo(self.eq_undo.as_ref().is_some_and(|(id,_)|fx.get_active_id()==*id));
             }
             "settings" => {
                 settings::sync(ui, &self.state, &self.scan, &self.section);
@@ -75,6 +82,7 @@ impl Session {
         if !ui.get_ready() {
             return;
         }
+        self.stop_audition(ui);
         ui.global::<MixerData>().set_opened(false);
         if page == "settings" {
             self.previous = if ui.get_page() == "settings"
@@ -152,6 +160,7 @@ impl Session {
     fn incoming(&mut self, ui: &AppWindow, mut msg: Value, shared: &Shared) {
         if let Some(v) = msg["saved"].as_u64() {self.saved=self.saved.max(v);}
         if msg["flushClose"]==true {
+            self.stop_audition(ui);
             self.save();
             request("close");
             self.finished=true;
@@ -210,6 +219,7 @@ impl Session {
             self.scripts=v;
         }
         if msg["state"]["speakers"].is_array() && msg["state"]["mixes"].is_array() {
+            self.stop_audition(ui);
             self.telemetry |= msg["telemetryVersion"] == 1;
             if let Some(v) = msg["patchVersion"].as_u64() {
                 self.patches = v == 1;
@@ -549,63 +559,7 @@ fn bind(ui: &AppWindow, session: &Shared) {
                 data.schedule(&ui, &shared);
             }
         });
-    let weak = ui.as_weak();
-    let shared = session.clone();
-    ui.global::<EffectsData>().on_change(move |key, value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut lock = shared.borrow_mut();
-        let data = &mut *lock;
-        match key.as_str() {
-            "commit" => {
-                data.save();
-                return;
-            }
-            "select" => data.selected = value.to_string(),
-            "mix" => {
-                data.go(&ui, "mix", "");
-                return;
-            }
-            _ => {
-                let Some(i) = effects::selected_index(&data.state, &data.selected) else {
-                    return;
-                };
-                let old = data.state["speakers"][i].clone();
-                effects::apply(&mut data.state, &data.selected, &key, &value);
-                let row = &data.state["speakers"][i];
-                if row["stars"] != old["stars"] {
-                    data.changed(&ui, &shared);
-                } else {
-                    let id = s(&old["id"]);
-                    for field in [
-                        "fx",
-                        "ai",
-                        "echo",
-                        "gate",
-                        "auto",
-                        "eq",
-                        "denoiseMode",
-                        "strength",
-                        "threshold",
-                    ] {
-                        let v = &data.state["speakers"][i][field];
-                        if v != &old[field] {
-                            data.edit(id, "", field, v.clone());
-                        }
-                    }
-                    for k in 0..10 {
-                        let v = &data.state["speakers"][i]["bands"][k];
-                        if v != &old["bands"][k] {
-                            data.edit(id, "", "band", json!([k, v]));
-                        }
-                    }
-                    if !data.edits.is_empty() || !data.patches {
-                        data.schedule(&ui, &shared);
-                    }
-                }
-            }
-        }
-        data.refresh(&ui);
-    });
+    eq_session::bind(ui,session);
     let weak = ui.as_weak();
     let shared = session.clone();
     ui.global::<SettingsData>().on_change(move |key, value| {
@@ -656,6 +610,7 @@ fn bind(ui: &AppWindow, session: &Shared) {
     ui.window().on_close_requested(move || {
         let mut data = shared.borrow_mut();
         if !data.finished {
+            if let Some(window)=closing.upgrade(){data.stop_audition(&window);}
             data.save();
             #[cfg(windows)]
             if let Some((x, y)) = closing.upgrade().as_ref().and_then(window_position) {
@@ -733,6 +688,19 @@ fn run() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else {return};
         let visible = !ui.window().is_minimized();
         if visible && matches!(previous.get(),Some((false,_))) { refresh_surface(&ui); }
+        if session.borrow().solo.is_some(){
+            let mut active=visible && ui.get_page()=="effects";
+            #[cfg(windows)]
+            if !ui.get_preview(){
+                active &= native_window(&ui).is_some_and(|h|unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow()==h &&
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(4)<0
+                });
+            }
+            if active {
+                if let Some(solo)=session.borrow().solo.as_ref(){solo.refresh();}
+            } else {session.borrow_mut().stop_audition(&ui);}
+        }
         if !session.borrow().telemetry {return}
         let peaks = visible && (ui.get_page()=="mix" || (ui.get_modal() && !ui.get_from_settings()));
         let flags = Some((visible,peaks));

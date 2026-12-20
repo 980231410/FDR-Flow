@@ -14,6 +14,7 @@ pub enum Action {
     Inventory,
     Browse,
     Retry(String),
+    Audition(Option<flow_contracts::Audition>),
     AutoStart(bool),
     Display {
         refresh: bool,
@@ -209,6 +210,31 @@ impl Coordinator {
                 };
                 self.visible = visible;
                 self.peaks = peaks;
+            }
+            "audition" => {
+                let value = if msg["id"].is_null() {
+                    None
+                } else {
+                    let id = msg["id"].as_str().context("独听通道无效")?;
+                    let input = self
+                        .profile
+                        .speakers
+                        .iter()
+                        .position(|r| r.id == id && r.active())
+                        .context("独听通道未启用")?;
+                    let index = msg["band"].as_u64().context("独听频段无效")? as usize;
+                    let b = self.profile.speakers[input]
+                        .bands
+                        .get(index)
+                        .context("频段已删除")?;
+                    let f = msg["freq"].as_f64().unwrap_or(b.freq);
+                    let q = msg["q"].as_f64().unwrap_or(b.q);
+                    Some(
+                        flow_contracts::Audition::new(input, f, q)
+                            .context("独听频率或 Q 值无效")?,
+                    )
+                };
+                response.action = Action::Audition(value);
             }
             "retryPort" => {
                 response.action = Action::Retry(msg["key"].as_str().context("缺少设备标识")?.into())

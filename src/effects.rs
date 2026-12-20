@@ -1,11 +1,12 @@
 //! Channel effects and EQ editing. All values are stored in the engine's state format.
 use crate::{AppWindow, EffectsData, FxBand, FxTab, SettingsItem};
+use flow_contracts::{
+    Band, Kind, MAX_BANDS,
+    equalizer::{Response, frequency, limits, position},
+};
 use serde_json::{Value, json};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::f64::consts::TAU;
-use std::fmt::Write;
 
-const FLAT: [i32; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const SLOTS: usize = 8;
 
 fn active(row: &Value) -> bool {
@@ -63,86 +64,134 @@ fn tab(row: &Value) -> FxTab {
     }
     FxTab {
         id: id.into(),
-        title: row["alias"].as_str().filter(|a| !a.is_empty()).unwrap_or(title).into(),
+        title: row["alias"]
+            .as_str()
+            .filter(|a| !a.is_empty())
+            .unwrap_or(title)
+            .into(),
         tint: Color::from_argb_encoded(0xff000000u32 | rgb),
         icon: icon.into(),
     }
 }
 
-fn flat() -> Value {
-    Value::Array(
-        FLAT.iter()
-            .map(|freq| json!({"freq":freq,"gain":0,"q":1.15}))
-            .collect(),
-    )
-}
-
-// Same RBJ peaking filter cascade as the engine, sampled logarithmically at 48 kHz.
-// Only rebuild the SVG path when the coefficients change, never on telemetry ticks.
-fn response(bands: &[FxBand], height: f32) -> SharedString {
-    let h = height.max(1.0) as f64;
-    let omega = TAU / 48000.0;
-    let stages: Vec<_> = bands
+fn grid(count: usize) -> Vec<Band> {
+    const EQ5: [u32; 5] = [63, 250, 1000, 4000, 16000];
+    const EQ15: [u32; 15] = [
+        25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000,
+    ];
+    const EQ20: [u32; 20] = [
+        25, 36, 50, 71, 100, 140, 200, 280, 400, 560, 800, 1120, 1600, 2240, 3150, 4500, 6300,
+        9000, 12500, 18000,
+    ];
+    const EQ31: [u32; 31] = [
+        20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250,
+        1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000,
+    ];
+    let centers: &[u32] = match count {
+        5 => &EQ5,
+        10 => &flow_contracts::FREQUENCIES,
+        15 => &EQ15,
+        20 => &EQ20,
+        31 => &EQ31,
+        _ => &[],
+    };
+    centers
         .iter()
-        .filter_map(|band| {
-            let gain = band.gain.parse::<f64>().ok()?;
-            if gain == 0.0 {
-                return None;
-            }
-            let w = omega * band.freq.parse::<f64>().ok()?;
-            let a = 10_f64.powf(gain / 40.0);
-            let alpha2 = w.sin() / band.q.parse::<f64>().ok()?;
-            Some((2.0 * w.cos(), alpha2 * a, alpha2 / a))
+        .map(|&f| Band {
+            freq: f as f64,
+            ..Default::default()
         })
-        .collect();
-    if stages.is_empty() {
-        let y = h / 2.;
-        return format!("M0 {y}L600 {y}").into();
-    }
-    let mut path = String::with_capacity(8000);
-    for i in 0..=600 {
-        let w = omega * 20.0 * 10_f64.powf(i as f64 / 200.0);
-        let (sin, cos) = w.sin_cos();
-        let db: f64 = stages
-            .iter()
-            .map(|&(b, a1, a2)| {
-                let z = (2.0 * cos - b).powi(2);
-                10.0 * ((z + (a1 * sin).powi(2)) / (z + (a2 * sin).powi(2))).log10()
-            })
-            .sum();
-        let _ = write!(
-            &mut path,
-            "{}{} {:.3}",
-            if i == 0 { "M" } else { "L" },
-            i,
-            (12.0 - db) * h / 24.0
-        );
-    }
-    path.into()
+        .collect()
 }
 
-fn band_data(bands: &Value) -> Vec<FxBand> {
-    FLAT.iter()
-        .enumerate()
-        .map(|(i, &fallback)| {
-            let b = &bands[i];
-            let freq = b["freq"]
-                .as_f64()
-                .unwrap_or(fallback as f64)
-                .clamp(20., 20000.);
-            let gain = b["gain"].as_f64().unwrap_or(0.).clamp(-12., 12.);
-            let q = b["q"].as_f64().unwrap_or(1.15).clamp(0.1, 12.);
+fn load_bands(v: &Value) -> Vec<Band> {
+    serde_json::from_value::<Vec<Band>>(v.clone())
+        .ok()
+        .filter(|a| flow_contracts::valid_bands(a))
+        .unwrap_or_else(flow_contracts::flat)
+}
+
+pub(crate) fn band_data(bands: &[Band]) -> Vec<FxBand> {
+    bands
+        .iter()
+        .map(|b| {
+            let (lo, hi) = limits(b.freq, b.q);
+            let (kind, label) = match b.kind {
+                Kind::Peak => ("peak", "峰值"),
+                Kind::LowShelf => ("lowShelf", "低架"),
+                Kind::HighShelf => ("highShelf", "高架"),
+                Kind::LowPass => ("lowPass", "低通"),
+                Kind::HighPass => ("highPass", "高通"),
+                Kind::Notch => ("notch", "陷波"),
+            };
             FxBand {
-                px: ((freq / 20.0).log10() / 3.0) as f32,
-                py: ((12.0 - gain) / 24.0) as f32,
-                freq: format!("{freq:.0}").into(),
-                gain: format!("{gain:.1}").into(),
-                q: format!("{q:.2}").into(),
+                px: position(b.freq) as f32,
+                py: if b.kind.gain() {
+                    ((12. - b.gain) / 24.) as f32
+                } else {
+                    0.5
+                },
+                enabled: b.enabled,
+                kind: kind.into(),
+                label: label.into(),
+                can_gain: b.kind.gain(),
+                freq: format!("{:.2}", b.freq).into(),
+                gain: format!("{:.2}", b.gain).into(),
+                q: format!("{:.3}", b.q).into(),
+                low: position(lo) as f32,
+                high: position(hi) as f32,
+                range: format!("{:.0} – {:.0} Hz", lo.max(20.), hi.min(20000.)).into(),
             }
         })
         .collect()
 }
 
+fn plots(ui: &AppWindow, bands: &[Band]) {
+    let fx = ui.global::<EffectsData>();
+    let scale = ui.window().scale_factor().clamp(1., 4.);
+    let w = (fx.get_plot_width() * scale).round().clamp(2., 4096.) as u32;
+    let h = (fx.get_plot_height() * scale).round().clamp(2., 2048.) as u32;
+    let trim = if fx.get_auto_gain() {
+        Response::new(bands).compensation(bands)
+    } else {
+        0.
+    };
+    fx.set_gain_text(if trim == 0. {
+        "0.00 dB".into()
+    } else {
+        format!("{trim:.2} dB").into()
+    });
+    let range = (fx.get_solo() >= 0).then(|| {
+        let band = fx.get_audition_band();
+        (band.low, band.high)
+    });
+    let plot = crate::eq_plot::Plot {
+        bands,
+        active: fx.get_fx_on() && fx.get_eq_on(),
+        trim,
+        range,
+        scale,
+    };
+    fx.set_plot_image(plot.image(w, h));
+}
+pub fn replot(ui: &AppWindow, state: &Value, selected: &str) {
+    if let Some(i) = selected_index(state, selected) {
+        plots(ui, &load_bands(&state["speakers"][i]["bands"]))
+    }
+}
+pub fn hit(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) -> i32 {
+    let fx = ui.global::<EffectsData>();
+    let mut found = -1;
+    let mut best = 11.5f32.powi(2);
+    for (i, b) in fx.get_bands().iter().enumerate() {
+        let d = (b.px * w - x).powi(2) + (b.py * h - y).powi(2);
+        if d < best || (d == best && i as i32 == fx.get_selected_band()) {
+            best = d;
+            found = i as i32;
+        }
+    }
+    found
+}
 // Updating rows in place retains mouse capture while an EQ point is being dragged.
 fn refresh<T: 'static + Clone + PartialEq>(
     model: ModelRc<T>,
@@ -174,26 +223,59 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, selected: &str) {
     refresh(fx.get_tabs(), tabs, |v| fx.set_tabs(v));
     let Some(i) = selected_index(state, selected) else {
         fx.set_active_index(-1);
+        fx.set_selected_band(-1);
         fx.set_active_id("".into());
         return;
     };
     let s = &state["speakers"][i];
+    let channel_changed = fx.get_active_index() != i as i32;
+    if channel_changed {
+        fx.set_selected_band(-1);
+    }
+    let trim_changed = fx.get_auto_gain() != (s["autoGain"] == true)
+        || fx.get_eq_on() != (s["eq"] == true)
+        || fx.get_fx_on() != (s["fx"] == true);
     fx.set_active_index(i as i32);
     fx.set_active_id(s["id"].as_str().unwrap_or("").into());
+    fx.set_band_count(crate::mixer::list(&s["bands"]).len() as i32);
+    fx.set_auto_gain(s["autoGain"] == true);
     fx.set_mic(mic(s));
     fx.set_fx_on(s["fx"] == true);
     fx.set_eq_on(s["eq"] == true);
-    fx.set_mode((if s["denoiseMode"] == "quality" { "quality" } else { "performance" }).into());
+    fx.set_mode(
+        (if s["denoiseMode"] == "quality" {
+            "quality"
+        } else {
+            "performance"
+        })
+        .into(),
+    );
     fx.set_ai_on(mic(s) && s["ai"] == true);
     fx.set_echo_on(mic(s) && s["echo"] == true);
     if mic(s) {
-        let item = |id: &str, title: &str| SettingsItem { id:id.into(), title:title.into(), ..Default::default() };
-        let mut outputs = vec![item("", "跟随混音监听设备"), item("default", "跟随 Windows 默认输出")];
-        for d in crate::mixer::list(&scan["devices"]).iter().filter(|d|d["input"]==false && d["virtual"]!=true) {
-            outputs.push(item(crate::mixer::s(&d["id"]),crate::mixer::s(&d["name"])));
+        let item = |id: &str, title: &str| SettingsItem {
+            id: id.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        let mut outputs = vec![
+            item("", "跟随混音监听设备"),
+            item("default", "跟随 Windows 默认输出"),
+        ];
+        for d in crate::mixer::list(&scan["devices"])
+            .iter()
+            .filter(|d| d["input"] == false && d["virtual"] != true)
+        {
+            outputs.push(item(crate::mixer::s(&d["id"]), crate::mixer::s(&d["name"])));
         }
-        let id=crate::mixer::s(&s["echoDevice"]);
-        fx.set_echo_current(outputs.iter().find(|v|v.id==id).cloned().unwrap_or_else(||item(id,"外放设备已断开")));
+        let id = crate::mixer::s(&s["echoDevice"]);
+        fx.set_echo_current(
+            outputs
+                .iter()
+                .find(|v| v.id == id)
+                .cloned()
+                .unwrap_or_else(|| item(id, "外放设备已断开")),
+        );
         refresh(fx.get_echo_outputs(), outputs, |v| fx.set_echo_outputs(v));
     }
     fx.set_gate_on(mic(s) && s["gate"] == true);
@@ -212,21 +294,14 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, selected: &str) {
             .clamp(-60., -10.)
             .round() as i32,
     );
-    let bands = band_data(&s["bands"]);
-    if !fx.get_bands().iter().eq(bands.iter().cloned()) {
-        if fx.get_curve().is_empty() {
-            let weak = ui.as_weak();
-            fx.on_replot(move || {
-                if let Some(ui) = weak.upgrade() {
-                    let fx = ui.global::<EffectsData>();
-                    fx.set_curve(response(
-                        &fx.get_bands().iter().collect::<Vec<_>>(),
-                        fx.get_plot_height(),
-                    ));
-                }
-            });
+    let raw = load_bands(&s["bands"]);
+    let bands = band_data(&raw);
+    let updated = !fx.get_bands().iter().eq(bands.iter().cloned());
+    if updated || trim_changed || channel_changed || fx.get_plot_image().size().width == 0 {
+        if fx.get_selected_band() >= bands.len() as i32 {
+            fx.set_selected_band(-1);
         }
-        fx.set_curve(response(&bands, fx.get_plot_height()));
+        plots(ui, &raw);
         refresh(fx.get_bands(), bands, |v| fx.set_bands(v));
     }
     let mut vacancy = -1;
@@ -241,10 +316,8 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, selected: &str) {
                 return SharedString::new();
             }
             if saved < 0
-                && band_data(&preset["bands"])
-                    .iter()
-                    .cloned()
-                    .eq(fx.get_bands().iter())
+                && (preset["autoGain"] == true) == fx.get_auto_gain()
+                && load_bands(&preset["bands"]) == raw
             {
                 saved = j as i32;
             }
@@ -256,73 +329,76 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, selected: &str) {
     refresh(fx.get_presets(), presets, |v| fx.set_presets(v));
 }
 
-// Clamp the edit to the plotting domain. A minimum separation keeps points in
-// frequency order, including when editing through the keyboard or text fields.
-fn edit_band(bands: &mut Value, i: usize, field: &str, input: &str) -> bool {
-    if i >= FLAT.len() {
-        return false;
+fn scaled(v: f64, places: f64) -> f64 {
+    (v * places).round() / places
+}
+fn xy(input: &str) -> Option<(f64, f64)> {
+    let (x, y) = input.split_once(',')?;
+    let (x, y) = (x.parse::<f64>().ok()?, y.parse::<f64>().ok()?);
+    if !x.is_finite() || !y.is_finite() {
+        return None;
     }
-    let num = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-    let b = &bands[i];
-    let mut f = b["freq"].as_f64().unwrap_or(FLAT[i] as f64);
-    let mut g = b["gain"].as_f64().unwrap_or(0.);
-    let mut q = b["q"].as_f64().unwrap_or(1.15);
-    if field == "drag" {
-        let Some((x, y)) = input.split_once(',') else {
-            return false;
-        };
-        let (Some(x), Some(y)) = (num(x), num(y)) else {
-            return false;
-        };
-        f = 20.0 * 10_f64.powf(3.0 * x.clamp(0., 1.));
-        g = 12. - 24. * y;
-    } else {
-        let Some(n) = num(input) else { return false };
-        match field {
-            "freq" => f = n,
-            "gain" => g = n,
-            "q" => q = n,
-            "step-q" => q += n * 0.1,
-            "step-gain" => g += n * 0.5,
-            "step-freq" => f *= 1. + n * 0.05,
-            _ => return false,
+    Some((
+        scaled(frequency(x), 100.),
+        scaled((12. - 24. * y).clamp(-12., 12.), 100.),
+    ))
+}
+fn edit(b: &mut Band, action: &str, value: &str) -> bool {
+    match action {
+        "toggle" => b.enabled = !b.enabled,
+        "kind" => {
+            let Ok(k) = serde_json::from_value::<Kind>(json!(value)) else {
+                return false;
+            };
+            b.kind = k;
+        }
+        "drag" => {
+            let Some((f, g)) = xy(value) else {
+                return false;
+            };
+            b.freq = f;
+            if b.kind.gain() {
+                b.gain = g;
+            }
+        }
+        _ => {
+            let Some(n) = value.trim().parse::<f64>().ok().filter(|n| n.is_finite()) else {
+                return false;
+            };
+            match action {
+                "freq" => b.freq = scaled(n.clamp(20., 20000.), 100.),
+                "gain" if b.kind.gain() => b.gain = scaled(n.clamp(-12., 12.), 100.),
+                "q" => b.q = scaled(n.clamp(0.1, 12.), 1000.),
+                "step-q" => b.q = scaled((b.q + n * 0.1).clamp(0.1, 12.), 1000.),
+                "step-gain" if b.kind.gain() => {
+                    b.gain = scaled((b.gain + n * 0.1).clamp(-12., 12.), 100.)
+                }
+                "step-freq" => {
+                    b.freq = scaled((b.freq * 1.01_f64.powf(n)).clamp(20., 20000.), 100.)
+                }
+                _ => return false,
+            }
         }
     }
-    let lo = if i == 0 {
-        20.
-    } else {
-        (bands[i - 1]["freq"].as_f64().unwrap_or(FLAT[i - 1] as f64) * 1.075).ceil()
-    };
-    let hi = if i == FLAT.len() - 1 {
-        20000.
-    } else {
-        (bands[i + 1]["freq"].as_f64().unwrap_or(FLAT[i + 1] as f64) / 1.075).floor()
-    };
-    // Imported presets may have overlapping points.
-    f = if lo <= hi {
-        f.round().clamp(lo, hi)
-    } else {
-        f.round()
-    }
-    .clamp(20., 20000.);
-    g = (g * 10.).round().clamp(-120., 120.) / 10.;
-    q = (q * 100.).round().clamp(10., 1200.) / 100.;
-    bands[i] = json!({"freq":f as u32,"gain":g,"q":q});
-    true
+    b.valid()
 }
-
 pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
     let Some(index) = selected_index(state, selected) else {
         return;
     };
     let row = &mut state["speakers"][index];
     let (action, idx) = key.split_once(':').unwrap_or((key, ""));
-    if !mic(row) && matches!(action,"ai"|"gate"|"auto"|"echo"|"strength"|"threshold"|"denoiseMode") {
+    if !mic(row)
+        && matches!(
+            action,
+            "ai" | "gate" | "auto" | "echo" | "strength" | "threshold" | "denoiseMode"
+        )
+    {
         return;
     }
     match action {
         "denoiseMode" => {
-            if matches!(value,"performance"|"quality") {
+            if matches!(value, "performance" | "quality") {
                 row["denoiseMode"] = json!(value);
             }
             return;
@@ -344,10 +420,12 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
                     return;
                 }
                 "load" => {
-                    if preset["bands"].as_array().map(Vec::len) != Some(FLAT.len()) {
+                    if !preset["bands"].is_array() {
                         return;
                     }
+                    let compensation = preset["autoGain"] == true;
                     row["bands"] = preset["bands"].clone();
+                    row["autoGain"] = json!(compensation);
                     row["eq"] = json!(true);
                 }
                 _ => {
@@ -360,7 +438,12 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
                     } else {
                         &row["bands"]
                     };
-                    row["stars"][slot] = json!({"name":name,"bands":bands});
+                    let auto_gain = if action == "rename" {
+                        preset["autoGain"] == true
+                    } else {
+                        row["autoGain"] == true
+                    };
+                    row["stars"][slot] = json!({"name":name,"bands":bands,"autoGain":auto_gain});
                     return;
                 }
             }
@@ -382,26 +465,79 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
                 row["gate"] = json!(true);
             }
         }
-        "flat" => {
-            row["bands"] = flat();
+
+        "autoGain" => {
+            row["autoGain"] = json!(row["autoGain"] != true);
         }
-        _ => {
-            let Ok(i) = idx.parse() else { return };
-            if row["bands"].as_array().map(Vec::len) != Some(FLAT.len()) {
-                row["bands"] = flat();
-            }
-            if !edit_band(&mut row["bands"], i, action, value) {
+        "import-data" => {
+            let Ok(eq) = serde_json::from_str::<crate::eq_file::EqFile>(value) else {
+                return;
+            };
+            if eq.version != 1 || !flow_contracts::valid_bands(&eq.bands) {
                 return;
             }
+            row["bands"] = json!(eq.bands);
+            row["autoGain"] = json!(eq.auto_gain);
+            row["eq"] = json!(true);
+        }
+        "count" => {
+            let Ok(n) = value.parse::<usize>() else {
+                return;
+            };
+            if !matches!(n, 5 | 10 | 15 | 20 | 31) {
+                return;
+            }
+            row["bands"] = json!(grid(n));
+            row["eq"] = json!(true);
+        }
+        "flat" => {
+            // Retain the current node count and center frequencies, including a custom layout.
+            let mut bands = load_bands(&row["bands"]);
+            for b in &mut bands {
+                b.kind = Kind::Peak;
+                b.gain = 0.;
+                b.enabled = true;
+                b.q = 1.15;
+            }
+            row["bands"] = json!(bands);
+            return;
+        }
+        _ => {
+            let mut bands = load_bands(&row["bands"]);
+            if action == "create" {
+                if bands.len() >= MAX_BANDS {
+                    return;
+                }
+                let Some((freq, gain)) = xy(value) else {
+                    return;
+                };
+                bands.push(Band {
+                    freq,
+                    gain,
+                    ..Default::default()
+                });
+            } else {
+                let Some(i) = idx.parse::<usize>().ok().filter(|&i| i < bands.len()) else {
+                    return;
+                };
+                if action == "delete" {
+                    bands.remove(i);
+                } else if !edit(&mut bands[i], action, value) {
+                    return;
+                }
+            }
+            row["bands"] = json!(bands);
             row["eq"] = json!(true);
         }
     }
     row["fx"] = json!(true);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn flat() -> Value {
+        json!(flow_contracts::flat())
+    }
     fn state() -> Value {
         json!({"speakers":[{"id":"game","enabled":true,"fx":false,"threshold":-36,"bands":flat()},
                            {"id":"mic1","enabled":true,"device":"test","bands":flat()}]})
@@ -424,13 +560,17 @@ mod tests {
         apply(&mut s, "game", "drag:3", "0.9,-2");
         apply(&mut s, "game", "q:3", "0.01");
         apply(&mut s, "game", "save:1", "人声");
-        assert_eq!(
-            s["speakers"][0]["bands"][3],
-            json!({"freq":465,"gain":12.0,"q":0.1})
-        );
+        let b = &s["speakers"][0]["bands"][3];
+        assert_eq!(b["freq"], 10023.74);
+        assert_eq!(b["gain"], 12.);
+        assert_eq!(b["q"], 0.1);
         apply(&mut s, "game", "flat", "");
         apply(&mut s, "game", "rename:1", "语音");
-        assert_eq!(s["speakers"][0]["bands"], flat());
+        assert!(
+            load_bands(&s["speakers"][0]["bands"])
+                .iter()
+                .all(|b| b.gain == 0.)
+        );
         apply(&mut s, "game", "load:1", "");
         assert_eq!(s["speakers"][0]["bands"][3]["gain"], 12.0);
         assert_eq!(s["speakers"][0]["stars"][1]["name"], "语音");
@@ -450,19 +590,59 @@ mod tests {
     }
     #[test]
     fn mode_does_not_enable_processing() {
-        let mut s=state();
-        let before=s.clone();
-        for action in ["ai","strength","auto","threshold","gate","echo","denoiseMode"] {
-            apply(&mut s,"game",action,"70");
+        let mut s = state();
+        let before = s.clone();
+        for action in [
+            "ai",
+            "strength",
+            "auto",
+            "threshold",
+            "gate",
+            "echo",
+            "denoiseMode",
+        ] {
+            apply(&mut s, "game", action, "70");
         }
-        assert_eq!(s,before);
-        apply(&mut s,"mic1","denoiseMode","quality");
-        assert_eq!(s["speakers"][1]["denoiseMode"],"quality");
-        assert_eq!(s["speakers"][1]["ai"],before["speakers"][1]["ai"]);
-        assert_eq!(s["speakers"][1]["fx"],before["speakers"][1]["fx"]);
+        assert_eq!(s, before);
+        apply(&mut s, "mic1", "denoiseMode", "quality");
+        assert_eq!(s["speakers"][1]["denoiseMode"], "quality");
+        assert_eq!(s["speakers"][1]["ai"], before["speakers"][1]["ai"]);
+        assert_eq!(s["speakers"][1]["fx"], before["speakers"][1]["fx"]);
     }
     #[test]
-    fn flat_response_is_unity() {
-        assert_eq!(response(&band_data(&flat()), 100.).as_str(), "M0 50L600 50");
+    fn custom_bands_keep_identity_and_precision() {
+        let mut s = state();
+        for n in [5, 10, 15, 20, 31] {
+            apply(&mut s, "game", "count", &n.to_string());
+            assert_eq!(s["speakers"][0]["bands"].as_array().unwrap().len(), n);
+        }
+        apply(&mut s, "game", "create", "0.5,0.5");
+        assert_eq!(s["speakers"][0]["bands"].as_array().unwrap().len(), 31);
+        apply(&mut s, "game", "delete:30", "");
+        apply(&mut s, "game", "freq:29", "125.55");
+        apply(&mut s, "game", "freq:0", "125.55");
+        apply(&mut s, "game", "gain:0", "3.24");
+        apply(&mut s, "game", "q:0", "1.123");
+        apply(&mut s, "game", "kind:29", "notch");
+        apply(&mut s, "game", "toggle:29", "");
+        apply(&mut s, "game", "autoGain", "");
+        apply(&mut s, "game", "save:0", "My EQ");
+        apply(&mut s, "game", "count", "5");
+        apply(&mut s, "game", "load:0", "");
+        let b = load_bands(&s["speakers"][0]["bands"]);
+        assert_eq!(b.len(), 30);
+        assert_eq!(b[0].freq, b[29].freq);
+        assert_eq!(b[0].q, 1.123);
+        assert_eq!(b[0].gain, 3.24);
+        assert_eq!(b[29].kind, Kind::Notch);
+        assert!(!b[29].enabled);
+        assert_eq!(s["speakers"][0]["autoGain"], true);
+        assert!(Response::new(&b).db(b[0].freq).is_finite());
+        for i in (0..30).rev() {
+            apply(&mut s, "game", &format!("delete:{i}"), "");
+        }
+        assert_eq!(s["speakers"][0]["bands"], json!([]));
+        apply(&mut s, "game", "create", "0.5,0.25");
+        assert_eq!(s["speakers"][0]["bands"][0]["gain"], 6.);
     }
 }

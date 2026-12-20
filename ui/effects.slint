@@ -2,7 +2,7 @@ import { DragArea } from "mixer.slint";
 import { Selector, SettingsItem } from "settings.slint";
 // The engine owns filter state. This page holds only transient pointer and editing state.
 export struct FxTab { id: string, title: string, tint: color, icon: string }
-export struct FxBand { px: float, py: float, freq: string, gain: string, q: string }
+export struct FxBand { px: float, py: float, freq: string, gain: string, q: string, enabled: bool, kind: string, label: string, can-gain: bool, low: float, high: float, range: string }
 
 export global EffectsData {
     callback change(string, string);
@@ -11,9 +11,18 @@ export global EffectsData {
     in-out property <[string]> presets;
     in-out property <int> active-index: -1;
     in-out property <string> active-id;
-    in-out property <string> curve;
-    in-out property <float> plot-height: 100;
+    in-out property <image> plot-image;
+    in-out property <float> plot-width: 600;
+    in-out property <float> plot-height: 160;
     callback replot();
+    callback hit(float,float,float,float) -> int;
+    in-out property <string> gain-text;
+    in-out property <int> solo: -1;
+    in-out property <FxBand> audition-band;
+    in-out property <bool> file-busy;
+    in-out property <bool> can-undo;
+    in-out property <string> notice;
+    in-out property <int> notice-sequence;
     in-out property <bool> mic;
     in-out property <bool> fx-on;
     in-out property <bool> eq-on;
@@ -28,6 +37,9 @@ export global EffectsData {
     in-out property <int> strength: 75;
     in-out property <int> saved-idx: -1;
     in-out property <int> vacancy: -1;
+    in-out property <int> band-count: 10;
+    in-out property <bool> auto-gain: false;
+    in-out property <int> selected-band: -1;
 }
 
 component Label inherits Text {
@@ -247,6 +259,8 @@ component Effect inherits Card {
 
 
 component BandEditor inherits Rectangle {
+    in property <bool> locked;
+    opacity: root.locked ? 0.5 : 1;
     in property <string> field;
     in property <string> label;
     in property <string> current;
@@ -269,6 +283,7 @@ component BandEditor inherits Rectangle {
         background: #222833; border-color: field-input.has-focus ? #87beff : #ffffff20;
         border-width: 1px;
         field-input := TextInput {
+            enabled: !root.locked;
             text <=> root.scratch;
             color: white;
             accessible-label: root.label;
@@ -293,137 +308,194 @@ component BandEditor inherits Rectangle {
 }
 
 component CurveEditor inherits Rectangle {
-    background: #1d2028;
+    background: #1b202a;
     border-color: #ffffff0e; border-radius: 9px; border-width: 1px;
-    property <color> accent: EffectsData.fx-on && EffectsData.eq-on ? #87beff : #96abc5;
+    property <bool> active: EffectsData.fx-on && EffectsData.eq-on;
+    property <color> accent: root.active ? #82beff : #99a8bc;
     property <int> hot: -1;
     property <int> drag: -1;
     property <int> pointed: -1;
+    property <int> tapped: -1;
+    Timer { interval: 450ms; running: root.tapped>=0; triggered=>{root.tapped=-1;} }
+    property <bool> moved-node;
+    property <bool> adding;
     property <string> channel: EffectsData.active-id;
-    changed channel => { root.hot = -1; root.drag = -1; root.pointed = -1; }
+    property <int> count: EffectsData.band-count;
+    property <int> solo: EffectsData.solo;
+    changed channel => { root.clear(); }
+    changed count => { root.clear(); }
+    function clear() { root.hot = -1; root.drag = -1; root.pointed = -1; root.tapped = -1; root.adding=false; }
     function show(i:int) {
-        if root.drag < 0 {
-            if root.hot != i { tip.finish(); }
-            root.hot = i;
+        root.pointed=i;
+        if i>=0 && root.drag<0 && root.solo<0 && root.hot != i {
+            tip.finish(); root.hot = i;
         }
     }
-    function hide() {
-        tip.finish(); root.hot = -1;
-    }
+    function hide() { tip.finish(); root.hot = -1; }
     Timer {
         interval: 170ms;
         running: root.hot >= 0 && root.pointed < 0 && root.drag < 0 && !tip.has-hover;
         triggered => { root.hide(); }
     }
     plot := Rectangle {
-        // A Slint Path has a uniformly scaled viewbox. Resize the coordinates
-        // themselves so the plotted response always lines up with the grid.
-        property <float> ratio: max(1, 600 * self.height / max(self.width,1px));
+        x: 50px; y: 21px; width: parent.width - self.x - 35px; height: parent.height - self.y - 36px;
         function resize-plot() {
-            if self.ratio != EffectsData.plot-height {
-                EffectsData.plot-height = self.ratio;
+            if self.width>1px && self.height>1px && (self.width/1px != EffectsData.plot-width || self.height/1px != EffectsData.plot-height) {
+                EffectsData.plot-width=self.width/1px;
+                EffectsData.plot-height=self.height/1px;
                 EffectsData.replot();
             }
         }
         init => { self.resize-plot(); }
-        changed ratio => { self.resize-plot(); }
-        x: 50px; y: 21px; width: parent.width - self.x - 35px; height: parent.height - self.y - 36px;
-        if EffectsData.curve != "" : Rectangle {
-            clip: true;
-            Path {
-                viewbox-width: 600; viewbox-height: EffectsData.plot-height;
-                commands: EffectsData.curve + "L600 \{EffectsData.plot-height}L0 \{EffectsData.plot-height}Z";
-                fill: EffectsData.fx-on && EffectsData.eq-on ? #25374b : #272f3c;
-            }
+        changed width => { self.resize-plot(); }
+        changed height => { self.resize-plot(); }
+        Image {
+            x:0; y:0; width:parent.width; height:parent.height;
+            image-fit:fill; source:EffectsData.plot-image;
         }
-        for t[i] in ["20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"]: Rectangle {
-            x: parent.width * [0.0,0.1326467,0.23299,0.3333333,0.46598,0.5663233,0.6666667,0.7993133,0.8996567,1.0][i];
-            width: 1px;
-            background: #ffffff10;
-            Caption { x: -21px; width: 42px; y: parent.height + 9px; height: 16px; horizontal-alignment: center; text: t; }
+        for t[i] in ["20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k"]: Caption {
+            x: parent.width * [0.0,0.1326467,0.23299,0.3333333,0.46598,0.5663233,0.6666667,0.7993133,0.8996567,1.0][i] - 21px;
+            width:42px; y:parent.height + 9px; height:16px; horizontal-alignment:center;text:t;
         }
-        for t[i] in ["+12","+6","0","−6","−12"]: Rectangle {
-            height: 1px;
-            y: parent.height * i / 4;
-            background: i == 2 ? #ffffff2b : #ffffff10;
-            Caption { x: -41px; width: 29px; y: -9px; height: 18px; horizontal-alignment: right; text: t; }
+        for t[i] in ["+12","+6","0","−6","−12"]: Caption {
+            x:-41px; width:29px; y:parent.height * i / 4 - 9px; height:18px; horizontal-alignment:right;text:t;
         }
-        if EffectsData.curve != "" : Rectangle {
-            clip: true;
-            Path {
-                viewbox-width: 600; viewbox-height: EffectsData.plot-height;
-                width: parent.width + 2px; height: parent.height + 2px; x: -1px; y: -1px;
-                commands: EffectsData.curve;
-                stroke: root.accent; stroke-width: 2px;
-            }
-        }
-        for band[i] in EffectsData.bands: FocusScope {
+        for band[i] in EffectsData.bands : Rectangle {
             x: band.px * plot.width - self.width/2; y: band.py * plot.height - self.height/2;
-            width: 25px; height: 25px;
-            accessible-role: slider;
-            accessible-label: "频段 \{i+1} · \{band.freq} Hz · Q \{band.q}";
-            accessible-value: band.gain;
-            accessible-action-increment => { EffectsData.change("step-gain:" + i,"1"); }
-            accessible-action-decrement => { EffectsData.change("step-gain:" + i,"-1"); }
+            width: 22px; height: 22px; border-radius:11px;
+            property <bool> selected: EffectsData.selected-band == i;
+            background: self.selected ? #80bbff39 : root.hot == i ? #87beff22 : transparent;
+            Rectangle {
+                width: parent.selected ? 13px : 11px; height:self.width; border-radius:7px;
+                border-color: !band.enabled ? #7f8795 : parent.selected || root.hot == i ? #e4f1ff : root.accent;
+                border-width:2px;
+                background: !band.enabled ? #282e37 : parent.selected || root.hot == i ? #74b8ff : #1d2734;
+                if !band.enabled : Path {width:7px; height:7px; viewbox-width:7;viewbox-height:7;commands:"M1 6L6 1";stroke:#9aa3b1;stroke-width:1px;}
+            }
+        }
+        if EffectsData.selected-band>=0 && EffectsData.selected-band<root.count: Rectangle {
+            property <FxBand> b: root.solo>=0 ? EffectsData.audition-band : EffectsData.bands[EffectsData.selected-band];
+            x:self.b.px*plot.width - self.width/2; y:self.b.py*plot.height - self.height/2;
+            width:19px; height:19px; border-radius:10px;
+            border-color: root.solo>=0 ? #79f4d5 : #87beffa0; border-width:1px;
+            if root.solo>=0 : Rectangle {width:11px;height:11px;border-radius:6px;background:#85f6db;}
+        }
+        keyboard := FocusScope {
             key-pressed(e) => {
-                if e.text == Key.Home { EffectsData.change("gain:" + i, "0"); return accept; }
-                if e.text == Key.Escape { root.hide(); return accept; }
+                if e.text == Key.Escape { EffectsData.change("cancel","");root.hide();EffectsData.selected-band=-1;return accept; }
+                if e.modifiers.control && (e.text=="z" || e.text=="Z") { EffectsData.change("undo","");return accept; }
+                if EffectsData.selected-band<0 || root.solo>=0 {return reject;}
+                if e.text == Key.Delete { EffectsData.change("delete:" + EffectsData.selected-band,"");return accept; }
+                if e.text == Key.Home { EffectsData.change("gain:" + EffectsData.selected-band, "0");return accept; }
+                if e.text==" " { EffectsData.change("toggle:" + EffectsData.selected-band,"");return accept; }
                 if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.LeftArrow || e.text == Key.RightArrow {
-                    EffectsData.change((e.modifiers.shift ? "step-q:" : (e.text == Key.UpArrow || e.text == Key.DownArrow) ? "step-gain:" : "step-freq:") + i,
-                        (e.text == Key.UpArrow || e.text == Key.RightArrow) ? "1" : "-1");
+                    EffectsData.change((e.modifiers.shift ? "step-q:" : (e.text == Key.UpArrow || e.text == Key.DownArrow) ? "step-gain:" : "step-freq:") + EffectsData.selected-band,
+                        e.text == Key.UpArrow || e.text == Key.RightArrow ? "1" : "-1");
                     return accept;
                 }
                 return reject;
             }
-            if root.hot == i: Rectangle { width: 22px; height: 22px; border-radius: 11px; background: #87beff30; }
-            Rectangle {
-                width: 11px; height: 11px; border-radius: 6px;
-                border-color: root.hot == i ? #deeeff : root.accent;
-                border-width: 2px;
-                background: root.hot == i ? #87beff : #1d2734;
+        }
+        surface := DragArea {
+            x: -10px; y:-10px; width:plot.width + 20px;height:plot.height + 20px;
+            property <length> mx: self.mouse-x - 10px;
+            property <length> my: self.mouse-y - 10px;
+            function locate() -> int {
+                return EffectsData.hit(self.mx/1px,self.my/1px,plot.width/1px,plot.height/1px);
             }
-            DragArea {
-                changed has-hover => {
-                    if self.has-hover { root.pointed = i; root.show(i); }
-                    else if root.pointed == i { root.pointed = -1; }
-                }
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down {
-                        parent.focus(); root.show(i);
-                        if e.button == PointerEventButton.left { root.drag = i; }
-                        if e.button == PointerEventButton.right { EffectsData.change("gain:" + i, "0"); }
-                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && root.drag == i { root.drag = -1; EffectsData.change("commit",""); }
-                }
-                moved => {
-                    if root.drag == i && self.pressed {
-                        EffectsData.change("drag:" + i, "\{(parent.x + self.mouse-x) / plot.width},\{(parent.y + self.mouse-y) / plot.height}");
+            function coords() -> string { return "\{self.mx / plot.width},\{self.my / plot.height}"; }
+            mouse-cursor: root.pointed >= 0 || root.drag >= 0 || root.solo>=0 ? pointer : default;
+            changed has-hover => { if !self.has-hover { root.pointed=-1; } }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.hide();
+                    keyboard.focus();
+                    root.pointed=self.locate();
+                    if root.pointed>=0 {
+                        if e.button!=PointerEventButton.left {root.tapped=-1;}
+                        EffectsData.selected-band=root.pointed;
+                        root.moved-node=false;
+                        if e.button == PointerEventButton.left {
+                            root.drag=root.pointed;root.hot=root.pointed;
+                        } else if e.button == PointerEventButton.right {
+                            EffectsData.change("delete:" + root.pointed,"");
+                            root.clear();
+                        } else if e.button == PointerEventButton.middle {
+                            EffectsData.change("solo","" + root.pointed);
+                        }
+                    } else if e.button == PointerEventButton.left && self.mx>=0px && self.mx<=plot.width && self.my>=0px && self.my<=plot.height {
+                        root.adding=true;
+                    }
+                } else if e.kind == PointerEventKind.move && root.drag<0 && root.solo<0 {
+                    root.show(self.locate());
+                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    if root.solo>=0 && (e.button==PointerEventButton.middle || e.kind==PointerEventKind.cancel) {
+                        EffectsData.change(e.kind == PointerEventKind.up ? "release":"cancel","");
+                        root.pointed=-1;
+                    }
+                    if root.adding && e.kind==PointerEventKind.up && e.button==PointerEventButton.left && self.has-hover {
+                        EffectsData.change("create",self.coords());
+                    }
+                    root.adding=false;
+                    if root.drag>=0 {
+                        if e.kind==PointerEventKind.up && e.button==PointerEventButton.left && !root.moved-node && self.locate()==root.drag {
+                            if root.tapped==root.drag {
+                                root.tapped=-1;
+                                EffectsData.change("toggle:" + root.drag,"");
+                            } else {
+                                root.tapped=-1;
+                                root.tapped=root.drag;
+                            }
+                        } else {root.tapped=-1;}
+                        root.drag=-1;
+                        root.pointed=self.locate();
+                        EffectsData.change("commit","");
                     }
                 }
-                scroll-event(e) => {
-                    if e.delta-y != 0px {
-                        EffectsData.change("step-q:" + i, e.delta-y > 0px ? "1" : "-1");
+            }
+            moved => {
+                if root.solo>=0 {
+                    EffectsData.change("sweep","" + clamp(self.mx/plot.width,0,1));
+                } else if root.drag>=0 && self.pressed {
+                    if root.moved-node || abs(self.mouse-x - self.pressed-x)>2px || abs(self.mouse-y - self.pressed-y)>2px {
+                        root.moved-node=true;
+                        EffectsData.change("drag:" + root.drag,self.coords());
                     }
-                    return accept;
+                } else {
+                    root.show(self.locate());
                 }
+            }
+            scroll-event(e) => {
+                if e.delta-y!=0px {
+                    if root.solo>=0 {EffectsData.change("solo-q", e.delta-y>0px ? "1":"-1");}
+                    else if self.locate()>=0 {EffectsData.change("step-q:" + self.locate(),e.delta-y>0px ? "1":"-1");}
+                }
+                return accept;
             }
         }
+        if root.solo>=0: Flyout {
+            width: min(plot.width,312px); height: 30px;
+            x: clamp(plot.width * EffectsData.audition-band.px - self.width/2,0px,plot.width - self.width);
+            y:6px;
+            Label {font-size:12px;horizontal-alignment:center;color:#96efdc;
+                text:"独听   " + EffectsData.audition-band.range + "    ·    Q " + EffectsData.audition-band.q;}
+        }
         tip := TouchArea {
-            visible: root.hot >= 0;
-            enabled: root.hot >= 0 && root.drag < 0;
-            property <FxBand> band: EffectsData.bands[max(0,root.hot)];
-            x: clamp(self.band.px * plot.width - self.width/2, -26px, plot.width - self.width + 23px);
-            y: self.band.py * plot.height + (self.band.py < 0.35 ? 12px : -self.height - 12px);
-            height: 62px; width: 214px;
-            function finish() { gain.finish(); freq.finish(); quality.finish(); }
+            visible: root.hot >= 0 && root.hot<root.count && root.solo<0;
+            enabled: self.visible && root.drag<0;
+            property <FxBand> band: root.hot>=0 && root.hot<root.count ? EffectsData.bands[root.hot] : EffectsData.audition-band;
+            x: clamp(self.band.px*plot.width - self.width/2,-26px,plot.width - self.width + 23px);
+            y: self.band.py*plot.height + (self.band.py<0.5 ? 14px : -self.height - 14px);
+            height: 68px; width: 250px;
+            function finish(){gain.finish();freq.finish();quality.finish();}
             Flyout {
-                gain := BandEditor { x: 8px; y: 9px; width: 62px; height: 45px; label: "增益 dB"; current: tip.band.gain; field: "gain"; band: root.hot; }
-                freq := BandEditor { x: 76px; y: 9px; width: 62px; height: 45px; label: "Freq Hz"; current: tip.band.freq; field: "freq"; band: root.hot; }
-                quality := BandEditor { x: 144px; y: 9px; width: 62px; height: 45px; label: "Q"; current: tip.band.q; field: "q"; band: root.hot; }
+                gain := BandEditor { x:8px; y:10px; width:72px; height:45px; label:"增益 dB";current:tip.band.can-gain ? tip.band.gain : "—"; field:"gain"; band:root.hot; locked:!tip.band.can-gain;}
+                freq := BandEditor { x:86px; y:10px; width:82px; height:45px; label:"频率 Hz"; current:tip.band.freq;field:"freq";band:root.hot; }
+                quality := BandEditor { x:174px; y:10px; width:68px; height:45px; label:"Q";current:tip.band.q;field:"q";band:root.hot; }
             }
         }
     }
 }
-
 
 component ChannelBar inherits Rectangle {
     height: 40px;
@@ -544,7 +616,119 @@ component PresetEditor inherits Rectangle {
     init => { entry.focus(); entry.select-all(); }
 }
 
+component FilterStrip inherits Rectangle {
+    height: 32px;
+    in property <bool> narrow;
+    property <length> cell: root.narrow ? 30px : 34px;
+    width: 6 * (self.cell + 3px) + 3px;
+    background: #191e27; border-radius: 7px;
+    property <int> index: EffectsData.selected-band;
+    property <bool> valid: self.index>=0 && self.index<EffectsData.band-count;
+    property <string> kind: self.valid ? EffectsData.bands[self.index].kind : "";
+    for glyph[i] in [
+        {key:"peak", name:"峰值", path:"M1 14 C6 14 7 13 10 7 C12 2 14 2 16 7 C19 13 20 14 25 14"},
+        {key:"lowShelf", name:"低架", path:"M1 4 H7 C15 4 11 14 19 14 H25"},
+        {key:"highShelf", name:"高架", path:"M1 14 H7 C15 14 11 4 19 4 H25"},
+        {key:"highPass", name:"高通", path:"M2 17 C6 17 8 5 13 5 H25"},
+        {key:"lowPass", name:"低通", path:"M1 5 H13 C18 5 20 17 24 17"},
+        {key:"notch", name:"陷波", path:"M1 4 H7 C12 4 10 16 13 16 C16 16 14 4 19 4 H25"}
+    ]: Rectangle {
+        property <bool> chosen: glyph.key==root.kind;
+        x: 3px + i*(root.cell + 3px); y:3px; height:26px; width:root.cell;
+        background: self.chosen ? #384f6d : button.has-hover ? #303844 : transparent;
+        border-radius:5px;
+        accessible-role:AccessibleRole.button; accessible-label:glyph.name;
+        accessible-action-default => {if root.valid {EffectsData.change("kind:"+root.index,glyph.key);}}
+        Path {
+            width:23px; height:17px; viewbox-width:26; viewbox-height:20;
+            stroke: parent.chosen ? #a9d3ff : root.valid ? #c2cada : #8994a5;
+            stroke-width:1.6px;commands:glyph.path;
+        }
+        button := TouchArea {
+            mouse-cursor:root.valid ? pointer : default;
+            clicked=>{if root.valid {EffectsData.change("kind:"+root.index,glyph.key);}}
+        }
+        if button.has-hover: Hint {
+            x: max(0px - parent.x, (parent.width - self.width)/2);y:-38px;
+            message:root.valid ? glyph.name : "先单击一个节点，再选择" + glyph.name;
+        }
+    }
+}
+
+component EqToolbar inherits Rectangle {
+    in property <bool> compact;
+    callback counts();
+    property <bool> narrow:self.width<813px;
+    property <int> n: EffectsData.band-count;
+    property <int> selected:EffectsData.selected-band;
+    property <bool> valid:self.selected>=0 && self.selected<self.n;
+    filters := FilterStrip {x:0;narrow:root.narrow;}
+    Rectangle {x:filters.width + 12px; height:17px;width:1px;background:#ffffff1b;}
+    count := Rectangle {
+        x:filters.width + 25px; width:root.narrow ? 73px : 80px;height:30px;
+        border-radius:6px;border-width:1px;border-color:#ffffff12;
+        background:choose.has-hover ? #ffffff13:#ffffff09;
+        Label {x:11px;width:parent.width - 33px; text:root.n+" 段";font-size:13px;}
+        Image {x:parent.width - 22px;width:12px;height:12px;source:@image-url("../assets/icons/ChevronDown.svg");colorize:#c0cada;}
+        accessible-role:AccessibleRole.button;accessible-label:"频段数量";accessible-action-default=>{root.counts();}
+        choose := TouchArea {mouse-cursor:pointer;clicked=>{root.counts();}}
+        if choose.has-hover : Hint {y:-36px;message:"切换频段布局，可撤销";}
+    }
+    if root.n>0: Rectangle {
+        x:count.x + count.width + 10px; width: root.narrow ? 100px : 128px; height:30px;
+        Label {
+            x:24px;width:parent.width - 48px;horizontal-alignment:center;
+            color:root.valid ? #b9d9ff : #909bad; font-size:12px;
+            text:root.valid ? (root.narrow ? "" : EffectsData.bands[root.selected].label + "  ") + (root.selected + 1) + "/" + root.n : (root.narrow ? "节点" : "选择节点");
+        }
+        for dir[i] in [-1,1] : Rectangle {
+            width:24px;height:26px;x:i==0 ? 0px : parent.width - self.width;
+            background:h.has-hover ? #ffffff13:transparent; border-radius:5px;
+            Image {width:13px;height:13px;colorize:#b6c1d1;source:i==0 ? @image-url("../assets/icons/ChevronLeft.svg") : @image-url("../assets/icons/ChevronRight.svg");}
+            h:=TouchArea {
+                mouse-cursor:pointer;
+                clicked=>{
+                    if !root.valid {EffectsData.selected-band=i==0 ? root.n - 1 : 0;}
+                    else {EffectsData.selected-band=Math.mod(root.selected + root.n + dir,root.n);}
+                }
+            }
+            if h.has-hover: Hint {y:-37px;message:i==0 ? "上一个节点" : "下一个节点";}
+        }
+    }
+    if EffectsData.auto-gain:Label {
+        x:parent.width - 228px;width:78px; color:#87cfca;
+        text:EffectsData.gain-text; horizontal-alignment:right; font-size:12px;
+    }
+    Toggle {
+        width:138px; x:parent.width - self.width;
+        label:"自动增益补偿"; field:"autoGain";checked:EffectsData.auto-gain;small:true;
+    }
+}
+
+component EqMenuEntry inherits Rectangle {
+    in property <string> title;
+    in property <string> small;
+    in property <string> icon;
+    callback action();
+    height:50px; border-radius:5px;
+    background:hit.has-hover ? #ffffff12 : transparent;
+    Path {
+        x:10px; width:18px;height:18px;
+        viewbox-width:24;viewbox-height:24;stroke:#a9ceff;stroke-width:1.5px;commands:root.icon;
+    }
+    Label {x:39px;y:5px;height:21px;width:parent.width - 42px;text:root.title;}
+    Caption {x:39px;y:25px;height:19px;width:parent.width - 43px;text:root.small;}
+    accessible-role:AccessibleRole.button;accessible-label:title;accessible-action-default=>{root.action();}
+    hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.action();}}
+}
+
 export component EffectsPage inherits Rectangle {
+    property <bool> files;
+    property <bool> counts;
+    property <length> panel-inset: self.compact ? 17px : 23px;
+    property <length> toolbar-top: self.height - (EffectsData.mic ? self.lower-height + self.pad*2 : self.pad) - (self.compact ? 43px : 51px);
+    function file-op(op:string){root.files=false;EffectsData.change("file",op);}
+
     property <bool> compact: self.height < 650px;
     property <length> pad: self.compact ? 12px : 18px;
     property <length> lower-height: clamp(self.height * 0.228, 122px, 172px);
@@ -554,7 +738,7 @@ export component EffectsPage inherits Rectangle {
     property <bool> full;
     property <length> slot-gap: 5px;
     property <length> slot-left: self.width < 880px ? 147px : 166px;
-    property <length> slot-width: clamp(floor((self.width - 64px - root.slot-left - 116px - 7 * root.slot-gap) / 8 / 1px) * 1px, 52px, 64px);
+    property <length> slot-width: clamp(floor((self.width - 64px - root.slot-left - 165px - root.panel-inset - 7 * root.slot-gap) / 8 / 1px) * 1px, 39px, 64px);
     property <length> eq-top: (self.compact ? 111px : 126px) + root.pad;
     function open(i:int,renaming:bool) { root.menu = -1; root.rename = renaming; root.editor = i; }
     Label {
@@ -585,6 +769,25 @@ export component EffectsPage inherits Rectangle {
                     width: root.slot-width; index: i; preset: p;
                     create => { root.open(i,false); }
                     manage => { root.menu = i; }
+                }
+                if EffectsData.can-undo: Rectangle {
+                    x: parent.width - 156px; width:32px; height:32px; border-radius:5px;
+                    background:undo.has-hover ? #ffffff0e:transparent;
+                    Path { width:19px; height:19px; viewbox-width:24;viewbox-height:24;
+                        stroke:#bec8d8;stroke-width:1.65px;commands:"M10 4L4 10L10 16 M5 10H14C18 10 21 13 21 19"; }
+                    undo:=TouchArea {mouse-cursor:pointer; clicked=>{EffectsData.change("undo","");}}
+                    if undo.has-hover:Hint {y:-36px;message:"撤销上次节点或布局变更";}
+                }
+                Rectangle {
+                    x: parent.width - 116px; width:32px; height:32px; border-radius:5px;
+                    background:files.has-hover || root.files ? #ffffff12:transparent;
+                    accessible-role:AccessibleRole.button;accessible-label:"导入或导出预设";
+                    accessible-action-default=>{root.files=true;}
+                    Path {width:21px;height:21px;viewbox-width:24;viewbox-height:24;
+                        stroke:#c6d1e1;stroke-width:1.65px;
+                        commands:"M7 3V16 M2.5 8L7 3L11.5 8 M17 21V8 M12.5 16L17 21L21.5 16";}
+                    files:=TouchArea {enabled:!EffectsData.file-busy;mouse-cursor:pointer;clicked=>{root.files=true;}}
+                    if files.has-hover && !root.files: Hint { x:parent.width - self.width; y:-36px; message:"导入或导出预设"; }
                 }
                 Rectangle {
                     x: parent.width - 76px; width: 32px; border-radius: 5px;
@@ -621,19 +824,60 @@ export component EffectsPage inherits Rectangle {
             CurveEditor {
                 x: parent.inset; width: parent.width - self.x*2;
                 y: root.compact ? 53px : 70px;
-                height: parent.height - self.y - (root.compact ? 31px : 43px);
+                height: parent.height - self.y - (root.compact ? 52px : 65px);
             }
-            Rectangle {
-                height: 18px;
-                y: parent.height - (root.compact ? 25px : 33px);
+            EqToolbar {
                 x: parent.inset; width: parent.width - self.x*2;
-                Caption { text: "拖动调节增益与频率  ·  滚轮调节 Q  ·  右键归零  ·  点击数值编辑"; horizontal-alignment: center; }
+                y: parent.height - (root.compact ? 43px : 51px);
+                height: 32px; compact:root.compact;
+                counts=>{root.counts=true;}
             }
         }
         if EffectsData.mic : Rectangle {
             y: parent.height - self.height - root.pad; height: root.lower-height;
             Effect { x: 0; width: (parent.width - root.pad)/2; }
             Effect { x: parent.width - self.width; width: (parent.width - root.pad)/2; gate: true; }
+        }
+    }
+    if EffectsData.notice!="": Flyout {
+        x: (parent.width - self.width)/2; y: parent.height - self.height - 18px;
+        width:min(parent.width - 55px,note.preferred-width + 40px);height:38px;
+        note:=Label {x:15px;width:parent.width - 30px; text:EffectsData.notice;horizontal-alignment:center;}
+        TouchArea {clicked=>{EffectsData.notice="";}}
+    }
+    if root.counts: Rectangle {
+        TouchArea {clicked=>{root.counts=false;}}
+        Flyout {
+            x: 32px + root.panel-inset + (root.width - 64px - root.panel-inset*2 < 813px ? 226px : 250px);
+            y:root.toolbar-top - self.height - 4px;
+            width: root.width - 64px - root.panel-inset*2 < 813px ? 73px:80px;
+            height:168px;
+            for n[i] in [5,10,15,20,31]:Rectangle {
+                height:30px;width:parent.width - 8px;x:4px;y:5px + i*32px;
+                background:hit.has-hover ? #ffffff16 : EffectsData.band-count==n ? #ffffff0c:transparent;
+                border-radius:4px;
+                if EffectsData.band-count==n:Rectangle{x:0px;width:3px;height:16px;border-radius:2px;background:#85bdff;}
+                Label {x:8px;width:parent.width - 12px;text:"\{n} 段";}
+                hit:=TouchArea {mouse-cursor:pointer;clicked=>{root.counts=false;EffectsData.change("count",""+n);}}
+            }
+        }
+    }
+    if root.files:Rectangle {
+        TouchArea {clicked=>{root.files=false;}}
+        Flyout {
+            x:root.width - 32px - root.panel-inset - 84px - self.width;
+            y:root.eq-top + (root.compact ? 49px : 57px);
+            width:285px; height:165px;
+            EqMenuEntry {x:5px; y:5px; width:parent.width - 10px;
+                title:"导入预设";small:"FDR Flow (.json)  或  FxSound (.fac)";
+                icon:"M12 2 V16 M6 10 L12 16 L18 10 M3 15 V21 H21 V15"; action=>{root.file-op("import");}}
+            Rectangle {x:13px;y:58px;height:1px;width:parent.width - 26px;background:#ffffff1b;}
+            EqMenuEntry {x:5px; y:61px;width:parent.width - 10px;
+                title:"导出 FDR Flow 预设";small:"保留滤波器、Q 值、启停和补偿";
+                icon:"M12 16V2 M6 8L12 2L18 8 M3 15V21H21V15"; action=>{root.file-op("export");}}
+            EqMenuEntry {x:5px; y:111px;width:parent.width - 10px;
+                title:"导出 FxSound 预设";small:"仅频率和增益，特殊滤波器近似转换";
+                icon:"M4 3H15L20 8V21H4Z M14 3V9H20 M7 16Q10 9 12 14T17 13"; action=>{root.file-op("fac");}}
         }
     }
     if root.menu >= 0: Rectangle {

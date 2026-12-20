@@ -158,3 +158,78 @@ fn latency_hides_idle_recorders() {
     m.latency(&g, 100, info, Some(&fields));
     assert_eq!(m.meter.levels.details.outputs[0].unwrap().render, 0.);
 }
+#[test]
+fn band_audition_never_filters_the_virtual_outputs_or_mirror() {
+    use flow_contracts::Audition;
+    let mut p = Profile::default();
+    for mix in &mut p.mixes {
+        mix.enabled = true
+    }
+    let r = p.speaker_mut(6);
+    r.device = "Test".into();
+    r.mirror = true;
+    r.enabled = true;
+    for id in MIXES {
+        r.sends.insert(id.into(), SendLevel::default());
+    }
+    let normal = Graph::offline(&p);
+    let mut g = normal;
+    let mut solo = Matrix::default();
+    let mut control = Matrix::default();
+    control.transition(&normal);
+    solo.transition(&normal);
+    let mut energy = [0.; 2];
+    for n in 0..32 {
+        if n == 2 || n == 14 {
+            g.audition(
+                Audition::new(6, 1000., if n == 2 { 1. } else { 10. }),
+                &p,
+                [true; 13],
+            );
+            solo.transition(&g);
+        }
+        if n == 28 {
+            g = normal;
+            solo.transition(&g)
+        }
+        for (m, graph) in [(&mut control, &normal), (&mut solo, &g)] {
+            m.begin();
+            m.rows[0].fill(0.11);
+            for (i, pair) in m.rows[6].chunks_exact_mut(2).enumerate() {
+                let a = std::f32::consts::TAU * i as f32 / 48.;
+                pair[0] = 0.2 * a.sin();
+                pair[1] = 0.2 * (a * 5.).sin();
+            }
+            m.render(graph, n * 10);
+        }
+        assert_eq!(solo.outputs, control.outputs);
+        assert_eq!(solo.rows[6], control.rows[6]);
+        if (18..28).contains(&n) {
+            for (i, v) in solo.last_playback.iter().enumerate() {
+                energy[i % 2] += v * v;
+            }
+        }
+        if n >= 29 {
+            assert_eq!(solo.last_playback, control.last_playback)
+        }
+    }
+    assert!(energy[0] > 1. && energy[1] < energy[0] * 0.005);
+}
+#[test]
+fn unassigned_solo_does_not_create_sends() {
+    let mut p = Profile::default();
+    p.listen = "off".into();
+    p.speaker_mut(0).sends.clear();
+    let mut g = Graph::offline(&p);
+    g.audition(flow_contracts::Audition::new(0, 1000., 1.), &p, [true; 13]);
+    let mut m = Matrix::default();
+    m.transition(&g);
+    for n in 0..3 {
+        m.begin();
+        m.rows[0].fill(0.2);
+        m.rows[0][0] = 0.6;
+        m.render(&g, n * 10);
+        assert_eq!(m.outputs, [[0.; SAMPLES]; 5]);
+        assert!(m.last_playback.iter().any(|v| v.abs() > 0.0001));
+    }
+}

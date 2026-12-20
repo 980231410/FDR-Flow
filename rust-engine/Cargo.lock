@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "flow-app"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "flow-contracts"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "flow-control"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "flow-device-host"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flow-rt",
  "serde",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "flow-mix"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "flow-probe"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "flow-win",
@@ -163,7 +163,7 @@ version = "0.1.0"
 
 [[package]]
 name = "flow-setup"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "flow-win",
  "windows-sys",
@@ -171,7 +171,7 @@ dependencies = [
 
 [[package]]
 name = "flow-voice"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "flow-win"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",

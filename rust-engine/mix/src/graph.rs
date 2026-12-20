@@ -8,6 +8,7 @@ pub struct Row {
     pub fx: Fx,
     pub sends: [[f32; 2]; 5],
     pub mirror: bool,
+    pub preview: bool,
     /// Changes only on source replacement, never when a fader moves.
     pub generation: u64,
 }
@@ -16,7 +17,9 @@ impl Row {
         self.sends[b] != [0., 0.]
     }
     pub fn needed(&self) -> bool {
-        self.active && self.gain > 0. && (self.mirror || self.sends.iter().any(|p| *p != [0., 0.]))
+        self.active
+            && self.gain > 0.
+            && (self.preview || self.mirror || self.sends.iter().any(|p| *p != [0., 0.]))
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,6 +27,7 @@ pub struct Graph {
     pub rows: [Row; 8],
     pub virtual_out: [bool; 5],
     pub listen: Option<usize>,
+    pub solo: Option<flow_contracts::Audition>,
     pub generation: u64,
     pub playback_generation: u64,
     pub revision: i64,
@@ -38,6 +42,7 @@ impl Default for Graph {
             rows: [Row::default(); 8],
             virtual_out: [false; 5],
             listen: None,
+            solo: None,
             generation: 0,
             playback_generation: 0,
             revision: 0,
@@ -89,6 +94,7 @@ impl Graph {
             let row = Row {
                 active: s.active() && configured && sources[i] != 0 && (i >= 6 || ready[i]),
                 mirror,
+                preview: false,
                 generation: sources[i],
                 gain: s.gain(),
                 fx: Fx::from(s.as_ref()),
@@ -103,6 +109,25 @@ impl Graph {
             graph.rows[i] = row;
         }
         graph
+    }
+    // Only a physical sink can receive a solo. A disconnected input can be heard
+    // here without creating a matrix connection or a virtual recording destination.
+    pub fn audition(
+        &mut self,
+        target: Option<flow_contracts::Audition>,
+        p: &Profile,
+        ready: [bool; 13],
+    ) {
+        if self.playback_generation == 0 {
+            return;
+        }
+        if let Some(a) = target.filter(|a| a.input < 8 && p.speakers[a.input].active()) {
+            let i = a.input;
+            let row = &mut self.rows[i];
+            row.active = row.generation != 0 && (i >= 6 || ready[i]);
+            row.preview = true;
+            self.solo = Some(a);
+        }
     }
     pub fn ready(ports: &[PortStatus]) -> [bool; 13] {
         std::array::from_fn(|i| {

@@ -7,10 +7,29 @@ pub const INPUTS: [&str; 8] = [
 ];
 pub const MIXES: [&str; 5] = ["personal", "stream", "aux1", "aux2", "aux3"];
 pub const FREQUENCIES: [u32; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-pub const SCHEMA: i32 = 4;
+pub const SCHEMA: i32 = 5;
+pub const MAX_BANDS: usize = 31;
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    #[default]
+    Peak,
+    LowShelf,
+    HighShelf,
+    HighPass,
+    LowPass,
+    Notch,
+}
+impl Kind {
+    pub fn gain(self) -> bool {
+        matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
+    }
+}
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(default)]
 pub struct Band {
+    pub kind: Kind,
+    pub enabled: bool,
     pub freq: f64,
     pub gain: f64,
     pub q: f64,
@@ -18,6 +37,8 @@ pub struct Band {
 impl Default for Band {
     fn default() -> Self {
         Self {
+            kind: Kind::Peak,
+            enabled: true,
             freq: 0.0,
             gain: 0.0,
             q: 1.15,
@@ -31,16 +52,24 @@ impl Band {
             && (0.1..=12.0).contains(&self.q)
     }
 }
-pub fn flat() -> [Band; 10] {
-    FREQUENCIES.map(|f| Band {
-        freq: f as f64,
-        ..Default::default()
-    })
+pub fn flat() -> Vec<Band> {
+    FREQUENCIES
+        .into_iter()
+        .map(|f| Band {
+            freq: f as f64,
+            ..Default::default()
+        })
+        .collect()
+}
+pub fn valid_bands(bands: &[Band]) -> bool {
+    bands.len() <= MAX_BANDS && bands.iter().all(Band::valid)
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Preset {
     pub name: String,
-    pub bands: [Band; 10],
+    pub bands: Vec<Band>,
+    #[serde(default, rename = "autoGain")]
+    pub auto_gain: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct Rule {
@@ -106,7 +135,9 @@ pub struct Speaker {
     pub auto: bool,
     pub threshold: i32,
     pub strength: i32,
-    pub bands: [Band; 10],
+    pub bands: Vec<Band>,
+    #[serde(default, rename = "autoGain")]
+    pub auto_gain: bool,
     pub stars: Vec<Option<Arc<Preset>>>,
     pub sends: BTreeMap<String, SendLevel>,
 }
@@ -133,6 +164,7 @@ impl Default for Speaker {
             threshold: -36,
             strength: 75,
             bands: flat(),
+            auto_gain: false,
             stars: vec![None; 8],
             sends: BTreeMap::new(),
         }
@@ -391,11 +423,8 @@ impl Profile {
             }
             ensure!(
                 r.stars.len() == 8
-                    && r.bands.iter().all(Band::valid)
-                    && r.stars
-                        .iter()
-                        .flatten()
-                        .all(|s| s.bands.iter().all(Band::valid)),
+                    && valid_bands(&r.bands)
+                    && r.stars.iter().flatten().all(|s| valid_bands(&s.bands)),
                 "均衡器参数无效"
             );
             for (bus, level) in &mut r.sends {
@@ -454,7 +483,7 @@ impl Profile {
             version <= SCHEMA as i64,
             "配置来自新版 FDR Flow，请升级程序"
         );
-        if version == 4 || !disk {
+        if version >= 4 || !disk {
             ensure!(
                 root.contains_key("mixes") && root.contains_key("speakers"),
                 "必须提供完整的通道配置"
@@ -517,8 +546,15 @@ impl Profile {
                     r.gate = false;
                 }
             }
-            s.schema = SCHEMA;
+            if version < 5 {
+                ensure!(
+                    s.speakers.iter().all(|row| row.bands.len() == 10
+                        && row.stars.iter().flatten().all(|p| p.bands.len() == 10)),
+                    "旧版均衡器频段数量无效"
+                );
+            }
         }
+        s.schema = SCHEMA;
         s.normalize()?;
         Ok(s)
     }
@@ -602,8 +638,17 @@ impl Profile {
                     "denoiseMode" if r.physical() => {
                         r.denoise_mode = mode(v.as_str().context("无效的降噪档位")?).into()
                     }
+                    "autoGain" => r.auto_gain = flag()?,
+                    "bands" => {
+                        let bands: Vec<Band> = serde_json::from_value(v.clone())?;
+                        ensure!(valid_bands(&bands), "均衡器频段无效");
+                        r.bands = bands;
+                    }
                     "band" => {
-                        let j = v[0].as_u64().filter(|j| *j < 10).context("频段无效")? as usize;
+                        let j = v[0]
+                            .as_u64()
+                            .filter(|j| *j < r.bands.len() as u64)
+                            .context("频段无效")? as usize;
                         let band: Band = serde_json::from_value(v[1].clone())?;
                         ensure!(band.valid(), "无效的均衡器参数");
                         r.bands[j] = band;

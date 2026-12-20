@@ -151,7 +151,10 @@ impl Render {
         let prior = &self.graph;
         let changed = patch.output.apply(&mut self.monitor);
         if let Some(output) = &mut self.monitor {
-            if prior.listen != g.listen || changed {
+            if prior.listen != g.listen
+                || changed
+                || prior.solo.map(|a| a.input) != g.solo.map(|a| a.input)
+            {
                 output.clear()
             }
             if changed || prior.monitor_queue != g.monitor_queue || prior.playback != g.playback {
@@ -290,7 +293,7 @@ impl Render {
             }
         }
         if let Some(p) = &mut self.monitor {
-            if g.listen.is_some() {
+            if g.listen.is_some() || g.solo.is_some() {
                 p.write(&self.matrix.last_playback)
             }
         }

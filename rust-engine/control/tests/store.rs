@@ -8,8 +8,10 @@ use std::{
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
+        static ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "FDR-store-{}-{}",
+            "FDR-store-{}-{}-{}",
+            ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -50,11 +52,11 @@ fn newer_version_never_overwritten() {
     let mut s = Store::new(&tmp.0);
     s.save(&Profile::default()).unwrap();
     s.save(&Profile::default()).unwrap();
-    fs::write(&s.path, br#"{"schema":5}"#).unwrap();
+    fs::write(&s.path, br#"{"schema":6}"#).unwrap();
     let _ = s.load(None);
     assert!(s.blocked());
     assert!(s.save(&Profile::default()).is_err());
-    assert_eq!(fs::read(s.path).unwrap(), br#"{"schema":5}"#);
+    assert_eq!(fs::read(s.path).unwrap(), br#"{"schema":6}"#);
 }
 #[test]
 fn interrupted_first_save() {
@@ -117,4 +119,18 @@ fn imports_once() {
     assert_eq!(s.load(Some(&legacy)).0.profile_revision, 17);
     fs::write(&legacy, "{}").unwrap();
     assert_eq!(s.load(Some(&legacy)).0.profile_revision, 17);
+}
+#[test]
+fn first_v5_write_retains_pre_migration_copy() {
+    let tmp = Temp::new();
+    let mut store = Store::new(&tmp.0);
+    let old = include_bytes!("../../tests/fixtures/v1.1.1/defaults.json");
+    fs::write(&store.path, old).unwrap();
+    let mut state = store.load(None).0;
+    state.speaker_mut(0).bands.truncate(7);
+    store.save(&state).unwrap();
+    state.speaker_mut(0).bands.clear();
+    store.save(&state).unwrap();
+    assert_eq!(fs::read(suffix(&store.path, ".before-eq-v5")).unwrap(), old);
+    assert_eq!(store.load(None).0.speakers[0].bands.len(), 0);
 }

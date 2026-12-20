@@ -6,7 +6,7 @@ function Get-FlowVersion {
     foreach($path in 'native/device-host/Cargo.toml','rust-engine/Cargo.toml'){
         if (![regex]::IsMatch([IO.File]::ReadAllText("$FlowRoot/$path"),'(?m)^version = "'+[regex]::Escape($version)+'"')){throw "Version mismatch $path"}
     }
-    $locks=@{'Cargo.lock'=@('fdr-flow-ui');'native/device-host/Cargo.lock'=@('flow-device-host');'rust-engine/Cargo.lock'=@('flow-app','flow-control','flow-contracts','flow-device-host','flow-mix','flow-probe','flow-setup','flow-voice','flow-win','xtask')}
+    $locks=@{'Cargo.lock'=@('fdr-flow-ui','flow-contracts');'native/device-host/Cargo.lock'=@('flow-device-host');'rust-engine/Cargo.lock'=@('flow-app','flow-control','flow-contracts','flow-device-host','flow-mix','flow-probe','flow-setup','flow-voice','flow-win','xtask')}
     foreach($path in $locks.Keys){
         $data=[IO.File]::ReadAllText("$FlowRoot/$path")
         foreach($name in $locks[$path]){

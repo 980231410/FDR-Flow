@@ -217,6 +217,7 @@ impl Port {
     }
 }
 pub struct Ports {
+    pub audition: Option<flow_contracts::Audition>,
     ports: [Port; 5],
     assets: Arc<Assets>,
     next: u64,
@@ -237,6 +238,7 @@ impl Ports {
             ready: [false; 13],
             errors: Vec::new(),
             host_pid: 0,
+            audition: None,
         }
     }
     pub fn monitor(&self) -> Option<(u64, &PlaybackInfo)> {
@@ -291,7 +293,7 @@ impl Ports {
                 ready[i] = false
             }
         }
-        if Graph::monitoring(p) {
+        if Graph::monitoring(p) || self.audition.is_some() {
             if let Some(d) = p.output(devices) {
                 wanted[0] = Some(Request {
                     id: d.id.clone(),
@@ -309,7 +311,7 @@ impl Ports {
                 .iter()
                 .enumerate()
                 .any(|(j, b)| b.enabled && s.sends.contains_key(MIXES[j]));
-            if !s.active() || !send && !s.mirror {
+            if !s.active() || !send && !s.mirror && !self.audition.is_some_and(|a| a.input == i) {
                 continue;
             }
             if devices.iter().any(|d| d.id == s.device && d.physical_mic()) {
@@ -379,6 +381,7 @@ impl Ports {
             0
         };
         let mut g = Graph::compile(p, ready, source, output, self.graph.generation);
+        g.audition(self.audition, p, ready);
         let topology = !self.configured
             || g.virtual_out != self.graph.virtual_out
             || g.playback_generation != self.graph.playback_generation

@@ -23,7 +23,7 @@ fn compare_defaults_and_preparation() {
     assert_eq!(s.buffers.playback_mode(), -5);
     assert_eq!(s.buffers.monitor_mode(), -20);
     assert_eq!(s.buffers.input_mode(), -10);
-    assert_eq!(s.schema, 4);
+    assert_eq!(s.schema, SCHEMA);
     assert!(!Profile::setup().device_layout().iter().any(|d| d.enabled));
 }
 #[test]
@@ -51,6 +51,7 @@ fn disconnected_sends_and_presets_survive() {
     s.speaker_mut(3).stars[7] = Some(Arc::new(Preset {
         name: "尝试 #8".into(),
         bands: flat(),
+        auto_gain: false,
     }));
     let bytes = serde_json::to_vec(&s).unwrap();
     assert_eq!(s, Profile::read(&bytes).unwrap());
@@ -118,4 +119,41 @@ fn host_and_ui_casing_are_distinct() {
     )
     .unwrap();
     assert!(!d.output());
+}
+#[test]
+fn arbitrary_counts_crossed_nodes_and_favorites_round_trip() {
+    for n in 0..=31 {
+        let mut s = Profile::default();
+        let b = Band {
+            freq: 1320.125,
+            gain: 1.875,
+            q: 0.987,
+            enabled: false,
+            kind: Kind::HighShelf,
+        };
+        let mut v = vec![b; n];
+        if n > 2 {
+            v[1].freq = 501.7;
+            v[2].kind = Kind::Notch;
+        }
+        s = s
+            .patched(&json!([
+                ["media", "", "bands", v],
+                ["media", "", "autoGain", true]
+            ]))
+            .unwrap();
+        s.speaker_mut(2).stars[3] = Some(Arc::new(Preset {
+            name: "sample".into(),
+            bands: v.clone(),
+            auto_gain: true,
+        }));
+        let x = Profile::read(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(x.speakers[2].bands, v);
+        assert!(x.speakers[2].auto_gain);
+        assert_eq!(x, s);
+    }
+    let invalid = vec![flat()[0]; MAX_BANDS + 1];
+    assert!(Profile::default()
+        .patched(&json!([["game", "", "bands", invalid]]))
+        .is_err());
 }
