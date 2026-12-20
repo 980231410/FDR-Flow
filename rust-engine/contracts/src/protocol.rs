@@ -1,0 +1,188 @@
+use crate::{Profile, INPUTS, MIXES};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub input: bool,
+    pub r#virtual: bool,
+    pub default: bool,
+}
+impl Device {
+    pub fn output(&self) -> bool {
+        !self.input && !self.r#virtual
+    }
+    pub fn physical_mic(&self) -> bool {
+        self.input && !self.r#virtual
+    }
+}
+pub fn smart_output<'d>(devices: &'d [Device], priority: &[String]) -> Option<&'d Device> {
+    priority
+        .iter()
+        .find_map(|id| devices.iter().find(|d| d.output() && d.id == *id))
+        .or_else(|| devices.iter().find(|d| d.output() && d.default))
+        .or_else(|| devices.iter().find(|d| d.output()))
+}
+impl Profile {
+    pub fn output<'d>(&self, devices: &'d [Device]) -> Option<&'d Device> {
+        if self.monitor == "smart" {
+            smart_output(devices, &self.priority)
+        } else {
+            devices.iter().find(|d| d.output() && d.id == self.monitor)
+        }
+    }
+    pub fn direct<'d>(&self, target: &str, devices: &'d [Device]) -> Option<&'d Device> {
+        let smart = || smart_output(devices, &self.priority);
+        match target {
+            "monitor" => self.output(devices).or_else(smart),
+            "smart" => smart(),
+            _ => target.strip_prefix("physical:").and_then(|id| {
+                devices
+                    .iter()
+                    .find(|d| d.output() && d.id == id)
+                    .or_else(smart)
+            }),
+        }
+    }
+    pub fn device_layout(&self) -> [DeviceRequest; 13] {
+        std::array::from_fn(|i| {
+            let (alias, enabled) = if i < 8 {
+                (&self.speakers[i].alias, self.speakers[i].active())
+            } else {
+                let m = &self.mixes[i - 8];
+                (&m.alias, m.enabled)
+            };
+            let name = if !alias.is_empty() {
+                alias.clone()
+            } else {
+                match i {
+                    0..=5 => cap(INPUTS[i]),
+                    6..=7 => {
+                        let n = &self.speakers[i].device_name;
+                        if n.is_empty() {
+                            format!("麦克风 {}", i - 5)
+                        } else {
+                            n.clone()
+                        }
+                    }
+                    _ => format!("{} Mix", cap(MIXES[i - 8])),
+                }
+            };
+            DeviceRequest {
+                key: port_key(i),
+                name,
+                enabled,
+            }
+        })
+    }
+    pub fn defaults(&self, retry: bool) -> Preferences {
+        Preferences {
+            output: self.effective_output().into(),
+            input: self.windows_input.clone(),
+            priority: self.priority.clone(),
+            reapply: if retry {
+                self.explicit_default.clone()
+            } else {
+                String::new()
+            },
+        }
+    }
+    pub fn exit_defaults(&self) -> Preferences {
+        Preferences {
+            output: self.monitor.clone(),
+            priority: self.priority.clone(),
+            ..Default::default()
+        }
+    }
+}
+pub fn port_key(i: usize) -> String {
+    if i < 8 {
+        format!("speaker:{}", INPUTS[i])
+    } else {
+        format!("mix:{}", MIXES[i - 8])
+    }
+}
+fn cap(s: &str) -> String {
+    let mut n = s.to_owned();
+    n[..1].make_ascii_uppercase();
+    n
+}
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppCard {
+    pub name: String,
+    pub label: String,
+    pub target: String,
+    pub source: String,
+    pub playing: bool,
+    pub mismatch: bool,
+    pub exe: String,
+    pub prediction: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PortStatus {
+    #[serde(alias = "Key")]
+    pub key: String,
+    #[serde(alias = "Id")]
+    pub id: String,
+    #[serde(alias = "Name")]
+    pub name: String,
+    #[serde(alias = "Error")]
+    pub error: String,
+    #[serde(alias = "Busy")]
+    pub busy: bool,
+    #[serde(alias = "Enabled")]
+    pub enabled: bool,
+    #[serde(alias = "Stage")]
+    pub stage: String,
+    #[serde(alias = "Retryable")]
+    pub retryable: bool,
+    #[serde(alias = "Wanted")]
+    pub wanted: Option<bool>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct DeviceRequest {
+    pub key: String,
+    pub name: String,
+    pub enabled: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase")]
+pub struct Preferences {
+    pub output: String,
+    pub input: String,
+    pub priority: Vec<String>,
+    pub reapply: String,
+}
+#[derive(Serialize, Default)]
+#[serde(rename_all = "PascalCase")]
+pub struct Command<'a> {
+    pub action: &'static str,
+    pub buffer: Option<&'a str>,
+    pub layout: Option<&'a [DeviceRequest; 13]>,
+    pub keep_alive: Option<bool>,
+    pub defaults: Option<Preferences>,
+    pub prepare_only: bool,
+    pub retry_key: Option<&'a str>,
+}
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct HostReply {
+    pub pid: u32,
+    pub generation: i64,
+    pub ports: Option<Vec<PortStatus>>,
+    pub disabled: usize,
+    pub error: Option<String>,
+    pub retained: Option<bool>,
+    pub pcm: Option<String>,
+}
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scan {
+    pub devices: Vec<Device>,
+    pub apps: Vec<AppCard>,
+    pub ports: Vec<PortStatus>,
+}

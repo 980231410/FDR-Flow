@@ -1,0 +1,121 @@
+use flow_contracts::*;
+use serde_json::json;
+use std::sync::Arc;
+macro_rules! fixture {
+    ($file:literal) => {
+        include_bytes!(concat!("../../tests/fixtures/v1.1.1/", $file, ".json"))
+    };
+}
+#[test]
+fn compare_defaults_and_preparation() {
+    assert_eq!(
+        Profile::read(fixture!("defaults")).unwrap(),
+        Profile::default()
+    );
+    assert_eq!(
+        Profile::read(fixture!("prepare")).unwrap(),
+        Profile::setup()
+    );
+    let s = Profile::default();
+    assert_eq!(s.device_layout().iter().filter(|d| d.enabled).count(), 6);
+    assert_eq!(s.speakers[6].strength, 75);
+    assert_eq!(s.speakers[6].threshold, -36);
+    assert_eq!(s.buffers.playback_mode(), -5);
+    assert_eq!(s.buffers.monitor_mode(), -20);
+    assert_eq!(s.buffers.input_mode(), -10);
+    assert_eq!(s.schema, 4);
+    assert!(!Profile::setup().device_layout().iter().any(|d| d.enabled));
+}
+#[test]
+fn migrate_and_edit_against_managed_reference() {
+    let s = Profile::read(fixture!("v2")).unwrap();
+    assert_eq!(s, Profile::read(fixture!("migrated")).unwrap());
+    assert_eq!(s.speakers[6].denoise_mode, "quality");
+    assert!(!s.speakers[7].echo);
+    assert_eq!(s.speakers[0].stars.len(), 8);
+    assert!(s.speakers[0].endpoint.is_empty());
+    let s2 = s
+        .patched(&serde_json::from_slice(fixture!("edits")).unwrap())
+        .unwrap();
+    assert_eq!(s2, Profile::read(fixture!("patched")).unwrap());
+    assert!(Arc::ptr_eq(&s.speakers[5], &s2.speakers[5]));
+    assert!(Arc::ptr_eq(&s.assigned_at, &s2.assigned_at));
+    assert_eq!(s.speakers[0].volume, 100);
+    let x = serde_json::to_vec(&s2).unwrap();
+    assert_eq!(Profile::read(&x).unwrap(), s2);
+}
+#[test]
+fn disconnected_sends_and_presets_survive() {
+    let mut s = Profile::default();
+    s.speaker_mut(0).sends.clear();
+    s.speaker_mut(3).stars[7] = Some(Arc::new(Preset {
+        name: "尝试 #8".into(),
+        bands: flat(),
+    }));
+    let bytes = serde_json::to_vec(&s).unwrap();
+    assert_eq!(s, Profile::read(&bytes).unwrap());
+    for input in [
+        "",
+        "null",
+        "{}",
+        "{\"schema\":4}",
+        "{\"schema\":6}",
+        "{\"speakers\":[]}",
+    ] {
+        assert!(Profile::read(input.as_bytes()).is_err())
+    }
+    let mut v = serde_json::to_value(s).unwrap();
+    v["speakers"][1]["stars"] = json!([null]);
+    assert!(Profile::from_json(v.clone(), true).is_err());
+}
+#[test]
+fn edits_are_atomic_and_bound_checked() {
+    let s = Profile::default();
+    for e in [
+        json!([]),
+        json!([["game", "", "volume", 0], ["mic1", "", "band", [10, {}]]]),
+        json!([["game", "", "echo", true]]),
+        json!([["game", "stream", "right", 11]]),
+        json!([["game", "", "threshold", -9]]),
+        json!([["game", "", "volume", 1.5]]),
+        json!([["game", "", "volume", false]]),
+    ] {
+        assert!(s.patched(&e).is_err());
+        assert_eq!(s, Profile::default())
+    }
+}
+#[test]
+fn device_names_and_script_switch() {
+    let mut s = Profile::default();
+    assert!(s.toggle("speaker", "mic1", true).is_err());
+    s.speaker_mut(6).device = "abc".into();
+    s.speaker_mut(6).device_name = "Headset".into();
+    s.toggle("speaker", "mic1", true).unwrap();
+    assert_eq!(s.device_layout()[6].name, "Headset");
+    s.speaker_mut(6).alias = "话筒".into();
+    assert_eq!(s.device_layout()[6].name, "话筒");
+    assert_eq!(&s.device_layout()[8].key, "mix:personal");
+    s.toggle("mix", "PERSONAL", false).unwrap();
+    assert_eq!(s.listen, "stream");
+    assert!(s.toggle("mix", "x", false).is_err());
+}
+#[test]
+fn host_and_ui_casing_are_distinct() {
+    let layout = Profile::default().device_layout();
+    let c = Command {
+        action: "open",
+        layout: Some(&layout),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(c).unwrap();
+    assert_eq!(v["Layout"][0]["Key"], "speaker:game");
+    let port =
+        serde_json::from_value::<PortStatus>(json!({"Name":"Game","Id":"fake","Retryable":true}))
+            .unwrap();
+    assert_eq!(serde_json::to_value(port).unwrap()["retryable"], true);
+    let d: Device = serde_json::from_value(
+        json!({"name":"","id":"","input":false,"virtual":true,"default":false}),
+    )
+    .unwrap();
+    assert!(!d.output());
+}
