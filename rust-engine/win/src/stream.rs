@@ -115,6 +115,14 @@ pub struct Packet {
     pub qpc: u64,
     pub frames: usize,
 }
+impl Packet {
+    pub fn timestamp_error(&self) -> bool {
+        self.flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0
+    }
+    pub fn discontinuity(&self) -> bool {
+        self.flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
+    }
+}
 impl Recorder {
     pub fn open(device: &str, ms: u32, automatic: bool, loopback: bool) -> Result<Self> {
         let mut n = ms;
@@ -355,6 +363,69 @@ impl Drop for Worker {
         self.request_stop()
     }
 }
+/// Created and dropped on the WASAPI capture thread. No COM interface crosses threads.
+/// Called on complete 10 ms stereo blocks, before the microphone queue or AI worker.
+pub trait CaptureEffect {
+    fn process(
+        &mut self,
+        samples: &mut [f32; 960],
+        start_hns: u64,
+        discontinuity: bool,
+    ) -> Result<()>;
+}
+struct Assembler {
+    block: [f32; 960],
+    filled: usize,
+    start: u64,
+    gap: bool,
+}
+impl Assembler {
+    fn new() -> Self {
+        Self {
+            block: [0.; 960],
+            filled: 0,
+            start: 0,
+            gap: false,
+        }
+    }
+    fn push(
+        &mut self,
+        mut data: &[f32],
+        packet: Packet,
+        gap: bool,
+        effect: &mut dyn CaptureEffect,
+        mut emit: impl FnMut(&[f32]),
+    ) -> Result<()> {
+        if gap {
+            self.filled = 0;
+            self.gap = true;
+        }
+        let mut consumed = 0;
+        while !data.is_empty() {
+            if self.filled == 0 {
+                self.start = if packet.flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0
+                    || packet.qpc == 0
+                {
+                    0
+                } else {
+                    packet.qpc.saturating_add(consumed * 10_000_000 / 48000)
+                };
+            }
+            let n = (960 - self.filled).min(data.len());
+            self.block[self.filled..self.filled + n].copy_from_slice(&data[..n]);
+            self.filled += n;
+            consumed += (n / 2) as u64;
+            data = &data[n..];
+            if self.filled == 960 {
+                effect.process(&mut self.block, self.start, self.gap)?;
+                emit(&self.block);
+                self.filled = 0;
+                self.gap = false;
+            }
+        }
+        Ok(())
+    }
+}
 pub struct Capture {
     pub worker: Worker,
     pub reader: PcmReader,
@@ -362,9 +433,19 @@ pub struct Capture {
 }
 impl Capture {
     pub fn open(id: String, ms: u32, automatic: bool) -> Result<Self> {
+        Self::open_processed(id, ms, automatic, || Ok(None))
+    }
+    pub fn open_processed(
+        id: String,
+        ms: u32,
+        automatic: bool,
+        create: impl FnOnce() -> Result<Option<Box<dyn CaptureEffect>>> + Send + 'static,
+    ) -> Result<Self> {
         let (mut writer, reader) = pcm_pair();
         let (worker, format) = Worker::launch("Flow capture", move |s, ready| {
             let rec = Recorder::open(&id, ms, automatic, false)?;
+            let mut effect = create()?;
+            let mut blocks = Assembler::new();
             let _priority = s.priority();
             let format = rec.client.format;
             rec.client.start()?;
@@ -377,18 +458,31 @@ impl Capture {
                     continue;
                 }
                 last = now();
+                let mut status = Ok(());
                 rec.drain(|data, packet| {
-                    if !first && packet.flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
-                    {
+                    if status.is_err() {
+                        return;
+                    }
+                    let gap = !first
+                        && packet.flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0;
+                    if gap {
                         s.discontinuous.fetch_add(1, Relaxed);
                     }
                     first = false;
-                    if !writer.write(data) {
-                        s.dropped.fetch_add(packet.frames as u64, Relaxed);
+                    let mut emit = |block: &[f32]| {
+                        if !writer.write(block) {
+                            s.dropped.fetch_add((block.len() / 2) as u64, Relaxed);
+                        }
+                    };
+                    if let Some(f) = &mut effect {
+                        status = blocks.push(data, packet, gap, f.as_mut(), emit);
+                    } else {
+                        emit(data);
                     }
                     s.last.store(now(), Release);
                     s.frames.fetch_add(packet.frames as u64, Relaxed);
                 })?;
+                status?;
             }
             Ok(())
         })?;

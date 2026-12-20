@@ -100,6 +100,8 @@ pub struct Speaker {
     pub ai: bool,
     pub denoise_mode: String,
     pub echo: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub echo_device: String,
     pub gate: bool,
     pub auto: bool,
     pub threshold: i32,
@@ -125,6 +127,7 @@ impl Default for Speaker {
             ai: false,
             denoise_mode: "performance".into(),
             echo: false,
+            echo_device: String::new(),
             gate: false,
             auto: false,
             threshold: -36,
@@ -134,6 +137,11 @@ impl Default for Speaker {
             sends: BTreeMap::new(),
         }
     }
+}
+// Empty follows the actual mixer monitor. A persisted endpoint must never
+// silently switch to a different speaker when temporarily disconnected.
+fn valid_echo_device(id: &str) -> bool {
+    id.len() <= 1024 && !id.chars().any(char::is_control)
 }
 pub fn mode(v: &str) -> &'static str {
     if v == "quality" {
@@ -370,6 +378,10 @@ impl Profile {
             clean(&mut r.alias);
             r.endpoint.clear();
             r.mirror &= r.mic();
+            if !r.mic() {
+                r.echo_device.clear();
+            }
+            ensure!(valid_echo_device(&r.echo_device), "回声参考设备标识无效");
             r.volume = r.volume.clamp(0, 100);
             r.strength = r.strength.clamp(0, 100);
             r.threshold = r.threshold.clamp(-60, -10);
@@ -580,6 +592,13 @@ impl Profile {
                     "strength" => r.strength = level()?,
                     "threshold" => r.threshold = num(-60, -10)?,
                     "echo" if r.mic() => r.echo = flag()?,
+                    "echoDevice" if r.mic() => {
+                        let id = v
+                            .as_str()
+                            .filter(|id| valid_echo_device(id))
+                            .context("回声参考设备标识无效")?;
+                        r.echo_device = id.into();
+                    }
                     "denoiseMode" if r.physical() => {
                         r.denoise_mode = mode(v.as_str().context("无效的降噪档位")?).into()
                     }

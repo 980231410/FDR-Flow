@@ -6,7 +6,6 @@ use libloading::os::windows::Library;
 use std::{
     ffi::c_void,
     path::{Path, PathBuf},
-    ptr::null_mut,
     sync::{Arc, Mutex, OnceLock},
 };
 use windows_sys::Win32::{
@@ -60,8 +59,8 @@ pub(crate) fn load(file: &Path, hash: &str) -> Result<Library> {
 }
 pub struct Assets {
     pub(crate) root: PathBuf,
-    rn: OnceLock<Arc<RnApi>>,
     apm: OnceLock<Arc<ApmApi>>,
+    rn: OnceLock<Arc<RnApi>>,
     model: OnceLock<Arc<Model>>,
     loading: [Mutex<()>; 3],
 }
@@ -69,8 +68,8 @@ impl Assets {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            rn: OnceLock::new(),
             apm: OnceLock::new(),
+            rn: OnceLock::new(),
             model: OnceLock::new(),
             loading: std::array::from_fn(|_| Mutex::new(())),
         }
@@ -98,17 +97,18 @@ impl Assets {
     pub(crate) fn model(&self) -> Result<Arc<Model>> {
         self.get(2, &self.model, Model::open)
     }
-    /// Control-side warm-up, performed before opening the capture stream.
+    /// Explicit warm-up. Each immutable CPU session is shared, but no recurrent state is.
     pub fn prewarm(&self, fx: &crate::Fx) -> Result<()> {
-        if !fx.worker() {
-            return Ok(());
-        }
-        self.get(0, &self.apm, ApmApi::open)?;
-        if fx.ai && fx.strength > 0 {
-            if fx.quality {
-                self.model()?;
-            } else {
-                self.get(1, &self.rn, RnApi::open)?;
+        if fx.on && fx.mic {
+            if fx.echo {
+                self.get(0, &self.apm, ApmApi::open)?;
+            }
+            if fx.ai && fx.strength > 0 {
+                if fx.quality {
+                    self.model()?;
+                } else {
+                    self.get(1, &self.rn, RnApi::open)?;
+                }
             }
         }
         Ok(())
@@ -162,7 +162,7 @@ impl Drop for Rn {
 impl Rn {
     pub fn new(a: &Assets) -> Result<Self> {
         let api = a.get(1, &a.rn, RnApi::open)?;
-        let state = unsafe { (api.create)(null_mut()) };
+        let state = unsafe { (api.create)(std::ptr::null_mut()) };
         ensure!(!state.is_null(), "RNNoise 初始化失败");
         Ok(Self {
             api,
@@ -251,8 +251,7 @@ pub(crate) struct Apm {
     apm: P,
     mono: P,
     stereo: P,
-    pub high: bool,
-    pub echo: bool,
+    independent: bool,
 }
 impl Drop for Apm {
     fn drop(&mut self) {
@@ -269,7 +268,7 @@ impl Drop for Apm {
     }
 }
 impl Apm {
-    pub fn new(assets: &Assets, high: bool, echo: bool) -> Result<Self> {
+    pub fn new(assets: &Assets) -> Result<Self> {
         let a = assets.get(0, &assets.apm, ApmApi::open)?;
         unsafe {
             let s = Self {
@@ -277,8 +276,7 @@ impl Apm {
                 apm: (a.create)(),
                 mono: (a.stream)(48000, 1),
                 stereo: (a.stream)(48000, 2),
-                high,
-                echo,
+                independent: false,
             };
             ensure!(
                 !s.apm.is_null() && !s.mono.is_null() && !s.stereo.is_null(),
@@ -287,8 +285,8 @@ impl Apm {
             let cfg = (a.config)();
             ensure!(!cfg.is_null(), "WebRTC 配置失败");
             (a.pipeline)(cfg, 48000, 1, 1, 0);
-            (a.high)(cfg, high as i32);
-            (a.echo)(cfg, echo as i32, 0);
+            (a.high)(cfg, 0); // User-controlled high-pass is downstream of AEC.
+            (a.echo)(cfg, 1, 0);
             (a.noise)(cfg, 0, 0);
             (a.agc)(cfg, 0, 0, 3, 0, 0);
             (a.agc2)(cfg, 0);
@@ -308,7 +306,7 @@ impl Apm {
         playback: i32,
     ) -> Result<()> {
         unsafe {
-            if self.echo {
+            {
                 let mut far: [f32; FRAMES] =
                     std::array::from_fn(|i| 0.5 * (reference[i * 2] + reference[i * 2 + 1]));
                 let ptr = far.as_mut_ptr();
@@ -320,18 +318,26 @@ impl Apm {
                     [ptr].as_ptr(),
                 );
                 ensure!(rc >= 0, "WebRTC 反向流异常 ({rc})");
-                (self.api.delay)(self.apm, 10 + playback);
+                if playback >= 0 {
+                    (self.api.delay)(self.apm, playback.clamp(0, 500));
+                }
             }
+            // USB headset microphones frequently report two identical channels.
+            // Independent AEC comfort noise would otherwise turn one microphone into
+            // two distinct network inputs. Switch to stereo on the first difference.
+            self.independent |= signal[0] != signal[1];
+            let stream = if self.independent {
+                self.stereo
+            } else {
+                self.mono
+            };
             let out = [signal[0].as_mut_ptr(), signal[1].as_mut_ptr()];
             let input = out.map(|p| p.cast_const());
-            let rc = (self.api.process)(
-                self.apm,
-                input.as_ptr(),
-                self.stereo,
-                self.stereo,
-                out.as_ptr(),
-            );
+            let rc = (self.api.process)(self.apm, input.as_ptr(), stream, stream, out.as_ptr());
             ensure!(rc >= 0, "WebRTC 处理失败 ({rc})");
+            if !self.independent {
+                signal[1] = signal[0];
+            }
         }
         Ok(())
     }

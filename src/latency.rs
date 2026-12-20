@@ -32,7 +32,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     let ai = high && n(&r["strength"]) > 0.;
     let echo = enabled && mic && r["echo"] == true;
     let base = sum(input, &["capture", "queue", "frame", "model", "other"])
-        + sum(fx, &["web", "denoise", "eq", "gate"]);
+        + sum(fx, &["web", "highPass", "denoise", "eq", "gate"]);
     let mut parts = Vec::new();
     let mut part = |key: &str, v: &Value, on: bool| {
         if !expanded || input.is_null() { return; }
@@ -48,20 +48,8 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     part("输入队列 · 平滑", &input["queue"], true);
     part("半帧等待 · 估算", &input["frame"], true);
     if mic {
-    part(
-        if echo && high {
-            "高通与回声消除"
-        } else if echo {
-            "回声消除"
-        } else {
-            "高通滤波"
-        },
-        &fx["web"],
-        high || echo,
-    );
-    if mic && !echo {
-        part("回声消除", &Value::Null, false);
-    }
+    part("回声消除", &fx["web"], echo);
+    part("高通滤波", &fx["highPass"], high);
     part("AI 降噪算法", &input["model"], ai);
     part("AI 降噪计算", &fx["denoise"], ai);
     }

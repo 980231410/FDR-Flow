@@ -19,24 +19,16 @@ const ORT: &str = "microsoft.ml.onnxruntime.1.24.4.nupkg";
 const APM: &str = "soundflow.extensions.webrtc.apm.1.4.2.nupkg";
 const NATIVE: &[(&str, &str)] = &[
     (
-        "Effects/rnnoise.dll",
-        "A5A3A1F2A37BA4AE7D0527EB01B91F6887AFB46A2CED277DB3A1E51E5AF2FA39",
-    ),
-    (
         "Effects/webrtc-apm.dll",
         "30C90398DCB482280C3852111485567864D20C3D3FEB1D26F8B37A244271C297",
     ),
     (
-        "Models/denoiser_model.onnx",
-        "B758C49D6708A5B7979E3DE185705A8A4915076C862FB17B1B304D9A72B75CDC",
+        "Effects/rnnoise.dll",
+        "A5A3A1F2A37BA4AE7D0527EB01B91F6887AFB46A2CED277DB3A1E51E5AF2FA39",
     ),
     (
-        "Models/initial_states.npz",
-        "1165503707B8859A6B650B6BB0DC5B6C55D30C2779D87502F97A77102B5D3872",
-    ),
-    (
-        "Models/meta.json",
-        "F069011A01849629AD23FBB1D00F4417CF106D5E316E3F7FBCBA65CCE3440818",
+        "Models/DeepFilterNet3.onnx",
+        "54C77469ED3EB76010CA21F560ED4EC9B790F2F996354CD225550077FF62F9FB",
     ),
     (
         "Runtime/onnxruntime.dll",
@@ -327,12 +319,7 @@ fn stage(
     ] {
         fs::copy(root.join(from), dir.join(to))?;
     }
-    for n in ["denoiser_model.onnx", "initial_states.npz", "meta.json"] {
-        fs::copy(
-            root.join("assets/audio/Model").join(n),
-            dir.join("Models").join(n),
-        )?;
-    }
+    fs::copy(root.join("assets/audio/Model/DeepFilterNet3.onnx"), dir.join("Models/DeepFilterNet3.onnx"))?;
     for n in ["Set-FDDevice.ps1", "Stop-FDDeviceHost.ps1"] {
         fs::copy(
             root.join("scripts/devices").join(n),

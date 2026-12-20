@@ -1,6 +1,13 @@
-deepfilter-stream bundles and runs the DeepFilterNet3 model.
+FDR Flow 1.2.1 uses the standard DeepFilterNet3
+model from https://github.com/Rikorose/DeepFilterNet
+revision 7b14b895fe7fc42cab72b4a4c1e49c982bd6404b.
+Copyright (c) 2021 Hendrik Schröter and the DeepFilterNet contributors.
+See DeepFilterNet.txt for the upstream MIT license.
 
-DeepFilterNet (https://github.com/Rikorose/DeepFilterNet) is licensed under
-the MIT and Apache-2.0 licenses. The ONNX model distributed via this project's
-GitHub Releases is derived from the DeepFilterNet3 "torchDF" streaming export
-(hop=512 / fft=1024 finetuned variant). Original work © the DeepFilterNet authors.
+The ONNX graphs were combined for one-hop inference with explicit convolution
+history and GRU state. FDR Flow implements the 48 kHz analysis, synthesis,
+ERB feature normalization and five-frame filtering in Rust. The upstream
+algorithm is described in DeepFilterNet: Perceptually Motivated Real-Time
+Speech Enhancement by Hendrik Schröter et al.
+Original archive SHA-256
+DeepFilterNet3_onnx.tar.gz c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616

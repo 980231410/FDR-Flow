@@ -1,46 +1,74 @@
 //! Private recurrent history per microphone and channel. Expensive bank switches
 //! are loaded off the input worker and aligned to the slower algorithm before fading.
 use crate::{
-    deep::{Deep, DELAY},
+    deep::Deep,
     ms,
-    native::{Apm, Assets, Rn},
+    native::{Assets, Rn},
     Block, EffectTimes, Fx, Simple, FRAMES,
 };
 use anyhow::{ensure, Context, Result};
 use crossbeam_channel::{bounded, Receiver, TryRecvError};
 use std::{sync::Arc, thread, time::Instant};
 type Plane = [[f32; FRAMES]; 2];
+
+#[derive(Default)]
+struct HighPass {
+    z: [[f64; 2]; 2],
+}
+impl HighPass {
+    // 2-pole Butterworth at 80 Hz/48 kHz. Double precision avoids DC drift.
+    fn apply(&mut self, block: &mut Plane) {
+        let k = (std::f64::consts::PI * 80. / 48000.).tan();
+        let q = std::f64::consts::SQRT_2 * k;
+        let b = 1. / (1. + q + k * k);
+        let a1 = 2. * (k * k - 1.) * b;
+        let a2 = (1. - q + k * k) * b;
+        for (x, z) in block.iter_mut().zip(&mut self.z) {
+            for v in x {
+                let input = *v as f64 * b;
+                let y = input + z[0];
+                z[0] = z[1] - 2. * input - a1 * y;
+                z[1] = input - a2 * y;
+                *v = y as f32;
+            }
+        }
+    }
+}
+fn delay(quality: bool) -> usize {
+    FRAMES * if quality { 3 } else { 2 }
+}
 enum Filter {
-    Rn(Box<Rn>),
-    Deep(Box<Deep>),
+    Little(Box<Rn>),
+    Standard(Box<Deep>),
 }
 impl Filter {
-    fn open(a: &Assets, quality: bool) -> Result<Self> {
-        Ok(if quality {
-            Self::Deep(Box::new(Deep::new(a)?))
+    fn new(assets: &Assets, quality: bool) -> Result<Self> {
+        if quality {
+            Ok(Self::Standard(Box::new(Deep::new(assets)?)))
         } else {
-            Self::Rn(Box::new(Rn::new(a)?))
-        })
+            Ok(Self::Little(Box::new(Rn::new(assets)?)))
+        }
     }
-    fn run(&mut self, b: &mut [f32; FRAMES], strength: f32) -> Result<()> {
+    fn process(&mut self, samples: &mut [f32; FRAMES], strength: f32) -> Result<()> {
         match self {
-            Self::Rn(r) => {
-                r.process(b, strength);
+            Self::Little(f) => {
+                f.process(samples, strength);
                 Ok(())
             }
-            Self::Deep(d) => d.process(b, strength),
+            Self::Standard(f) => f.process(samples, strength),
         }
     }
     fn runs(&self) -> u64 {
         match self {
-            Self::Rn(r) => r.runs(),
-            Self::Deep(d) => d.runs(),
+            Self::Little(f) => f.runs(),
+            Self::Standard(f) => f.runs(),
         }
     }
 }
 struct Bank {
     quality: bool,
     filters: Vec<Filter>,
+    linked: bool,
     samples: Box<Plane>,
     history: Box<[[f32; 4096]; 2]>,
     cursor: usize,
@@ -48,20 +76,32 @@ struct Bank {
 impl Bank {
     fn open(assets: &Assets, quality: bool, mono: bool) -> Result<Self> {
         let filters = (0..if mono { 1 } else { 2 })
-            .map(|_| Filter::open(assets, quality))
+            .map(|_| Filter::new(assets, quality))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             quality,
             filters,
+            // The RNNoise state is opaque. Keep both channels warm for stereo capture.
+            linked: mono || quality,
             samples: Box::new([[0.; FRAMES]; 2]),
             history: Box::new([[0.; 4096]; 2]),
             cursor: 0,
         })
     }
     fn push(&mut self, signal: &Plane, strength: f32) -> Result<()> {
-        for (ch, f) in self.filters.iter_mut().enumerate() {
+        if self.linked && self.filters.len() == 2 && signal[0] != signal[1] {
+            let (left, right) = self.filters.split_at_mut(1);
+            if let (Filter::Standard(next), Filter::Standard(prior)) = (&mut right[0], &left[0]) {
+                next.follow(prior);
+            }
+            let (left, right) = self.history.split_at_mut(1);
+            right[0].copy_from_slice(&left[0]);
+            self.linked = false;
+        }
+        let count = if self.linked { 1 } else { 2 };
+        for (ch, f) in self.filters.iter_mut().take(count).enumerate() {
             self.samples[ch].copy_from_slice(&signal[ch]);
-            f.run(&mut self.samples[ch], strength)?;
+            f.process(&mut self.samples[ch], strength)?;
             for (k, x) in self.samples[ch].iter().enumerate() {
                 self.history[ch][(self.cursor + k) & 4095] = *x;
             }
@@ -71,18 +111,14 @@ impl Bank {
     }
     fn copy(&self, dst: &mut Plane) {
         dst[0].copy_from_slice(&self.samples[0]);
-        dst[1].copy_from_slice(&self.samples[self.filters.len() - 1])
+        dst[1].copy_from_slice(&self.samples[usize::from(!self.linked)])
     }
     fn delay(&self) -> usize {
-        if self.quality {
-            DELAY
-        } else {
-            960
-        }
+        delay(self.quality)
     }
     fn at(&self, ch: usize, i: usize, extra: f32) -> f32 {
         let p = (self.cursor + 4096 - FRAMES + i - extra as usize) & 4095;
-        let h = &self.history[ch.min(self.filters.len() - 1)];
+        let h = &self.history[if self.linked { 0 } else { ch }];
         h[p] + (h[(p + 4095) & 4095] - h[p]) * (extra - extra.trunc())
     }
     fn runs(&self) -> u64 {
@@ -242,7 +278,7 @@ pub struct Processed {
 pub struct Processor {
     assets: Arc<Assets>,
     mono: bool,
-    apm: Option<Apm>,
+    high_pass: HighPass,
     bank: Option<Switch>,
     simple: Simple,
     idle: u16,
@@ -253,7 +289,7 @@ impl Processor {
         Self {
             assets,
             mono,
-            apm: None,
+            high_pass: HighPass::default(),
             bank: None,
             simple: Default::default(),
             idle: 0,
@@ -265,15 +301,8 @@ impl Processor {
     }
     pub fn prepare(&mut self, p: &Fx) -> Result<()> {
         let high = p.on && p.mic && p.ai;
-        let echo = p.on && p.mic && p.echo;
-        if !high && !echo {
-            self.apm = None
-        } else if self
-            .apm
-            .as_ref()
-            .is_none_or(|a| a.high != high || a.echo != echo)
-        {
-            self.apm = Some(Apm::new(&self.assets, high, echo)?);
+        if !high {
+            self.high_pass = HighPass::default();
         }
         if high && p.strength > 0 {
             if self.bank.is_none() {
@@ -286,13 +315,7 @@ impl Processor {
         }
         Ok(())
     }
-    pub fn process(
-        &mut self,
-        p: &Fx,
-        audio: &mut Block,
-        reference: &Block,
-        playback_ms: i32,
-    ) -> Result<Processed> {
+    pub fn process(&mut self, p: &Fx, audio: &mut Block) -> Result<Processed> {
         self.prepare(p)?;
         if audio.iter().all(|x| *x == 0.) {
             self.idle = self.idle.saturating_add(1)
@@ -314,10 +337,10 @@ impl Processor {
             threshold: p.threshold,
             ..Default::default()
         };
-        if let Some(apm) = &mut self.apm {
+        if p.on && p.mic && p.ai {
             let now = Instant::now();
-            apm.run(&mut signal, reference, playback_ms)?;
-            result.times.web = ms(now);
+            self.high_pass.apply(&mut signal);
+            result.times.high_pass = ms(now);
         }
         if let Some(bank) = &mut self.bank {
             let now = Instant::now();
@@ -363,15 +386,15 @@ mod tests {
     fn dry_alignment_and_exact_runs_over_fifteen_seconds() {
         let a = Assets::new(package());
         for quality in [false, true] {
-            let mut f = Filter::open(&a, quality).unwrap();
-            let delay = if quality { DELAY } else { 960 };
+            let mut f = Filter::new(&a, quality).unwrap();
+            let delay = delay(quality);
             let mut impulse = (0, 0f32);
             for t in 0..16 {
                 let mut block = [0.; 480];
                 if t == 0 {
                     block[0] = 0.9
                 }
-                f.run(&mut block, 1.).unwrap();
+                f.process(&mut block, 1.).unwrap();
                 for (i, x) in block.iter().enumerate() {
                     if x.abs() > impulse.1 {
                         impulse = (480 * t + i, x.abs())
@@ -383,14 +406,14 @@ mod tests {
             for t in 0..1500 {
                 let waveform = |i: usize| (i % 191) as f32 / 200.;
                 let mut block = std::array::from_fn(|i| waveform(480 * t + i));
-                f.run(&mut block, 0.).unwrap();
+                f.process(&mut block, 0.).unwrap();
                 for (i, &x) in block.iter().enumerate() {
                     if 480 * t + i >= delay {
                         assert_eq!(x, waveform(t * 480 + i - delay))
                     }
                 }
             }
-            assert_eq!(f.runs(), 1516 * 480 / if quality { 512 } else { 480 });
+            assert_eq!(f.runs(), 1516);
         }
     }
     #[test]
@@ -414,8 +437,6 @@ mod tests {
             "Effects/webrtc-apm.dll",
             "Runtime/onnxruntime.dll",
             "Runtime/onnxruntime_providers_shared.dll",
-            "Models/initial_states.npz",
-            "Models/meta.json",
         ] {
             fs::copy(input.join(f), root.join(f)).unwrap();
         }
@@ -433,7 +454,7 @@ mod tests {
             let mut v: Block = std::array::from_fn(|i| {
                 0.20 * ((i / 2) as f32 * std::f32::consts::TAU / 120.).sin()
             });
-            let r = p.process(fx, &mut v, &[0.; 960], 15).unwrap();
+            let r = p.process(fx, &mut v).unwrap();
             assert!(v.iter().all(|x| x.is_finite()));
             (r, (v.iter().map(|x| x * x).sum::<f32>() / 960.).sqrt())
         };
@@ -453,8 +474,8 @@ mod tests {
         cfg.quality = false;
         tick(&mut proc, &cfg);
         assert!(proc.warning().is_none());
-        let target = root.join("Models/denoiser_model.onnx");
-        fs::copy(input.join("Models/denoiser_model.onnx"), target).unwrap();
+        let target = root.join("Models/DeepFilterNet3.onnx");
+        fs::copy(input.join("Models/DeepFilterNet3.onnx"), target).unwrap();
         for i in 0..19 {
             cfg.quality = i % 2 == 0;
             tick(&mut proc, &cfg);
@@ -494,10 +515,10 @@ mod tests {
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join("Effects")).unwrap();
         let assets = Assets::new(root.clone());
-        assert!(Filter::open(&assets, false).is_err());
+        assert!(Filter::new(&assets, false).is_err());
         fs::write(root.join("Effects/rnnoise.dll"), b"MZ\0\0").unwrap();
-        assert!(Filter::open(&assets, false).is_err());
-        assert!(Filter::open(&assets, true).is_err());
+        assert!(Filter::new(&assets, false).is_err());
+        assert!(Filter::new(&assets, true).is_err());
         assert_eq!(assets.loaded(), [false; 3]);
         fs::remove_dir_all(root).unwrap();
     }

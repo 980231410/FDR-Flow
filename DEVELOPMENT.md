@@ -57,11 +57,17 @@ PowerShell 7 包装脚本提供相同的构建入口。`-OutputDir` 接受程序
 | `rust-engine/win` | Core Audio 会话和设备、WASAPI 采集及镜像、驱动检测、宿主连接、单实例、托盘和开机项 |
 | `rust-engine/app` | 主程序、桌面消息循环、控制线程、异步设备切换、诊断与日志 |
 | `rust-engine/mix` | 48 kHz 音频时钟、480 帧处理块、固定矩阵、两路独立麦克风工作线程、延迟与电平 |
-| `rust-engine/voice` | 高通、AEC、RNNoise、DeepFilterNet3、EQ、噪声门与模型切换 |
+| `rust-engine/voice` | 独立 AEC3、后置高通、RNNoise Little、DeepFilterNet3、EQ、噪声门与模型切换 |
 | `native/device-host`、`native/flow-rt` | 独立 USB/IP 宿主、共享 PCM、队列恢复、WASAPI 监听。参见[实时传输说明](native/flow-rt/README.md) |
 | `rust-engine/setup`、`rust-engine/xtask` | 更新退出握手、旧文件清理、构建、资源、清单及隔离 UI 验证 |
 | `rust-engine/probe`、`tools/stress` | Rust 数值信号和负载探针，另有 PowerShell 与 Python 实机测试工具 |
-| `assets/audio` | 应用与游戏数据、RNNoise 原生库、模型和初始状态。参见[音效组件清单](licenses/Voice-sources.md) |
+| `assets/audio` | 应用与游戏数据、两档流式模型。参见[音效组件清单](licenses/Voice-sources.md) |
+
+## 麦克风处理
+
+性能档使用 RNNoise Little，质量档使用标准 DeepFilterNet3。随库的模型已转换为 480 点流式接口，正常编译不需要 Python。重新导出时使用 [上游固定版本](https://github.com/Rikorose/DeepFilterNet/tree/7b14b895fe7fc42cab72b4a4c1e49c982bd6404b/models) 的 DeepFilterNet3_onnx.tar.gz 归档，执行 `python tools/voice/export_streaming.py <归档目录>`。导出工具会对照原图验证逐帧结果。更换权重需同时更新加载器与打包校验值。
+
+每个麦克风在采集线程独立读取指定播放端点的 WASAPI 回环并运行 AEC3，再送入降噪工作线程。仅对参考信号做粗对齐，不把模型延迟叠加到 AEC3。
 
 ## 运行边界
 

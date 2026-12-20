@@ -1,4 +1,5 @@
 //! Asynchronous device opening. Only complete graph snapshots reach the mix thread.
+use crate::echo::{EchoStats, EndpointEcho};
 use anyhow::{anyhow, Result};
 use crossbeam_channel::{bounded, Receiver, TryRecvError};
 use flow_contracts::{Device, PortStatus, Profile, MIXES};
@@ -15,10 +16,11 @@ use std::{path::Path, sync::Arc, thread};
 struct Request {
     id: String,
     mode: i32,
+    echo: Option<String>,
 }
 enum Open {
     Monitor(Playback),
-    Capture(Capture),
+    Capture(Capture, EchoStats),
     Mirror(Mirror),
 }
 enum Live {
@@ -80,13 +82,14 @@ impl Port {
                 patch.output = Swap::Set(Some(p));
                 Live::Monitor(info)
             }
-            Open::Capture(c) => {
-                let lane = Microphone::new(
+            Open::Capture(c, timing) => {
+                let mut lane = Microphone::new(
                     c.reader,
                     c.format.requested,
                     c.format.channels == 1,
                     assets.clone(),
                 )?;
+                lane.bind_echo_time(timing.cost_us);
                 let info = lane.observer();
                 patch.inputs[index - 1] = Swap::Set(Some(Box::new(lane)));
                 Live::Capture(c.worker, info)
@@ -173,10 +176,25 @@ impl Port {
                         )
                         .map(Open::Monitor)
                         .map_err(|hr| anyhow!("原生监听错误 0x{hr:08X}")),
-                        1 | 2 => warm
-                            .prewarm(&initial)
-                            .and_then(|_| Capture::open(r.id, r.mode.unsigned_abs(), r.mode < 0))
-                            .map(Open::Capture),
+                        1 | 2 => warm.prewarm(&initial).and_then(|_| {
+                            let stats = EchoStats::default();
+                            let observers = stats.clone();
+                            let c = Capture::open_processed(
+                                r.id,
+                                r.mode.unsigned_abs(),
+                                r.mode < 0,
+                                move || {
+                                    if let Some(id) = r.echo {
+                                        let echo = EndpointEcho::open(&id, &warm, observers)
+                                            .map_err(|e| anyhow!("无法采集所选外放设备 · {e:#}"))?;
+                                        Ok(Some(Box::new(echo)))
+                                    } else {
+                                        Ok(None)
+                                    }
+                                },
+                            )?;
+                            Ok(Open::Capture(c, stats))
+                        }),
                         _ => Mirror::open(r.id).map(Open::Mirror),
                     };
                     let _ = tx.send(v);
@@ -278,6 +296,7 @@ impl Ports {
                 wanted[0] = Some(Request {
                     id: d.id.clone(),
                     mode: p.buffers.playback_mode(),
+                    echo: None,
                 })
             } else {
                 self.errors.push("监听设备已断开".into())
@@ -298,7 +317,15 @@ impl Ports {
                     self.errors.push("两路麦克风不能选择同一设备".into());
                     continue;
                 }
+                let echo = p.echo_output(i, devices).map(|d| d.id.clone());
+                if s.fx && s.echo && echo.is_none() {
+                    self.errors.push(format!(
+                        "{} · 回声消除暂停，所选外放设备已断开",
+                        s.device_name
+                    ));
+                }
                 wanted[i - 5] = Some(Request {
+                    echo,
                     id: s.device.clone(),
                     mode: p.buffers.capture.mode(10),
                 });
@@ -309,6 +336,7 @@ impl Ports {
                 wanted[i - 3] = Some(Request {
                     id: ports[i].id.clone(),
                     mode: 30,
+                    echo: None,
                 })
             }
         }

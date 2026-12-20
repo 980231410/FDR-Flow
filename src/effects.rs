@@ -1,5 +1,5 @@
 //! Channel effects and EQ editing. All values are stored in the engine's state format.
-use crate::{AppWindow, EffectsData, FxBand, FxTab};
+use crate::{AppWindow, EffectsData, FxBand, FxTab, SettingsItem};
 use serde_json::{Value, json};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::f64::consts::TAU;
@@ -162,7 +162,7 @@ fn refresh<T: 'static + Clone + PartialEq>(
     }
 }
 
-pub fn sync(ui: &AppWindow, state: &Value, selected: &str) {
+pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, selected: &str) {
     let fx = ui.global::<EffectsData>();
     let tabs = state["speakers"]
         .as_array()
@@ -186,6 +186,16 @@ pub fn sync(ui: &AppWindow, state: &Value, selected: &str) {
     fx.set_mode((if s["denoiseMode"] == "quality" { "quality" } else { "performance" }).into());
     fx.set_ai_on(mic(s) && s["ai"] == true);
     fx.set_echo_on(mic(s) && s["echo"] == true);
+    if mic(s) {
+        let item = |id: &str, title: &str| SettingsItem { id:id.into(), title:title.into(), ..Default::default() };
+        let mut outputs = vec![item("", "跟随混音监听设备"), item("default", "跟随 Windows 默认输出")];
+        for d in crate::mixer::list(&scan["devices"]).iter().filter(|d|d["input"]==false && d["virtual"]!=true) {
+            outputs.push(item(crate::mixer::s(&d["id"]),crate::mixer::s(&d["name"])));
+        }
+        let id=crate::mixer::s(&s["echoDevice"]);
+        fx.set_echo_current(outputs.iter().find(|v|v.id==id).cloned().unwrap_or_else(||item(id,"外放设备已断开")));
+        refresh(fx.get_echo_outputs(), outputs, |v| fx.set_echo_outputs(v));
+    }
     fx.set_gate_on(mic(s) && s["gate"] == true);
     fx.set_auto_on(s["auto"] == true);
     fx.set_strength(

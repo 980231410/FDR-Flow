@@ -45,8 +45,7 @@ pub fn self_check(root: &Path, dir: &Path) -> Result<()> {
             }
             if i >= 6 {
                 let fx = Fx::from(profile.speakers[i].as_ref());
-                let r =
-                    workers[i - 6].process(&fx, &mut mixer.rows[i], &mixer.last_playback, 10)?;
+                let r = workers[i - 6].process(&fx, &mut mixer.rows[i])?;
                 mixer.input(
                     i,
                     Source {
@@ -66,7 +65,7 @@ pub fn self_check(root: &Path, dir: &Path) -> Result<()> {
             && mixer.outputs[0].iter().any(|x| x.abs() > 0.0001),
         "音频自检失败"
     );
-    let summary = json!({"frontend":"Slint","engine":"Rust","windowsEndpoints":devices,"modelBytes":root.join("Models/denoiser_model.onnx").metadata()?.len(),"sampleRate":48000,"channels":INPUTS.len(),"frames":100,"elapsedMilliseconds":start.elapsed().as_millis(),"status":"ok"});
+    let summary = json!({"frontend":"Slint","engine":"Rust","windowsEndpoints":devices,"modelBytes":root.join("Models/DeepFilterNet3.onnx").metadata()?.len()+root.join("Effects/rnnoise.dll").metadata()?.len(),"sampleRate":48000,"channels":INPUTS.len(),"frames":100,"elapsedMilliseconds":start.elapsed().as_millis(),"status":"ok"});
     let data = serde_json::to_vec(&summary)?;
     flow_control::store::atomic_file(&dir.join("diagnostics.json"), &data)?;
     Ok(())

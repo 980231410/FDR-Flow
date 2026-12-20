@@ -28,4 +28,4 @@
 | 296–349 | 电平、矩阵、镜像、EQ、门限 | `mix/tests/matrix.rs`、`voice/tests/eq.rs`、双麦及 UI 独立验证 |
 | 350–388 | 降噪档、时延、异常切换、回声参考 | `voice/tests/reference.rs`、`voice/src/processor.rs` 和带生产资源的回归 |
 
-`voice-digests.txt` 来自相同的 1.1.1 原生音效文件和旧版处理链。`matches_reference_chain` 为每组生成 128 个双声道块，对整段浮点字节计算摘要，比较 16 组输出。摘要一致只说明这些确定性输入的结果一致。
+`voice-digests.txt` 来自相同的 1.1.1 原生音效文件和旧版处理链。1.2.0 曾以每组 128 个双声道块比较 16 组摘要。1.2.1 改用两份官方模型，历史摘要仅用于复现 1.2.0。新模型的流式对照见 `tools/voice/export_streaming.py`，声道分离和延迟检查见 `voice/tests/reference.rs`。

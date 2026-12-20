@@ -20,13 +20,11 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 const WINDOW: usize = 6;
 struct Frame {
     audio: Block,
-    reference: Block,
     fx: Fx,
     deadline: Instant,
     sequence: u64,
     route: u64,
     epoch: u64,
-    delay: i32,
     source: Source,
     started: Instant,
 }
@@ -34,13 +32,11 @@ impl Frame {
     fn blank() -> Box<Self> {
         Box::new(Self {
             audio: [0.; SAMPLES],
-            reference: [0.; SAMPLES],
             fx: Fx::default(),
             deadline: Instant::now(),
             sequence: 0,
             route: 0,
             epoch: 0,
-            delay: 0,
             source: Source::default(),
             started: Instant::now(),
         })
@@ -95,6 +91,7 @@ impl WorkerInfo {
 pub struct Microphone {
     reader: PcmReader,
     capture_ms: u32,
+    echo_us: Option<Arc<AtomicU64>>,
     send: Option<Sender<Box<Frame>>>,
     receive: Receiver<Box<Frame>>,
     free: [Option<Box<Frame>>; WINDOW],
@@ -170,9 +167,7 @@ impl Microphone {
                             {
                                 return Ok(None);
                             }
-                            processor
-                                .process(&frame.fx, &mut frame.audio, &frame.reference, frame.delay)
-                                .map(Some)
+                            processor.process(&frame.fx, &mut frame.audio).map(Some)
                         });
                         match result {
                             Ok(Some(processed)) => {
@@ -219,6 +214,7 @@ impl Microphone {
         let mut lane = Self {
             reader,
             capture_ms: ms,
+            echo_us: None,
             send: Some(send),
             receive,
             free: std::array::from_fn(|_| Some(Frame::blank())),
@@ -233,6 +229,14 @@ impl Microphone {
         };
         lane.invalidate();
         Ok(lane)
+    }
+    pub fn bind_echo_time(&mut self, elapsed: Arc<AtomicU64>) {
+        self.echo_us = Some(elapsed)
+    }
+    fn echo_ms(&self) -> f64 {
+        self.echo_us
+            .as_ref()
+            .map_or(0., |v| v.load(Relaxed) as f64 / 1000.)
     }
     pub fn observer(&self) -> WorkerInfo {
         self.info.clone()
@@ -283,7 +287,7 @@ impl InputPort for Microphone {
         self.reader.clear()
     }
     fn prepare(&mut self, r: &VoiceRequest<'_>) {
-        let depth = if r.fx.echo { 0 } else { r.depth.min(3) };
+        let depth = r.depth.min(3);
         if self.first == 0 || self.route != r.route || self.depth != depth {
             self.invalidate();
             self.first = r.sequence + depth as u64;
@@ -301,8 +305,6 @@ impl InputPort for Microphone {
         frame.fx = *r.fx;
         frame.deadline = r.deadline + Duration::from_millis(depth as u64 * 10);
         frame.sequence = r.sequence + depth as u64;
-        frame.delay = r.playback_ms;
-        frame.reference.copy_from_slice(r.reference);
         let transfer = self
             .reader
             .pull(&mut frame.audio, r.mode, unsafe { GetTickCount64() });
@@ -335,6 +337,10 @@ impl InputPort for Microphone {
         if !params.worker() {
             let t = self.reader.pull(block, mode, now);
             return Source {
+                effects: flow_voice::EffectTimes {
+                    web: self.echo_ms(),
+                    ..Default::default()
+                },
                 transfer: t,
                 port: self.reader.info(mode),
                 capture: self.capture_ms,
@@ -347,7 +353,8 @@ impl InputPort for Microphone {
                 if !f.source.late && !f.source.fault {
                     block.copy_from_slice(&f.audio)
                 }
-                let source = f.source;
+                let mut source = f.source;
+                source.effects.web = self.echo_ms();
                 self.put(f);
                 return source;
             }
@@ -389,10 +396,9 @@ mod tests {
         let fx = Fx {
             mic: true,
             on: true,
-            echo: true,
+            ai: true,
             ..Default::default()
         };
-        let reference = [0.1; SAMPLES];
         let mut output = [1.; SAMPLES];
         tx.write(&[0.3; 2880]);
         let begin = Instant::now();
@@ -401,10 +407,8 @@ mod tests {
             route: 1,
             deadline: begin + Duration::from_millis(50),
             fx: &fx,
-            reference: &reference,
-            playback_ms: 5,
             mode: -10,
-            depth: 1,
+            depth: 0,
             lead: 5,
         });
         let result = m.pull(&mut output, 1, 1, &fx, -10, 0);

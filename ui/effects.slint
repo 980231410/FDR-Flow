@@ -1,4 +1,5 @@
 import { DragArea } from "mixer.slint";
+import { Selector, SettingsItem } from "settings.slint";
 // The engine owns filter state. This page holds only transient pointer and editing state.
 export struct FxTab { id: string, title: string, tint: color, icon: string }
 export struct FxBand { px: float, py: float, freq: string, gain: string, q: string }
@@ -20,6 +21,8 @@ export global EffectsData {
     in-out property <bool> ai-on;
     in-out property <bool> gate-on;
     in-out property <bool> echo-on;
+    in-out property <SettingsItem> echo-current;
+    in-out property <[SettingsItem]> echo-outputs;
     in-out property <bool> auto-on;
     in-out property <int> threshold: -36;
     in-out property <int> strength: 75;
@@ -186,8 +189,8 @@ component Effect inherits Card {
             hit := TouchArea {mouse-cursor:pointer; clicked => {EffectsData.change("denoiseMode",parent.mode);} }
             if hit.has-hover: Hint {
                 x: parent.width - self.width; y: -38px;
-                message: i == 0 ? "样本实测，CPU 占用约为质量档的 19%，降噪幅度无明显下降。"
-                                : "CPU 占用高于性能档，优先追求最佳降噪效果。";
+                message: i == 0 ? "RNNoise Little · 算法延迟 20 ms，CPU 占用低。"
+                                : "DeepFilterNet3 · 算法延迟 30 ms，优先抑制底噪。";
             }
         }
     }
@@ -213,9 +216,13 @@ component Effect inherits Card {
     if !root.gate && EffectsData.mic : Rectangle {
         x: root.inset; width: root.width - root.inset * 2;
         y: root.height * 0.81 - self.height/2; height: 26px;
-        Rectangle { y: -6px; height: 1px; background: #ffffff10; }
+        Rectangle { x: 0; y: round((9px - root.height * 0.155) / 1px) * 1px; width: parent.width; height: 1px; background: #ffffff10; }
         Toggle { x: 0; label: "回声消除"; small: true; field: "echo"; checked: EffectsData.echo-on; }
-        Caption { x: 117px; width: parent.width - self.x; text: "使用耳机时建议关闭"; font-size: 12px; }
+        Selector {
+            x: 117px; width: parent.width - self.x; height: 30px; y: -2px;
+            current: EffectsData.echo-current; options: EffectsData.echo-outputs;
+            command: "echoDevice";
+        }
     }
     if root.gate : Rectangle {
         x: root.inset; width: 94px; height: 26px;

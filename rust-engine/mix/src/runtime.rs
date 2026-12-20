@@ -35,8 +35,6 @@ pub struct VoiceRequest<'a> {
     pub route: u64,
     pub deadline: Instant,
     pub fx: &'a Fx,
-    pub reference: &'a Block,
-    pub playback_ms: i32,
     pub mode: i32,
     pub depth: u8,
     pub lead: u64,
@@ -181,9 +179,6 @@ impl Render {
                     || old.needed() != new.needed()
                     || old.fx.worker() != new.fx.worker()
                     || old.fx.echo != new.fx.echo
-                    || (prior.listen != g.listen
-                        || prior.playback_generation != g.playback_generation)
-                        && new.fx.echo
                 {
                     input.reset()
                 }
@@ -229,10 +224,6 @@ impl Render {
             return;
         }
         timer.until(due - Duration::from_millis(lead));
-        let playback_ms = self
-            .monitor
-            .as_ref()
-            .map_or(0, |o| ((o.stats()[7] + 47) / 48) as i32);
         for (i, src) in self.inputs.iter_mut().enumerate() {
             let r = &self.graph.rows[i + 6];
             if r.needed() && r.fx.worker() {
@@ -242,8 +233,6 @@ impl Render {
                         route: r.generation,
                         deadline: due,
                         fx: &r.fx,
-                        reference: &self.matrix.last_playback,
-                        playback_ms,
                         mode: self.graph.mic_queue,
                         depth: self.graph.worker_depth,
                         lead,

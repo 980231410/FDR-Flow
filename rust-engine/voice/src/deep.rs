@@ -1,5 +1,5 @@
-//! CPU-only ONNX Runtime 1.24 C API. Only the immutable session is shared.
-//! Tensors and histories are private to one audio channel, including during a crossfade.
+//! Streaming DeepFilterNet3, one 480-sample step per channel. See tools/voice/export_streaming.py.
+//! Analysis, ERB features and synthesis follow upstream libDF (MIT, Hendrik Schröter).
 use crate::{
     native::{load, verified, Assets},
     FRAMES,
@@ -7,106 +7,27 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use libloading::os::windows::Library;
 use ort_sys::*;
+use realfft::{num_complex::Complex32 as C, ComplexToReal, RealFftPlanner, RealToComplex};
 use std::{
-    ffi::{CStr, CString},
+    ffi::CStr,
     path::Path,
     ptr::{null, null_mut},
     sync::Arc,
 };
-const N: usize = 13;
-const HOP: usize = 512;
-const ADVANCE: usize = 32;
-pub const DELAY: usize = HOP * 4 - ADVANCE;
-const SHAPES: [&[i64]; N] = [
-    &[512],
-    &[32],
-    &[1, 96, 1],
-    &[512],
-    &[512],
-    &[1, 1, 3, 32],
-    &[1, 2, 3, 96],
-    &[1, 64, 5, 96],
-    &[5, 513, 2],
-    &[7, 513, 2],
-    &[1, 1, 256],
-    &[2, 1, 256],
-    &[2, 1, 256],
-];
-#[derive(serde::Deserialize)]
-struct Meta {
-    input_names: [String; N],
-    output_names: [String; N],
-    sample_rate: usize,
-    frame_size: usize,
-}
-fn word(v: &[u8], off: usize) -> Result<usize> {
-    let data = v.get(off..off + 2).context("NPZ 文件截断")?;
-    Ok(u16::from_le_bytes(data.try_into()?) as usize)
-}
-// The shipped NPZ consists of 12 uncompressed, little-endian NPY 1.0 records with ZIP64 lengths.
-// Reject a different archive layout rather than guessing a tensor shape. Verify the file hash first.
-fn parse_initial(data: &[u8], names: &[String; N]) -> Result<Vec<Vec<f32>>> {
-    let mut states = vec![vec![0.; HOP]];
-    let mut remaining = data;
-    for i in 1..N {
-        ensure!(
-            remaining.starts_with(b"PK\x03\x04")
-                && word(remaining, 6)? == 0
-                && word(remaining, 8)? == 0,
-            "无效的初始状态存档"
-        );
-        let len = word(remaining, 26)?;
-        let extra = word(remaining, 28)?;
-        let name = remaining.get(30..30 + len).context("NPZ 目录不完整")?;
-        ensure!(
-            name == format!("{}.npy", names[i]).as_bytes(),
-            "状态名称与模型不一致"
-        );
-        let meta = remaining
-            .get(30 + len..30 + len + extra)
-            .context("NPZ 目录不完整")?;
-        ensure!(
-            word(meta, 0)? == 1 && word(meta, 2)? == 16 && meta.len() == 20,
-            "模型存档布局不匹配"
-        );
-        let size = u64::from_le_bytes(meta[4..12].try_into()?) as usize;
-        ensure!(
-            size <= remaining.len() && meta[4..12] == meta[12..20],
-            "初始状态长度无效"
-        );
-        remaining = &remaining[30 + len + extra..];
-        let body = remaining.get(..size).context("NPZ 长度越界")?;
-        ensure!(body.starts_with(b"\x93NUMPY\x01\x00"), "NPY 版本错误");
-        let start = 10 + word(body, 8)?;
-        let header = std::str::from_utf8(body.get(10..start).context("NPY 头部截断")?)?;
-        ensure!(
-            header.contains("'<f4'") && header.contains("'fortran_order': False"),
-            "需要连续 float32 状态"
-        );
-        let count = SHAPES[i].iter().product::<i64>() as usize;
-        ensure!(body.len() - start == count * 4, "模型张量长度错误");
-        let values: Vec<_> = body[start..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect();
-        ensure!(values.iter().all(|x| x.is_finite()), "初始状态包含无效数值");
-        states.push(values);
-        remaining = &remaining[size..];
-    }
-    ensure!(remaining.starts_with(b"PK\x01\x02"), "模型存档目录异常");
-    Ok(states)
-}
+
+const FFT: usize = FRAMES * 2;
+const BINS: usize = FRAMES + 1;
+const DF: usize = 96;
+const ORDER: usize = 5;
+const BANDS: usize = 32;
+const MODEL_HASH: &str = "54c77469ed3eb76010ca21f560ed4ec9b790f2f996354cd225550077ff62f9fb";
 pub(crate) struct Model {
     api: *const OrtApi,
     env: *mut OrtEnv,
     options: *mut OrtSessionOptions,
     session: *mut OrtSession,
     memory: *mut OrtMemoryInfo,
-    inputs: Vec<CString>,
-    outputs: Vec<CString>,
-    initial: Vec<Vec<f32>>,
+    size: i64,
     _library: Library,
 }
 // ORT CPU Session::Run permits concurrent calls. All mutable buffers are kept
@@ -149,27 +70,9 @@ fn check(api: &OrtApi, status: OrtStatusPtr) -> Result<()> {
 }
 impl Model {
     pub fn open(root: &Path) -> Result<Self> {
-        let model_dir = root.join("Models");
-        let m: Meta = serde_json::from_slice(&verified(
-            &model_dir.join("meta.json"),
-            "F069011A01849629AD23FBB1D00F4417CF106D5E316E3F7FBCBA65CCE3440818",
-        )?)?;
-        ensure!(
-            m.frame_size == HOP && m.sample_rate == 48000,
-            "模型帧长或采样率错误"
-        );
-        let initial = parse_initial(
-            &verified(
-                &model_dir.join("initial_states.npz"),
-                "1165503707B8859A6B650B6BB0DC5B6C55D30C2779D87502F97A77102B5D3872",
-            )?,
-            &m.input_names,
-        )?;
-        let model = verified(
-            &model_dir.join("denoiser_model.onnx"),
-            "B758C49D6708A5B7979E3DE185705A8A4915076C862FB17B1B304D9A72B75CDC",
-        )?;
-        let _provider = verified(
+        let (name, hash, size) = ("DeepFilterNet3.onnx", MODEL_HASH, 26304);
+        let model = verified(&root.join("Models").join(name), hash)?;
+        verified(
             &root.join("Runtime/onnxruntime_providers_shared.dll"),
             "F2540B89707B47895C2A732BFD04E34A695C580D22301EF44C0F01F09B001673",
         )?;
@@ -190,17 +93,7 @@ impl Model {
                 options: null_mut(),
                 session: null_mut(),
                 memory: null_mut(),
-                initial,
-                inputs: m
-                    .input_names
-                    .into_iter()
-                    .map(CString::new)
-                    .collect::<Result<_, _>>()?,
-                outputs: m
-                    .output_names
-                    .into_iter()
-                    .map(CString::new)
-                    .collect::<Result<_, _>>()?,
+                size,
                 _library: lib,
             };
             check(
@@ -234,90 +127,95 @@ impl Model {
             )?;
             let mut count = 0;
             check(api, (api.SessionGetInputCount)(this.session, &mut count))?;
-            ensure!(count == N, "模型输入数错误");
+            ensure!(count == 3, "模型输入数错误");
             check(api, (api.SessionGetOutputCount)(this.session, &mut count))?;
-            ensure!(count == N, "模型输出数错误");
+            ensure!(count == 4, "模型输出数错误");
             Ok(this)
         }
     }
 }
-struct Tensors {
+
+struct Tensor {
     model: Arc<Model>,
-    handles: [*mut OrtValue; N],
-    data: Vec<Vec<f32>>,
+    handle: *mut OrtValue,
+    data: Box<[f32]>,
 }
-impl Drop for Tensors {
+// Each channel owns its buffers exclusively. They never move or resize while bound.
+unsafe impl Send for Tensor {}
+impl Drop for Tensor {
     fn drop(&mut self) {
-        unsafe {
-            for h in self.handles {
-                if !h.is_null() {
-                    ((*self.model.api).ReleaseValue)(h)
-                }
-            }
+        if !self.handle.is_null() {
+            unsafe { ((*self.model.api).ReleaseValue)(self.handle) }
         }
     }
 }
-impl Tensors {
-    fn new(model: Arc<Model>, source: bool) -> Result<Self> {
-        let mut data = model.initial.clone();
-        if !source {
-            for state in &mut data {
-                state.fill(0.)
-            }
-        }
-        let mut t = Self {
-            model,
-            data,
-            handles: [null_mut(); N],
-        };
+impl Tensor {
+    fn new(model: &Arc<Model>, shape: &[i64]) -> Result<Self> {
+        let mut data = vec![0.; shape.iter().product::<i64>() as usize].into_boxed_slice();
+        let mut handle = null_mut();
         unsafe {
-            let api = &*t.model.api;
-            for (i, shape) in SHAPES.iter().enumerate() {
-                let b = &mut t.data[i];
-                check(
-                    api,
-                    (api.CreateTensorWithDataAsOrtValue)(
-                        t.model.memory,
-                        b.as_mut_ptr().cast(),
-                        b.len() * 4,
-                        shape.as_ptr(),
-                        shape.len(),
-                        ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
-                        &mut t.handles[i],
-                    ),
-                )?;
-            }
+            let api = &*model.api;
+            check(
+                api,
+                (api.CreateTensorWithDataAsOrtValue)(
+                    model.memory,
+                    data.as_mut_ptr().cast(),
+                    data.len() * 4,
+                    shape.as_ptr(),
+                    shape.len(),
+                    ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,
+                    &mut handle,
+                ),
+            )?;
         }
-        Ok(t)
-    }
-}
-pub(crate) struct Deep {
-    src: Tensors,
-    dst: Tensors,
-    history: [f32; DELAY],
-    cursor: usize,
-    pos: usize,
-    runs: u64,
-}
-// Moving a filter transfers exclusive ownership. Tensor backing vectors are
-// heap allocated and never resized; the handles outlive all Run calls.
-unsafe impl Send for Deep {}
-impl Deep {
-    pub fn new(assets: &Assets) -> Result<Self> {
-        let model = assets.model()?;
         Ok(Self {
-            src: Tensors::new(model.clone(), true)?,
-            dst: Tensors::new(model, false)?,
-            history: [0.; DELAY],
-            cursor: 0,
-            pos: 0,
-            runs: 0,
+            model: model.clone(),
+            handle,
+            data,
         })
     }
-    fn infer(&mut self) -> Result<()> {
-        let m = &self.src.model;
-        let inputs: [_; N] = std::array::from_fn(|i| m.inputs[i].as_ptr());
-        let outputs: [_; N] = std::array::from_fn(|i| m.outputs[i].as_ptr());
+}
+struct Network {
+    erb: Tensor,
+    spec: Tensor,
+    state: Tensor,
+    gain: Tensor,
+    taps: Tensor,
+    snr: Tensor,
+    next: Tensor,
+}
+impl Network {
+    fn new(m: &Arc<Model>) -> Result<Self> {
+        Ok(Self {
+            erb: Tensor::new(m, &[1, 1, 1, 32])?,
+            spec: Tensor::new(m, &[1, 2, 1, 96])?,
+            state: Tensor::new(m, &[m.size])?,
+            gain: Tensor::new(m, &[1, 1, 1, 32])?,
+            taps: Tensor::new(m, &[1, 1, 96, 10])?,
+            snr: Tensor::new(m, &[1, 1, 1])?,
+            next: Tensor::new(m, &[m.size])?,
+        })
+    }
+    fn step(&mut self) -> Result<()> {
+        let m = &self.erb.model;
+        let names = [
+            c"feat_erb".as_ptr(),
+            c"feat_spec".as_ptr(),
+            c"state".as_ptr(),
+        ];
+        let out = [
+            c"m".as_ptr(),
+            c"coefs".as_ptr(),
+            c"lsnr".as_ptr(),
+            c"next_state".as_ptr(),
+        ];
+        let inputs = [self.erb.handle, self.spec.handle, self.state.handle];
+        let mut outputs = [
+            self.gain.handle,
+            self.taps.handle,
+            self.snr.handle,
+            self.next.handle,
+        ];
         unsafe {
             let api = &*m.api;
             check(
@@ -325,63 +223,185 @@ impl Deep {
                 (api.Run)(
                     m.session,
                     null(),
-                    inputs.as_ptr(),
-                    self.src.handles.as_ptr().cast(),
-                    N,
-                    outputs.as_ptr(),
-                    N,
-                    self.dst.handles.as_mut_ptr(),
+                    names.as_ptr(),
+                    inputs.as_ptr().cast(),
+                    3,
+                    out.as_ptr(),
+                    4,
+                    outputs.as_mut_ptr(),
                 ),
             )?;
         }
-        for i in 1..N {
-            std::mem::swap(&mut self.src.handles[i], &mut self.dst.handles[i]);
-        }
-        self.runs += 1;
+        std::mem::swap(&mut self.state, &mut self.next);
         Ok(())
+    }
+}
+
+struct Spectra {
+    analysis: Arc<dyn RealToComplex<f32>>,
+    synthesis: Arc<dyn ComplexToReal<f32>>,
+    scratch: Vec<C>,
+    window: [f32; FFT],
+    samples: [f32; FFT],
+    overlap: [f32; FRAMES],
+    // High frequency gains use the aligned frame. The low bins use all five spectra.
+    history: Box<[[C; BINS]; ORDER]>,
+    bins: [usize; BANDS],
+    means: [f32; BANDS],
+    norms: [f32; DF],
+    index: usize,
+}
+impl Spectra {
+    fn new() -> Self {
+        let mut fft = RealFftPlanner::<f32>::new();
+        let analysis = fft.plan_fft_forward(FFT);
+        let synthesis = fft.plan_fft_inverse(FFT);
+        let count = analysis.get_scratch_len().max(synthesis.get_scratch_len());
+        let pi = std::f64::consts::PI;
+        let window = std::array::from_fn(|i| {
+            let s = (pi * (i as f64 + 0.5) / FFT as f64).sin();
+            (pi * 0.5 * s * s).sin() as f32
+        });
+        let mut start = 0;
+        let bins = std::array::from_fn(|i| {
+            let upper = (1.0 + 24000.0_f64 / (24.7 * 9.265)).powf((i + 1) as f64 / BANDS as f64);
+            let stop = if i == BANDS - 1 {
+                BINS
+            } else {
+                (((upper - 1.) * 24.7 * 9.265 / 50.).round() as usize).max(start + 2)
+            };
+            let width = stop - start;
+            start = stop;
+            width
+        });
+        Self {
+            analysis,
+            synthesis,
+            window,
+            bins,
+            index: 0,
+            scratch: vec![C::default(); count],
+            samples: [0.; FFT],
+            overlap: [0.; FRAMES],
+            history: Box::new([[C::new(0., 0.); BINS]; ORDER]),
+            means: std::array::from_fn(|i| -60. - 30. * i as f32 / 31.),
+            norms: std::array::from_fn(|i| 0.001 - 0.0009 * i as f32 / 95.),
+        }
+    }
+    fn analyze(
+        &mut self,
+        net: &mut Network,
+        previous: &[f32; FRAMES],
+        now: &[f32; FRAMES],
+    ) -> Result<()> {
+        for i in 0..FRAMES {
+            self.samples[i] = previous[i] * self.window[i];
+            self.samples[i + FRAMES] = now[i] * self.window[i + FRAMES];
+        }
+        let x = &mut self.history[self.index];
+        self.analysis
+            .process_with_scratch(&mut self.samples, x, &mut self.scratch)?;
+        for bin in x.iter_mut() {
+            *bin *= 1. / FFT as f32;
+        }
+        let mut offset = 0;
+        for (b, &width) in self.bins.iter().enumerate() {
+            let power = x[offset..offset + width]
+                .iter()
+                .map(|v| v.norm_sqr())
+                .sum::<f32>()
+                / width as f32;
+            let db = 10. * (power + 1e-10).log10();
+            let avg = &mut self.means[b];
+            *avg += 0.01 * (db - *avg);
+            net.erb.data[b] = (db - *avg) / 40.;
+            offset += width;
+        }
+        for (i, z) in x[..DF].iter().enumerate() {
+            self.norms[i] += 0.01 * (z.norm() - self.norms[i]);
+            let scale = self.norms[i].max(1e-16).sqrt().recip();
+            net.spec.data[i] = z.re * scale;
+            net.spec.data[DF + i] = z.im * scale;
+        }
+        self.index = (self.index + 1) % ORDER;
+        Ok(())
+    }
+    fn synthesize(&mut self, net: &Network, lead: usize, out: &mut [f32; FRAMES]) -> Result<()> {
+        let mut enhanced = self.history[(self.index + ORDER - 1 - lead) % ORDER];
+        let mut offset = 0;
+        for (b, &width) in self.bins.iter().enumerate() {
+            for z in &mut enhanced[offset..offset + width] {
+                *z *= net.gain.data[b]
+            }
+            offset += width;
+        }
+        for (i, y) in enhanced[..DF].iter_mut().enumerate() {
+            *y = C::default();
+            for j in 0..ORDER {
+                let p = 2 * (i * ORDER + j);
+                *y += self.history[(self.index + j) % ORDER][i]
+                    * C::new(net.taps.data[p], net.taps.data[p + 1]);
+            }
+        }
+        enhanced[0].im = 0.;
+        enhanced[BINS - 1].im = 0.;
+        self.synthesis
+            .process_with_scratch(&mut enhanced, &mut self.samples, &mut self.scratch)?;
+        for (i, y) in out.iter_mut().enumerate() {
+            *y = self.overlap[i] + self.samples[i] * self.window[i];
+            self.overlap[i] = self.samples[i + FRAMES] * self.window[i + FRAMES];
+        }
+        Ok(())
+    }
+}
+pub(crate) struct Deep {
+    net: Network,
+    stft: Spectra,
+    dry: [[f32; FRAMES]; 3],
+    runs: u64,
+}
+impl Deep {
+    pub fn new(assets: &Assets) -> Result<Self> {
+        let m = assets.model()?;
+        Ok(Self {
+            net: Network::new(&m)?,
+            stft: Spectra::new(),
+            dry: [[0.; FRAMES]; 3],
+            runs: 0,
+        })
+    }
+    /// Duplicated mono endpoints use one network until the first distinct sample.
+    /// Fork all recurrent and filter history once, without sharing future state.
+    pub fn follow(&mut self, src: &Self) {
+        self.net.state.data.copy_from_slice(&src.net.state.data);
+        self.stft.overlap = src.stft.overlap;
+        self.stft.history.copy_from_slice(&*src.stft.history);
+        self.stft.means = src.stft.means;
+        self.stft.norms = src.stft.norms;
+        self.stft.index = src.stft.index;
+        self.dry = src.dry;
+        self.runs = src.runs;
     }
     pub fn runs(&self) -> u64 {
         self.runs
     }
-    pub fn process(&mut self, data: &mut [f32; FRAMES], strength: f32) -> Result<()> {
-        let n = (HOP - self.pos).min(FRAMES);
-        self.src.data[0][self.pos..self.pos + n].copy_from_slice(&data[..n]);
-        let first = if n + self.pos == HOP { n - ADVANCE } else { n };
-        self.blend(&mut data[..first], self.pos + ADVANCE, strength);
-        self.pos += n;
-        if self.pos < HOP {
-            return Ok(());
+    pub fn process(&mut self, block: &mut [f32; FRAMES], strength: f32) -> Result<()> {
+        let lead = 2;
+        let index = self.runs as usize % 3;
+        self.stft
+            .analyze(&mut self.net, &self.dry[(index + 2) % 3], block)?;
+        self.net.step()?;
+        let mut wet = [0.; FRAMES];
+        self.stft.synthesize(&self.net, lead, &mut wet)?;
+        let dry = (index + 2 - lead) % 3;
+        for i in 0..FRAMES {
+            let x = block[i];
+            let aligned = self.dry[dry][i];
+            let y = aligned + strength * (wet[i] - aligned);
+            self.dry[index][i] = x;
+            block[i] = y;
         }
-        self.infer()?;
-        self.src.data[0][..FRAMES - n].copy_from_slice(&data[n..]);
-        self.pos = FRAMES - n;
-        self.blend(&mut data[first..], 0, strength);
+        self.runs += 1;
         Ok(())
-    }
-    fn blend(&mut self, block: &mut [f32], offset: usize, strength: f32) {
-        let wet = &self.dst.data[0];
-        for (i, v) in block.iter_mut().enumerate() {
-            let dry = self.history[self.cursor];
-            self.history[self.cursor] = *v;
-            *v = wet[offset + i] * strength + dry * (1. - strength);
-            self.cursor = (self.cursor + 1) % DELAY;
-        }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn parse_npz_is_bounded() {
-        let data = include_bytes!("../../../assets/audio/Model/initial_states.npz");
-        let meta: Meta =
-            serde_json::from_slice(include_bytes!("../../../assets/audio/Model/meta.json"))
-                .unwrap();
-        let state = parse_initial(data, &meta.input_names).unwrap();
-        assert_eq!(state.len(), 13);
-        assert_eq!(state.iter().map(Vec::len).sum::<usize>(), 46648);
-        for end in [0, 6, 32, 256, data.len() / 2] {
-            assert!(parse_initial(&data[..end], &meta.input_names).is_err())
-        }
     }
 }

@@ -60,7 +60,7 @@ impl Session {
         }
         match ui.get_page().as_str() {
             "effects" => {
-                effects::sync(ui, &self.state, &self.selected);
+                effects::sync(ui, &self.state, &self.scan, &self.selected);
             }
             "settings" => {
                 settings::sync(ui, &self.state, &self.scan, &self.section);
@@ -241,6 +241,7 @@ impl Session {
                         "mix" => {
                             part != "ports" && ui.global::<MixerData>().get_dragging().is_empty()
                         }
+                        "effects" => part == "devices",
                         "settings" => match self.section.as_str() {
                             "devices" => matches!(part,"devices"|"ports"),
                             "priority" => part == "devices",
@@ -612,6 +613,18 @@ fn bind(ui: &AppWindow, session: &Shared) {
         let mut lock = shared.borrow_mut();
         let data = &mut *lock;
         match key.as_str() {
+            "echoDevice" => {
+                let Some(i)=effects::selected_index(&data.state,&data.selected) else {return};
+                let id=s(&data.state["speakers"][i]["id"]).to_owned();
+                if !id.starts_with("mic") {return}
+                let valid=matches!(value.as_str(),""|"default") || list(&data.scan["devices"]).iter()
+                    .any(|d|d["input"]==false && d["virtual"]!=true && d["id"]==value.as_str());
+                if !valid {return}
+                data.state["speakers"][i]["echoDevice"]=json!(value.as_str());
+                data.edit(&id,"","echoDevice",json!(value.as_str()));
+                data.schedule(&ui,&shared);
+                data.refresh(&ui);
+            }
             "section" => data.go(&ui, "settings", &value),
             "back" => {
                 if data.previous == "devices" {

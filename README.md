@@ -2,7 +2,7 @@
 <h1 align="center">FDR Flow</h1>
 <p align="center"><strong>Windows 实时音频路由与混音工具</strong></p>
 <p align="center">
-  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版 · 1.2.0</strong></a>　·　
+  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版 · 1.2.1</strong></a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　<a href="https://github.com/980231410/FDR-Flow/issues">反馈问题</a>　·　
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
@@ -12,7 +12,7 @@
   <a href="docs/images/voice.png"><img src="docs/images/voice.png" width="49%" alt="FDR Flow 音效面板"></a>
 </p>
 
-**1.2.0** 的混音核心已迁移到 Rust，安装包比 1.1.1 缩小约 41%。可直接覆盖升级，保留原有通道、应用分配和音效预设。[查看本次更新](https://github.com/980231410/FDR-Flow/releases/tag/v1.2.0)
+**1.2.1** 支持为每支麦克风选择回声消除的外放设备，改善蓝牙回声消除，并将质量档降噪的算法延迟降至 30 ms。[查看更新日志](https://github.com/980231410/FDR-Flow/releases/tag/v1.2.1)
 
 ## 功能
 
@@ -23,15 +23,15 @@
 | **混音矩阵** | 8 × 5 独立路由、逐路静音、总音量与左右声道调节、实时电平 |
 | **输出与监听** | 物理设备直出、原生 WASAPI 监听、混音监听切换、Smart Switch 设备优先级与自动切换 |
 | **均衡器** | 10 段 EQ、曲线拖动、频率 / 增益 / Q 值精调、8 个预设收藏位 |
-| **麦克风处理** | 独立镜像开关、物理麦克风切换、AI 降噪（RNNoise / DeepFilterNet3）、降噪强度调节、回声消除、噪声门（自动 / 手动阈值） |
+| **麦克风处理** | 独立镜像开关、物理麦克风切换、AI 降噪（RNNoise Little / DeepFilterNet3）、降噪强度调节、AEC3 回声消除与外放设备选择、噪声门（自动 / 手动阈值） |
 | **延迟与缓冲** | 分通道延迟估算、分段耗时、自适应缓冲与手动设置、低延迟 / 平衡 / 稳定优先三种策略 |
 | **系统集成** | Windows 默认输入输出设置、退出时恢复应用路由、Rust 原生快速启动宿主、托盘运行、开机自启动 |
 
 ## 安装与升级
 
-支持 Windows x64。安装程序会检测并按需安装 USB/IP 驱动。首次连接时，Windows 需要一些时间识别 13 个虚拟设备。升级会短暂中断混音，建议先暂停直播或录音。
+支持 Windows x64。安装包已内置 USB/IP 离线安装程序和两档降噪模型，缺少驱动时会按需安装。首次连接时，Windows 需要一些时间识别 13 个虚拟设备。升级会短暂中断混音，建议先暂停直播或录音。
 
-[使用说明](docs/使用说明.md) · [Rust 重构验收记录](docs/Rust重构验收.md)
+[使用说明](docs/使用说明.md) · [麦克风联测记录](docs/1.2.1-麦克风调参.md) · [Rust 重构验收记录](docs/Rust重构验收.md)
 
 ## 贡献者
 

@@ -12,13 +12,15 @@ pub type Block = [f32; SAMPLES];
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct EffectTimes {
     pub web: f64,
+    #[serde(rename = "highPass")]
+    pub high_pass: f64,
     pub denoise: f64,
     pub eq: f64,
     pub gate: f64,
 }
 impl EffectTimes {
     pub fn total(&self) -> f64 {
-        self.web + self.denoise + self.eq + self.gate
+        self.web + self.high_pass + self.denoise + self.eq + self.gate
     }
     pub fn smoothed(self, last: Self) -> Self {
         let smooth = |a: f64, b: f64| {
@@ -30,6 +32,7 @@ impl EffectTimes {
         };
         Self {
             web: smooth(last.web, self.web),
+            high_pass: smooth(last.high_pass, self.high_pass),
             denoise: smooth(last.denoise, self.denoise),
             eq: smooth(last.eq, self.eq),
             gate: smooth(last.gate, self.gate),
@@ -87,7 +90,7 @@ impl From<&Speaker> for Fx {
 }
 impl Fx {
     pub fn worker(self) -> bool {
-        self.on && self.mic && (self.echo || self.ai)
+        self.on && self.mic && self.ai
     }
     pub fn enabled(self) -> bool {
         self.on && (self.eq || self.mic && (self.gate || self.echo || self.ai))
@@ -166,6 +169,8 @@ impl Simple {
     }
 }
 mod deep;
+mod echo;
+pub use echo::EchoCanceller;
 mod native;
 pub use native::Assets;
 mod processor;

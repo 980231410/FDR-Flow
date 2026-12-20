@@ -167,8 +167,10 @@ impl Matrix {
                 stats.late(sequence)
             } else if !src.processed {
                 let t = Instant::now();
+                let echo_ms = src.effects.web;
                 (src.effects, src.threshold) = self.processors[i].process_row(block, &row.fx);
-                src.other += (ms(t) - src.effects.total()).max(0.);
+                src.effects.web = echo_ms;
+                src.other += (ms(t) - src.effects.total() + echo_ms).max(0.);
             }
             if row.fx.auto && src.threshold != 0 {
                 self.meter.levels.thresholds[i] = src.threshold

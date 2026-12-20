@@ -33,6 +33,17 @@ impl Profile {
             devices.iter().find(|d| d.output() && d.id == self.monitor)
         }
     }
+    pub fn echo_output<'d>(&self, index: usize, devices: &'d [Device]) -> Option<&'d Device> {
+        let speaker = self.speakers.get(index)?;
+        if !speaker.active() || !speaker.mic() || !speaker.fx || !speaker.echo {
+            return None;
+        }
+        match speaker.echo_device.as_str() {
+            "" => self.output(devices),
+            "default" => devices.iter().find(|d| d.output() && d.default),
+            id => devices.iter().find(|d| d.output() && d.id == id),
+        }
+    }
     pub fn direct<'d>(&self, target: &str, devices: &'d [Device]) -> Option<&'d Device> {
         let smart = || smart_output(devices, &self.priority);
         match target {

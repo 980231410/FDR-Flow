@@ -539,11 +539,28 @@ begin
   WizardForm.FilenameLabel.Caption := 'Windows 已就绪 ' + IntToStr(Count) + ' / 13';
 end;
 
+procedure RetireAudioFile(RelativeName, Expected: String);
+var FileName: String;
+begin
+  FileName := ExpandConstant('{app}\') + RelativeName;
+  if not FileExists(FileName) then Exit;
+  try
+    if CompareText(GetSHA256OfFile(FileName), Expected) = 0 then
+      if not DeleteFile(FileName) then Log('Could not retire ' + RelativeName);
+  except
+    Log('Preserved unverified file ' + RelativeName);
+  end;
+end;
+
 procedure RemoveManagedPayload;
 var Code: Integer;
 begin
   { Cleanup runs only after this upgrade has installed and validated the replacements. }
   if not IsUpgrade then Exit;
+  RetireAudioFile('Models\DeepFilterNet3_ll.onnx', '5F35CF1A9EDB87F4BD70FBFE588862676C41100D03CEF69F699F00C5DF12E735');
+  RetireAudioFile('Models\denoiser_model.onnx', 'B758C49D6708A5B7979E3DE185705A8A4915076C862FB17B1B304D9A72B75CDC');
+  RetireAudioFile('Models\initial_states.npz', '1165503707B8859A6B650B6BB0DC5B6C55D30C2779D87502F97A77102B5D3872');
+  RetireAudioFile('Models\meta.json', 'F069011A01849629AD23FBB1D00F4417CF106D5E316E3F7FBCBA65CCE3440818');
   Code := -1;
   if not Exec(ExpandConstant('{app}\Runtime\FD-SetupUpdate.exe'),
     AddQuotes(ExpandConstant('{app}')) + ' --clean-legacy', ExpandConstant('{app}'),

@@ -132,7 +132,7 @@ component Mark inherits Rectangle {
     background: root.tint;
 }
 
-component Selector inherits Rectangle {
+export component Selector inherits Rectangle {
     in property <bool> allowed: true;
     in property <SettingsItem> current;
     in property <[SettingsItem]> options;
