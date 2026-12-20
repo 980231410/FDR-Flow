@@ -437,7 +437,6 @@ fn setup(root: &Path, dir: &Path, cache: &Path, offline: bool, baseline: bool) -
     } else {
         "/DPackMode=lzma2/max"
     })
-    .arg("/DRustEngine=1")
     .arg(format!("/DVersion={VERSION}"))
     .arg(format!("/DDriverHash={DRIVER_HASH}"))
     .arg(root.join("scripts/FDR-Flow.iss"));

@@ -9,7 +9,7 @@ $ErrorActionPreference='Stop'
 $ids = if ($Type -eq 'mix') { 'personal','stream','aux1','aux2','aux3' } else { 'game','chat','media','browser','aux1','aux2','mic1','mic2' }
 if ($ids -notcontains $Id) {throw "Invalid $Type. Available names are $($ids -join ', ')"}
 $exe = Join-Path $PSScriptRoot '..\FDR Flow.exe'
-if (!(Test-Path -LiteralPath $exe)) {$exe = Join-Path $PSScriptRoot '..\dist\FDR Flow\FDR Flow.exe'}
+if (!(Test-Path -LiteralPath $exe) -and (Split-Path -Leaf $PSScriptRoot) -eq 'devices') {$exe = Join-Path $PSScriptRoot '..\..\dist\FDR Flow\FDR Flow.exe'}
 $action = if ($SystemEndpoint) { '--endpoint' } else { '--device' }
 $proc = Start-Process -FilePath $exe -ArgumentList @($action,$Type.ToLowerInvariant(),$Id.ToLowerInvariant(),$State.ToLowerInvariant()) -WindowStyle Hidden -PassThru
 if ($SystemEndpoint -and $State -eq 'on' -and !$proc.WaitForExit(2400)) {

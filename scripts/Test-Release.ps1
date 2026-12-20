@@ -49,6 +49,7 @@ try{
         $caught=$false
         try{Assert-FlowVersion "$package/UI/FlowUI.exe" '0.0.0.0'}catch{$caught=$_.Exception.Message.Contains('expected 0.0.0.0')}
         if(!$caught){throw 'Incorrect UI version accepted'}
+        & "$PSScriptRoot/Test-Version.ps1" -OutputDir "$report/version-fixture"
         Invoke-CargoCheck test --release --locked --manifest-path rust-engine/Cargo.toml -p flow-control --test store
     }
     Invoke-Check host {Invoke-CargoCheck test --release --locked --manifest-path native/device-host/Cargo.toml}
