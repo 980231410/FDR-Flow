@@ -14,19 +14,12 @@ pub(crate) fn rack(row: &Value) -> flow_contracts::Rack {
         .filter(|r| r.valid())
         .unwrap_or_default()
 }
-// Keep exact equality (the star button's action) separate from the visual
-// relationship to the last selected favourite while changing EQ strength.
-fn strength_distance(saved: &Value, current: &Value) -> Option<u8> {
-    if saved["rack"].is_null() {
-        return Some(0);
-    }
-    let a = rack(saved);
-    let b = rack(current);
-    (a.effective() == b.effective()
+// Strength scales playback, not the identity of the selected curve.
+fn favorite_matches(saved: &Value, current: &Value) -> bool {
+    rack(saved).effective() == rack(current).effective()
         && saved["eqOn"]
             .as_bool()
-            .is_none_or(|on| on == (current["eq"] == true)))
-    .then(|| a.intensity.abs_diff(b.intensity))
+            .is_none_or(|on| on == (current["eq"] == true))
 }
 
 fn active(row: &Value) -> bool {
@@ -276,7 +269,6 @@ pub fn sync(
         fx.set_active_index(-1);
         fx.set_selected_band(-1);
         fx.set_saved_idx(-1);
-        fx.set_variant_idx(-1);
         fx.set_active_id("".into());
         return;
     };
@@ -374,12 +366,6 @@ pub fn sync(
     }
     let mut vacancy = -1;
     let mut saved = -1;
-    let previous = if channel_changed {
-        -1
-    } else {
-        fx.get_saved_idx().max(fx.get_variant_idx())
-    };
-    let mut variant = (-1, 0);
     let presets = (0..SLOTS)
         .map(|j| {
             let preset = &s["stars"][j];
@@ -391,23 +377,16 @@ pub fn sync(
             }
             if saved < 0
                 && (preset["autoGain"] == true) == fx.get_auto_gain()
-                && let Some(distance) = strength_distance(preset, s)
-                && (distance == 0 || previous == j as i32)
+                && favorite_matches(preset, s)
                 && load_bands(&preset["bands"]) == raw
             {
-                if distance == 0 {
-                    saved = j as i32;
-                } else {
-                    variant = (j as i32, i32::from(distance));
-                }
+                saved = j as i32;
             }
             preset["name"].as_str().unwrap_or("预设").into()
         })
         .collect();
     fx.set_vacancy(vacancy);
     fx.set_saved_idx(saved);
-    fx.set_variant_idx(if saved < 0 { variant.0 } else { -1 });
-    fx.set_strength_distance(variant.1);
     refresh(fx.get_presets(), presets, |v| fx.set_presets(v));
 }
 
@@ -471,6 +450,23 @@ pub(super) enum Favorite {
     Full,
 }
 
+// A curve-only preset owns zero enhancements, including legacy favourites.
+// Keep separate channel controls (strength and smart volume) untouched.
+fn apply_preset_rack(row: &mut Value, settings: Option<flow_contracts::Rack>) {
+    if mic(row) {
+        return;
+    }
+    if let Some(settings) = settings {
+        row["rack"] = json!(settings);
+        row["smartVolume"] = json!(false);
+    } else {
+        row["rack"] = json!(flow_contracts::Rack {
+            intensity: rack(row).intensity,
+            ..Default::default()
+        });
+    }
+}
+
 // Curve and favourite are part of the same profile update. Only explicit
 // imports come here. Browsing, resetting and loading a saved slot never do.
 pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -> Option<Favorite> {
@@ -484,10 +480,7 @@ pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -
     row["eq"] = json!(eq_on);
     row["fx"] = json!(true);
     let imported_rack = eq.rack.filter(|_| !mic(row));
-    if let Some(settings) = imported_rack {
-        row["rack"] = json!(settings);
-        row["smartVolume"] = json!(false);
-    }
+    apply_preset_rack(row, imported_rack);
     let current_rack = rack(row);
     if !row["stars"].is_array() {
         row["stars"] = json!([]);
@@ -504,7 +497,7 @@ pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -
             && (if s["rack"].is_null() {
                 imported_rack.is_none()
             } else {
-                imported_rack.is_some() && rack(s) == current_rack
+                imported_rack.is_some() && rack(s).effective() == current_rack.effective()
             })
             && load_bands(&s["bands"]) == eq.bands
     }) {
@@ -595,10 +588,7 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
                     row["bands"] = preset["bands"].clone();
                     row["autoGain"] = json!(preset["autoGain"] == true);
                     row["eq"] = json!(preset["eqOn"].as_bool().unwrap_or(true));
-                    if preset["rack"].is_object() && !mic(row) {
-                        row["rack"] = preset["rack"].clone();
-                        row["smartVolume"] = json!(false);
-                    }
+                    apply_preset_rack(row, preset["rack"].is_object().then(|| rack(&preset)));
                 }
                 _ => {
                     let name: String = value.trim().chars().take(16).collect();
@@ -726,6 +716,43 @@ mod tests {
     fn state() -> Value {
         json!({"speakers":[{"id":"game","enabled":true,"fx":false,"threshold":-36,"bands":flat()},
                            {"id":"mic1","enabled":true,"device":"test","bands":flat()}]})
+    }
+    #[test]
+    fn curve_only_import_and_legacy_favorites_clear_all_five_effects() {
+        let mut s = state();
+        let row = &mut s["speakers"][0];
+        let mut r = flow_contracts::Rack::default();
+        for i in 0..5 {
+            r.set_step(i, 8);
+        }
+        r.intensity = 4;
+        row["rack"] = json!(r);
+        row["autoGain"] = json!(true);
+        row["smartVolume"] = json!(true);
+        let eq = crate::eq_file::EqFile {
+            version: 1,
+            rack: None,
+            eq_on: None,
+            bands: flow_contracts::flat(),
+            auto_gain: true,
+        };
+        assert_eq!(import(row, "测试", &eq), Some(Favorite::Added(0)));
+        assert_eq!(rack(row).amounts, [0; 5]);
+        assert_eq!(rack(row).enabled, [false; 5]);
+        assert_eq!(rack(row).intensity, 4);
+        assert!(row["stars"][0]["rack"].is_null());
+        assert_eq!(row["smartVolume"], true);
+        assert_eq!(row["autoGain"], true);
+        row["rack"] = json!(r);
+        assert!(!favorite_matches(&row["stars"][0], row));
+        apply(&mut s, "game", "load:0", "");
+        assert_eq!(rack(&s["speakers"][0]).effective(), [0; 5]);
+        assert_eq!(rack(&s["speakers"][0]).intensity, 4);
+        let mic = &mut s["speakers"][1];
+        mic["gate"] = json!(true);
+        assert!(import(mic, "测试", &eq).is_some());
+        assert!(mic.get("rack").is_none());
+        assert_eq!(mic["gate"], true);
     }
     #[test]
     fn imported_curve_is_saved_once_and_never_overwrites_full_slots() {
@@ -969,4 +996,16 @@ mod tests {
         apply(&mut s, "game", "create", "0.5,0.25");
         assert_eq!(s["speakers"][0]["bands"][0]["gain"], 6.);
     }
+}
+
+#[test]
+fn favorite_survives_strength_only_changes() {
+    let mut r = flow_contracts::Rack::default();
+    let saved = json!({"rack":r,"eqOn":true});
+    for level in 1..=10 {
+        r.intensity = level;
+        assert!(favorite_matches(&saved, &json!({"rack":r,"eq":true})));
+    }
+    r.set_step(1, 7);
+    assert!(!favorite_matches(&saved, &json!({"rack":r,"eq":true})));
 }

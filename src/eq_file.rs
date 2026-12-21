@@ -195,11 +195,10 @@ impl EqFile {
             if version < 3. && i == 4 {
                 continue;
             }
-            rack.amounts[i] = main[m].context("FxSound 音效参数缺失")?;
-            rack.enabled[i] = flags[f]
-                .filter(|v| *v <= 1)
-                .context("FxSound 音效开关无效")?
-                == 1;
+            rack.amounts[i] = main[m].unwrap_or(0);
+            let flag = flags[f].unwrap_or(0);
+            ensure!(flag <= 1, "FxSound 音效开关无效");
+            rack.enabled[i] = flag == 1 && main[m].is_some();
         }
         rack.headphone = flags[5].unwrap_or(0) == 1;
         rack.music_mode = flags[6].unwrap_or(2);
@@ -330,9 +329,24 @@ impl EqFile {
             return Ok((eq, true, name(title)));
         }
         let label = name(root["name"].as_str());
-        let eq: Self = serde_json::from_value(root).context("无法读取 FDR Flow EQ 预设")?;
+        let eq = Self::native_preset(root)?;
         eq.validate()?;
         Ok((eq, false, label))
+    }
+    fn native_preset(mut root: serde_json::Value) -> Result<Self> {
+        // Partial arrays specify only the leading controls. Never inherit the remainder.
+        if let Some(rack) = root.get_mut("rack") {
+            for (field, zero) in [
+                ("amounts", serde_json::json!(0)),
+                ("enabled", serde_json::json!(false)),
+            ] {
+                if let Some(values) = rack.get_mut(field).and_then(|v| v.as_array_mut()) {
+                    ensure!(values.len() <= 5, "音效参数数量超出范围");
+                    values.resize(5, zero);
+                }
+            }
+        }
+        Ok(serde_json::from_value(root).context("无法读取 FDR Flow EQ 预设")?)
     }
     pub fn save(&self, path: &Path, fac: bool) -> Result<()> {
         let suffix = if fac { "fac" } else { "json" };
@@ -465,6 +479,29 @@ mod tests {
         ] {
             assert!(dump.contains(field));
         }
+        let partial = dump
+            .lines()
+            .filter(|l| !l.contains(": Main 1") && !l.contains(": Integer[4]"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            EqFile::parse_fac(&partial)
+                .unwrap()
+                .rack
+                .unwrap()
+                .effective(),
+            [50, 0, 0, 89, 0]
+        );
+        let mut native = serde_json::to_value(&p).unwrap();
+        native["rack"] = serde_json::json!({"amounts":[33,66],"enabled":[true,true]});
+        assert_eq!(
+            EqFile::native_preset(native)
+                .unwrap()
+                .rack
+                .unwrap()
+                .effective(),
+            [33, 66, 0, 0, 0]
+        );
         let parsed = EqFile::parse_fac(&dump).unwrap();
         assert_eq!(parsed.rack, Some(r));
         assert_eq!(parsed.eq_on, Some(false));

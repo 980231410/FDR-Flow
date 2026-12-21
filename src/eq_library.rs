@@ -1,4 +1,4 @@
-//! Only names and source identifiers are bundled. All three categories fetch FAC on demand.
+//! Only names and source identifiers are bundled. Scene metadata is separate from the online source.
 //! Only a chosen preset is retrieved. The preview never writes mixer or audio state.
 use crate::{
     AppWindow, EffectsData, LibraryEntry, PresetLibrary, eq_file::EqFile, eq_plot,
@@ -18,10 +18,13 @@ use std::{
 
 const FACTORY: &str = "576eb5d38895af236d7cc6e7fc8fd3f79a3be012";
 const RESOURCES: &str = "68fd53f39f3a55e8233f867ec7f439af5f7f2fa8";
-const TITLES: [&str; 4] = ["全部", "内置", "扩展", "社区"];
+#[path = "eq_sources.rs"]
+mod sources;
+const TITLES: [&str; 6] = ["全部", "游戏", "音乐", "影视", "人声", "特殊效果"];
 const MAX_CACHE: u64 = 2 * 1024 * 1024;
 
 struct Entry {
+    source: &'static str,
     file: &'static str,
     title: &'static str,
     subtitle: String,
@@ -41,40 +44,33 @@ fn entries() -> &'static [Entry] {
             .lines()
             .map(|line| {
                 let mut cols = line.split('\t');
-                let category = match cols.next() {
-                    Some("factory") => 1,
-                    Some("bonus") => 2,
-                    _ => unreachable!(),
-                };
+                let source = cols.next().unwrap();
                 let file = cols.next().unwrap();
+                let category: usize = cols.next().unwrap().parse().unwrap();
                 let title = cols.next().unwrap();
-                let subtitle = cols.next().unwrap().to_owned();
-                let terms = normalize(&format!("{title} {subtitle}"));
+                let aliases = cols.next().unwrap();
+                let subtitle = match source {
+                    "factory" => "音效增强器 · 官方内置",
+                    "bonus" => "音效增强器 · 官方扩展",
+                    "sonar" if file.contains("[Mic]") => "赛睿声纳 · 麦克风",
+                    "sonar" if file.contains("[Chat]") => "赛睿声纳 · 语聊",
+                    "sonar" => "赛睿声纳 · 社区整理",
+                    "sculpt" => "音色雕刻 · 十六段",
+                    "edge" | "voice" => "声锋 · 均衡器音色",
+                    _ => unreachable!(),
+                }
+                .to_string();
+                let terms = normalize(&format!("{title} {aliases} {subtitle} {file}"));
                 Entry {
+                    source,
                     file,
+                    category,
                     title,
                     subtitle,
-                    category,
                     terms,
                 }
             })
             .collect();
-        // Filename-only index from the same pinned Resources tree as Bonus.
-        // Keep exact spelling (including spaces before .fac) for URL construction.
-        entries.extend(
-            include_str!("../assets/eq-community.txt")
-                .lines()
-                .map(|file| {
-                    let title = file.strip_suffix(".fac").unwrap().trim();
-                    Entry {
-                        file,
-                        title,
-                        subtitle: "FxSound 社区".into(),
-                        category: 3,
-                        terms: normalize(title),
-                    }
-                }),
-        );
         // Sort once by what is displayed, using the same natural zh-CN order as app lists.
         entries.sort_by_cached_key(|e| (crate::settings::sort_key(e.title), e.category, e.file));
         entries
@@ -117,24 +113,22 @@ fn encoded(file: &str) -> String {
     out
 }
 fn download(e: &Entry) -> Result<EqFile> {
-    let (repo, rev, folder) = match e.category {
-        1 => ("fxsound-app", FACTORY, "Installer/Resources/Factsoft"),
-        2 => ("Resources", RESOURCES, "Presets/Bonus"),
-        3 => ("Resources", RESOURCES, "Presets/Community"),
-        _ => anyhow::bail!("未知预设来源"),
-    };
-    let path = format!("{folder}/{}", encoded(e.file));
+    let (repo, rev, file) = sources::location(e);
+    let path = file.split('/').map(encoded).collect::<Vec<_>>().join("/");
     let bytes = eq_sonar::get(
         "raw.githubusercontent.com",
-        &format!("/fxsound2/{repo}/{rev}/{path}"),
+        &format!("/{repo}/{rev}/{path}"),
     )
-    .or_else(|_| {
-        eq_sonar::get(
-            "cdn.jsdelivr.net",
-            &format!("/gh/fxsound2/{repo}@{rev}/{path}"),
-        )
-    })?;
-    EqFile::fac_bytes(&bytes).map(|(eq, _)| eq)
+    .or_else(|_| eq_sonar::get("cdn.jsdelivr.net", &format!("/gh/{repo}@{rev}/{path}")))?;
+    sources::decode(e, &bytes)
+}
+fn revision() -> String {
+    format!(
+        "scenes1:{FACTORY}:{RESOURCES}:{}:{}:{}",
+        sources::SONAR,
+        sources::EDGE,
+        sources::SCULPT
+    )
 }
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Cache {
@@ -153,11 +147,10 @@ fn cached(path: &Path) -> Cache {
             return None;
         }
         let cache: Cache = serde_json::from_slice(&bytes).ok()?;
-        (cache.rev == format!("{FACTORY}:{RESOURCES}") && cache.values.len() <= entries().len())
-            .then_some(cache)
+        (cache.rev == revision() && cache.values.len() <= entries().len()).then_some(cache)
     };
     load().unwrap_or_else(|| Cache {
-        rev: format!("{FACTORY}:{RESOURCES}"),
+        rev: revision(),
         values: Default::default(),
     })
 }
@@ -167,18 +160,12 @@ fn fetch_entry(e: &Entry, dir: Option<&Path>) -> Result<(EqFile, &'static str)> 
     };
     let path = dir.join("eq-library.json");
     let mut data = cached(&path);
-    // Keep the existing official cache readable. A community preset with an
-    // identical filename must never shadow a factory or bonus preset.
-    let key = if e.category == 3 {
-        format!("community/{}", e.file)
-    } else {
-        e.file.to_owned()
-    };
-    if let Some(eq) = data
-        .values
-        .get(&key)
-        .filter(|eq| eq.validate().is_ok() && eq.rack.is_some() && !eq.bands.is_empty())
-    {
+    let key = format!("{}/{}", e.source, e.file);
+    if let Some(eq) = data.values.get(&key).filter(|eq| {
+        eq.validate().is_ok()
+            && eq.rack.is_some() == matches!(e.source, "factory" | "bonus")
+            && !eq.bands.is_empty()
+    }) {
         return Ok((eq.clone(), "本地缓存"));
     }
     let eq = download(e)?;
@@ -224,7 +211,7 @@ impl Job {
         match &self.source {
             Source::Link(link) => {
                 let (name, eq) = eq_sonar::import(link)?;
-                Ok((name, "SteelSeries GG · Sonar 分享".into(), eq))
+                Ok((name, "赛睿声纳 · 分享链接".into(), eq))
             }
             Source::Index(i) => {
                 let e = entries().get(*i).context("找不到该预设")?;
@@ -303,6 +290,7 @@ pub(crate) fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
         Ok((name, source, mut eq)) => {
             let n = eq.bands.iter().filter(|b| b.enabled).count();
             let full = eq.rack.is_some() && !fx.get_mic();
+            lib.set_eq_only(!full);
             if !full {
                 eq.auto_gain = fx.get_auto_gain();
                 eq.rack = None;
@@ -317,7 +305,13 @@ pub(crate) fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
             let status = if let Some(r) = eq.rack {
                 let [c, a, w, d, b] = r.steps();
                 format!(
-                    "清晰度 {c}    环境 {a}    环绕声 {w}    动态增强 {d}    低音增强 {b}\n将应用到「{}」，并关闭智能音量。",
+                    "清晰度 {c}    环境 {a}    环绕声 {w}    动态增强 {d}    低音增强 {b}\n将应用到「{}」，并关闭智能音量。仅应用均衡器将清零五项增强。",
+                    lib.get_channel_label()
+                )
+            } else if !fx.get_mic() {
+                format!(
+                    "{} 个节点，已启用 {n} 个。应用后将清零「{}」的五项增强，保留强度。",
+                    eq.bands.len(),
                     lib.get_channel_label()
                 )
             } else {
@@ -386,7 +380,7 @@ pub fn bind(ui: &AppWindow) {
                     return;
                 }
                 lib.set_mode_link(k == "link");
-                lib.set_eq_only(fx.get_mic() || k == "link");
+                lib.set_eq_only(true);
                 lib.set_target_id(fx.get_active_id());
                 let channel = fx
                     .get_tabs()
@@ -500,20 +494,19 @@ mod tests {
     fn library_entries_are_unique_searchable_and_scoped() {
         let all = entries();
         let mut names = std::collections::HashSet::new();
-        assert_eq!(all.len(), 484);
+        assert_eq!(all.len(), 410);
+        assert_eq!(matches("经典处理", 5).len(), 1);
         for e in all {
-            assert!(names.insert((e.category, e.file)));
-            assert!(e.file.ends_with(".fac") && !e.file.contains(['/', '\\']));
+            assert!(names.insert(e.title));
+            assert!(!e.title.chars().any(|c| c.is_ascii_alphabetic()));
+            assert!(!e.file.contains(['/', '\\']));
         }
-        assert_eq!(matches("", 1).len(), 13);
-        assert_eq!(matches("", 2).len(), 12);
-        assert_eq!(matches("", 3).len(), 459);
-        assert_eq!(matches("Universal FPS Competitive", 3).len(), 1);
-        assert!(matches("Universal FPS Competitive", 2).is_empty());
-        assert_eq!(matches("爵士", 0), matches("Jazz", 0));
-        assert_eq!(matches("游戏", 1).len(), 1);
-        assert!(matches("游戏", 2).is_empty());
-        for category in 0..=3 {
+        assert_eq!(matches("三角洲行动", 1), matches("Delta Force", 1));
+        assert_eq!(matches("鸣潮", 1).len(), 1);
+        assert_eq!(matches("CS2 by FaZe", 1), matches("CS2 Pro Preset", 1));
+        assert_eq!(matches("电话听筒", 5).len(), 1);
+        assert!(matches("Universal FPS Competitive", 0).is_empty());
+        for category in 0..=5 {
             let rows = matches("", category);
             assert!(
                 rows.windows(2)
@@ -526,27 +519,45 @@ mod tests {
         assert_eq!(encoded("R&B.fac"), "R%26B.fac");
     }
     #[test]
-    #[ignore = "full external FxSound factory, bonus and community checkouts"]
-    fn every_online_index_entry_matches_a_real_fac() {
-        let dir = PathBuf::from(std::env::var_os("FLOW_FX_FACTORY").unwrap());
-        let bonus = PathBuf::from(std::env::var_os("FLOW_FAC_SAMPLES").unwrap()).join("Bonus");
-        let community =
-            PathBuf::from(std::env::var_os("FLOW_FAC_SAMPLES").unwrap()).join("Community");
+    #[ignore = "requires local pinned upstream checkouts"]
+    fn all_curve_and_effect_combinations_are_unique() {
+        use flow_contracts::Kind;
+        let base = PathBuf::from(std::env::var_os("FLOW_SCENE_ROOT").unwrap());
+        let mut curves = std::collections::HashMap::new();
         for e in entries() {
-            let path = match e.category {
-                1 => &dir,
-                2 => &bonus,
-                3 => &community,
-                _ => unreachable!(),
+            let (_, _, file) = sources::location(e);
+            let path = match e.source {
+                "factory" => base.join("flow-fx-122/factory").join(e.file),
+                "bonus" => base.join("flow-eq-122/resources").join(file),
+                "sonar" => base
+                    .join("flow-library-122/Arctis-Sound-Manager")
+                    .join(file),
+                "sculpt" => base.join("scene122/sculpteq").join(file),
+                _ => base.join("scene122/SonicEdge").join(file),
+            };
+            let eq = sources::decode(e, &fs::read(&path).unwrap())
+                .unwrap_or_else(|err| panic!("{}: {err}", e.title));
+            eq.validate().unwrap();
+            let mut key = Vec::new();
+            for b in eq.bands.iter().filter(|b| b.enabled) {
+                let gain = match b.kind {
+                    Kind::Notch | Kind::HighPass | Kind::LowPass => 0.,
+                    _ if b.gain == 0. => continue,
+                    _ => b.gain,
+                };
+                key.push((
+                    b.kind as u8,
+                    b.freq.to_bits(),
+                    gain.to_bits(),
+                    b.q.to_bits(),
+                ));
             }
-            .join(e.file);
-            let (preset, sonar, name) = EqFile::read_for_channel(&path, false).unwrap();
-            assert_eq!(preset.rack.unwrap().intensity, 10);
-            if e.category != 3 {
-                assert_eq!(name, e.subtitle);
+            key.sort_unstable();
+            if let Some(old) =
+                curves.insert((key, eq.rack.map(|r| r.effective()), eq.eq_on), e.title)
+            {
+                panic!("重复曲线 {old} 和 {}", e.title)
             }
-            assert!(!sonar && preset.rack.is_some());
-            assert_eq!(preset.bands.len(), 10);
         }
     }
     #[test]
@@ -562,9 +573,11 @@ mod tests {
         ));
         for title in [
             "游戏",
-            "爵士",
-            "Balanced Music Plus (Athlete Audio)",
-            "Life - Broken & Bended",
+            "经典摇滚",
+            "鸣潮",
+            "电话听筒",
+            "射击竞技",
+            "人声聚焦",
         ] {
             let entry = entries().iter().find(|e| e.title == title).unwrap();
             let (downloaded, origin) = fetch_entry(entry, Some(&dir)).unwrap();
@@ -577,7 +590,7 @@ mod tests {
                 entry.title
             );
         }
-        assert_eq!(cached(&dir.join("eq-library.json")).values.len(), 4);
+        assert_eq!(cached(&dir.join("eq-library.json")).values.len(), 6);
         let _ = std::fs::remove_file(dir.join("eq-library.json"));
         let _ = std::fs::remove_dir(dir);
     }

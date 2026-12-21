@@ -1,10 +1,10 @@
 //! Test only a child we launched, using the existing line protocol. No desktop
 //! pointer motion, global keystrokes, real device access or user profile writes.
-use anyhow::{bail, ensure, Context, Result};
-use crossbeam_channel::{bounded, Receiver};
+use anyhow::{Context, Result, bail, ensure};
+use crossbeam_channel::{Receiver, bounded};
 use flow_contracts::Profile;
-use flow_control::session::{preview_messages, Action, Coordinator};
-use serde_json::{json, Value};
+use flow_control::session::{Action, Coordinator, preview_messages};
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -579,20 +579,20 @@ impl Ui {
         }
         self.shot("repaint")?;
         self.tap(933, 207)?;
-        self.shot("community")?;
+        self.shot("special")?;
         self.tap(279, 265)?;
         pause(2200);
-        self.shot("community-preview")?;
+        self.shot("special-preview")?;
         ensure!(self.rx.is_empty(), "preview changed audio");
         self.edit(924, 621)?;
-        let community = self.state.profile.speakers[0].stars[0]
+        let special = self.state.profile.speakers[0].stars[0]
             .clone()
-            .context("community preset failed to save")?;
+            .context("special preset failed to save")?;
         ensure!(
-            community.rack.is_some() && self.state.profile.speakers[0].eq,
-            "community effects not applied"
+            special.rack.is_none() && self.state.profile.speakers[0].eq,
+            "special curve not applied"
         );
-        self.shot("community-applied")?;
+        self.shot("special-applied")?;
         self.tap(1129, 179)?;
         self.change()?;
         ensure!(
@@ -600,12 +600,12 @@ impl Ui {
                 .stars
                 .iter()
                 .all(Option::is_none),
-            "community favourite not removed"
+            "special favourite not removed"
         );
         self.tap(1005, 179)?;
-        self.tap(829, 207)?;
+        self.tap(743, 207)?;
         self.shot("bonus")?;
-        self.tap(723, 207)?;
+        self.tap(811, 207)?;
         self.tap(278, 264)?;
         pause(1800);
         self.shot("first-curve")?;
@@ -636,7 +636,7 @@ impl Ui {
         let selected = p.stars[0].clone();
         let active = p.bands.clone();
         self.edit(244, 588)?;
-        self.shot("strength-dim")?;
+        self.shot("strength-active")?;
         ensure!(
             self.state.profile.speakers[0].rack.intensity == 5
                 && self.state.profile.speakers[0].stars[0] == selected,
@@ -665,18 +665,19 @@ impl Ui {
         let effects = p.rack;
         self.edit(684, 588)?;
         self.tap(1005, 179)?;
-        self.tap(826, 207)?;
-        self.tap(262, 265)?;
+        self.tap(811, 207)?;
+        self.tap(262, 376)?;
         pause(2000);
         self.shot("official-bonus")?;
         self.edit(778, 621)?;
         let p = &self.state.profile.speakers[0];
         ensure!(
-            p.rack == effects
+            p.rack.intensity == effects.intensity
+                && p.rack.effective() == [0; 5]
                 && p.smart_volume
                 && p.bands != active
                 && p.stars[0].as_ref().is_some_and(|s| s.rack.is_none()),
-            "EQ-only application replaced playback effects"
+            "curve did not clear enhancements or changed smart volume"
         );
         self.tap(1044, 179)?;
         self.shot("import-menu")?;

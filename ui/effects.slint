@@ -28,8 +28,6 @@ export global EffectsData {
     in-out property <bool> mic;
     in-out property <bool> fx-on;
     in-out property <bool> eq-on;
-    in-out property <int> variant-idx: -1;
-    in-out property <int> strength-distance;
     in-out property <int> intensity:10;
     in-out property <[int]> effect-steps;
     in-out property <bool> smart-on;
@@ -589,9 +587,7 @@ component PresetSlot inherits Rectangle {
     in property <bool> target;
     in property <length> stride;
     property <bool> active: EffectsData.saved-idx == root.index;
-    property <float> highlight: root.active ? 1 : EffectsData.variant-idx == root.index
-        ? 0.72 - clamp(EffectsData.strength-distance,1,9)*0.07 : 0;
-    animate highlight {duration:260ms;easing:ease-out;}
+    property <float> highlight: root.active ? 1 : 0;
     property <color> border-lit: #78b1ea;
     property <color> fill-lit: #324761;
     property <color> text-lit: #b4daff;
@@ -877,7 +873,6 @@ export component EffectsPage inherits Rectangle {
                         stroke-width: 1.45px;
                         stroke: EffectsData.saved-idx >= 0 ? #f4c769 : #c1cad9;
                         fill: EffectsData.saved-idx >= 0 ? #f4c769 : transparent;
-                        animate fill, stroke { duration:240ms; easing:ease-out; }
                         commands: "M12 2L15.2 8.6L22.4 9.6L17.2 14.7L18.4 22L12 18.5L5.6 22L6.8 14.7L1.6 9.6L8.8 8.6Z";
                     }
                     star := TouchArea {

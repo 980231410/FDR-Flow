@@ -65,7 +65,6 @@ impl Session {
         self.edit(&id, "", "band", json!([index, band]));
         self.schedule(ui, shared);
         fx.set_saved_idx(-1);
-        fx.set_variant_idx(-1);
         fx.get_bands()
             .set_row_data(index, effects::band_data(&[band]).remove(0));
         effects::replot(ui, &self.state, &self.selected, &self.eq_plot);

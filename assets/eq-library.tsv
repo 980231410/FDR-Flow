@@ -1,25 +1,410 @@
-factory	Default.fac	默认	Default
-factory	1.fac	通用	General
-factory	2.fac	音乐	Music
-factory	3.fac	人声	Voice
-factory	4.fac	音量增强	Volume Boost
-factory	5.fac	游戏	Gaming
-factory	6.fac	经典处理	Classic Processing
-factory	7.fac	轻度处理	Light Processing
-factory	8.fac	低音增强	Bass Boost
-factory	9.fac	流媒体视频	Streaming Video
-factory	10.fac	电影	Movies
-factory	11.fac	电视	TV
-factory	12.fac	语音转录	Transcription
-bonus	70's.fac	70 年代	70's
-bonus	80's.fac	80 年代	80's
-bonus	Alternative Rock.fac	另类摇滚	Alternative Rock
-bonus	Classic Rock.fac	经典摇滚	Classic Rock
-bonus	Classical.fac	古典	Classical
-bonus	Jazz.fac	爵士	Jazz
-bonus	Metal.fac	金属	Metal
-bonus	Modern Country.fac	现代乡村	Modern Country
-bonus	Modern Rock.fac	现代摇滚	Modern Rock
-bonus	Pop.fac	流行	Pop
-bonus	R&B.fac	节奏布鲁斯	R&B
-bonus	Trap.fac	陷阱说唱	Trap
+factory	Default.fac	5	默认	Default
+factory	1.fac	5	通用	General
+factory	2.fac	2	音乐	Music
+factory	3.fac	4	人声	Voice
+factory	4.fac	5	音量增强	Volume Boost
+factory	5.fac	1	游戏	Gaming
+factory	6.fac	5	经典处理	Classic Processing
+factory	7.fac	5	轻度处理	Light Processing
+factory	8.fac	2	低音增强 · 标准	Bass Boost
+factory	9.fac	3	流媒体视频	Streaming Video
+factory	10.fac	3	电影	Movies
+factory	11.fac	3	电视	TV
+factory	12.fac	4	语音转录	Transcription
+bonus	70's.fac	2	七八十年代	70's 80 年代 80's
+bonus	Alternative Rock.fac	2	另类摇滚 · 古典 · 爵士	Alternative Rock 古典 Classical 爵士 Jazz
+bonus	Classic Rock.fac	2	经典摇滚	Classic Rock
+bonus	Metal.fac	2	金属 · 节奏布鲁斯	Metal 节奏布鲁斯 R&B
+bonus	Modern Country.fac	2	现代乡村	Modern Country
+bonus	Modern Rock.fac	2	现代摇滚	Modern Rock
+bonus	Pop.fac	2	流行 · 经典	Pop
+bonus	Trap.fac	2	陷阱说唱	Trap
+sonar	Delta Force [Game].json	1	三角洲行动	三角洲行动 Delta Force
+sonar	Wuthering Waves [Game].json	1	鸣潮	鸣潮 Wuthering Waves
+sonar	CS2 Pro Preset [Game].json	1	反恐精英2 · 专业预设	CS2 · 专业预设 CS2 Pro Preset 反恐精英2 · 费兹战队 CS2 · FaZe CS2 by FaZe
+sonar	Valorant Pro Preset [Game].json	1	无畏契约 · 专业预设	无畏契约 · 专业预设 Valorant Pro Preset 无畏契约 · 费兹战队 无畏契约 · FaZe Valorant by FaZe
+sonar	PUBG_ BATTLEGROUNDS [Game].json	1	绝地求生	绝地求生 PUBG_ BATTLEGROUNDS
+sonar	Apex Legends [Game].json	1	巅峰英雄	Apex 英雄 Apex Legends
+sonar	Escape from Tarkov [Game].json	1	逃离塔科夫	逃离塔科夫 Escape from Tarkov
+sonar	Battlefield 6 [Game].json	1	战地 6	战地 6 Battlefield 6
+sonar	COD Warzone [Game].json	1	使命召唤 战区	使命召唤 战区 COD Warzone
+sonar	Genshin Impact [Game].json	1	原神	原神 Genshin Impact
+sonar	League of Legends [Game].json	1	英雄联盟	英雄联盟 League of Legends
+sonar	FPS Footsteps [Game].json	1	射击竞技 · 脚步声	FPS · 脚步声 FPS Footsteps
+sonar	Overwatch 2 [Game].json	1	守望先锋 1 与 2	守望先锋 2 Overwatch 2 守望先锋 守望先锋 Overwatch
+sonar	Marvel Rivals [Game].json	1	漫威争锋	漫威争锋 Marvel Rivals
+sonar	CrossFire [Game].json	1	穿越火线	穿越火线 CrossFire
+sonar	Naraka_ Bladepoint [Game].json	1	永劫无间	永劫无间 Naraka_ Bladepoint
+sonar	Zenless Zone Zero [Game].json	1	绝区零	绝区零 Zenless Zone Zero
+sonar	Where Winds Meet [Game].json	1	燕云十六声	燕云十六声 Where Winds Meet
+sonar	The finals [Game].json	1	最终决战	最终决战 The finals
+sonar	ARC Raiders [Game].json	1	弧光猎人	ARC Raiders / 弧光猎人 ARC Raiders
+sonar	Minecraft [Game].json	1	我的世界	我的世界 Minecraft
+sonar	Music - Deep Bass [Game].json	2	音乐 · 深沉低音	音乐 · 深沉低音 Music - Deep Bass
+sonar	Music - Clear Vocals [Game].json	2	音乐 · 清晰人声	音乐 · 清晰人声 Music - Clear Vocals
+sonar	Movie_ Clear Dialogs [Game].json	3	电影 · 清晰对白	电影 · 清晰对白 Movie_ Clear Dialogs
+sonar	Movie_ Immersion [Game].json	3	电影 · 沉浸	电影 · 沉浸 Movie_ Immersion
+sonar	Clarity [Chat].json	4	清晰人声	清晰人声 Clarity
+sonar	Balanced [Chat].json	4	均衡人声	均衡人声 Balanced 均衡拾音 均衡拾音 Balanced
+sonar	Clarity High Pitch [Mic].json	4	清晰人声 · 高音	清晰人声 · 高音 Clarity High Pitch
+sonar	Clarity Low Pitch [Mic].json	4	清晰人声 · 低音	清晰人声 · 低音 Clarity Low Pitch
+sonar	#Blud [Game].json	1	吸血鬼猎人	#Blud #Blud
+sonar	007 First Light [Game].json	1	007 初露锋芒	007 初露锋芒 007 First Light
+sonar	AION [Game].json	1	永恒之塔	永恒之塔 AION
+sonar	Ace Combat 8_ Wings of theve [Game].json	1	皇牌空战 8	皇牌空战 8 Ace Combat 8_ Wings of theve
+sonar	Alan Wake 2 [Game].json	1	心灵杀手 2	心灵杀手 2 Alan Wake 2
+sonar	Alias - Boom Arm [Mic].json	4	阿利亚斯 · 悬臂支架	Alias · 悬臂支架 Alias - Boom Arm
+sonar	Alias - Desk Stand [Mic].json	4	阿利亚斯 · 桌面支架	Alias · 桌面支架 Alias - Desk Stand
+sonar	Alias Pro - Boom Arm [Mic].json	4	阿利亚斯专业版 · 悬臂支架	Alias Pro · 悬臂支架 Alias Pro - Boom Arm
+sonar	Alias Pro - Desk Stand [Mic].json	4	阿利亚斯专业版 · 桌面支架	Alias Pro · 桌面支架 Alias Pro - Desk Stand
+sonar	Alone in the Dark [Game].json	1	鬼屋魔影	鬼屋魔影 Alone in the Dark
+sonar	Among Us [Game].json	1	在我们之中	在我们之中 Among Us
+sonar	Aniimo [Game].json	1	奇遇世界	Aniimo Aniimo
+sonar	Anno 117_ Pax Romana [Game].json	1	纪元 117	纪元 117 Anno 117_ Pax Romana
+sonar	Ark survival evolved [Game].json	1	方舟 生存进化	方舟 生存进化 Ark survival evolved
+sonar	Armored Core VI_ Fires of Rubicon [Game].json	1	装甲核心 6	装甲核心 6 Armored Core VI_ Fires of Rubicon
+sonar	Assassin's Creed Black Flag Resynced [Game].json	1	刺客信条 黑旗	刺客信条 黑旗 Assassin's Creed Black Flag Resynced
+sonar	Assassin's Creed Mirage [Game].json	1	刺客信条 幻景	刺客信条 幻景 Assassin's Creed Mirage
+sonar	Assassin's Creed Odyssey [Game].json	1	刺客信条 奥德赛	刺客信条 奥德赛 Assassin's Creed Odyssey
+sonar	Assassin's Creed Origins [Game].json	1	刺客信条 起源	刺客信条 起源 Assassin's Creed Origins
+sonar	Assassin's Creed Shadows [Game].json	1	刺客信条 影	刺客信条 影 Assassin's Creed Shadows
+sonar	Assassin's Creed Valhalla [Game].json	1	刺客信条 英灵殿	刺客信条 英灵殿 Assassin's Creed Valhalla
+sonar	Assetto Corsa EVO [Game].json	1	神力科莎 · 进化	神力科莎 EVO Assetto Corsa EVO
+sonar	Assetto Corsa [Game].json	1	神力科莎	神力科莎 Assetto Corsa
+sonar	Atlas Fallen [Game].json	1	尘封大陆	尘封大陆 Atlas Fallen
+sonar	Atomic Heart [Game].json	1	原子之心	原子之心 Atomic Heart
+sonar	Avowed [Game].json	1	宣誓	宣誓 Avowed
+sonar	BLEACH Rebirth of Souls [Game].json	1	死神 魂魄觉醒	死神 魂魄觉醒 BLEACH Rebirth of Souls
+sonar	Backrooms_ Escape Together [Game].json	1	后室 一起逃脱	后室 一起逃脱 Backrooms_ Escape Together
+sonar	Balatro [Game].json	1	小丑牌	小丑牌 Balatro
+sonar	Baldur's Gate 3 [Game].json	1	博德之门 3	博德之门 3 Baldur's Gate 3
+sonar	Battlefield 2042 [Game].json	1	战地 2042	战地 2042 Battlefield 2042
+sonar	BeamNG.drive [Game].json	1	车祸模拟器	BeamNG.drive BeamNG.drive
+sonar	Beast of Reincarnation [Game].json	1	轮回之兽	Beast of Reincarnation Beast of Reincarnation
+sonar	Big Walk [Game].json	1	大步走	Big Walk Big Walk
+sonar	Black Myth_ Wukong [Game].json	1	黑神话 悟空	黑神话 悟空 Black Myth_ Wukong
+sonar	Bloons TD 6 [Game].json	1	气球塔防 6	气球塔防 6 Bloons TD 6
+sonar	Bodycam [Game].json	1	执法记录仪	执法记录仪 Bodycam
+sonar	Bombanana! [Game].json	1	炸弹香蕉	Bombanana! Bombanana!
+sonar	Borderlands 4 [Game].json	1	无主之地 4	无主之地 4 Borderlands 4
+sonar	Brawlhalla [Game].json	1	英灵神殿大乱斗	Brawlhalla Brawlhalla
+sonar	Broadcast High Pitch [Mic].json	4	播音 · 高音	播音 · 高音 Broadcast High Pitch
+sonar	Broadcast Low Pitch [Mic].json	4	播音 · 低音	播音 · 低音 Broadcast Low Pitch
+sonar	Broadcast [Chat].json	4	播音	播音 Broadcast
+sonar	COD MWIII Pro Preset [Game].json	1	使命召唤 现代战争3 · 专业	使命召唤 MWIII · 专业 COD MWIII Pro Preset 使命召唤 现代战争3 · 亚特兰大费兹 使命召唤 MWIII · ATL FaZe COD MWIII by ATL FaZe
+sonar	COD Modern Warfare II [Game].json	1	使命召唤 现代战争2	使命召唤 现代战争 II COD Modern Warfare II
+sonar	COD Warzone 2 [Game].json	1	使命召唤 战区 2	使命召唤 战区 2 COD Warzone 2
+sonar	CODE VEIN II [Game].json	1	噬血代码 2	噬血代码 2 CODE VEIN II
+sonar	COD_ Black Ops 6 [Game].json	1	使命召唤 黑色行动 6	使命召唤 黑色行动 6 COD_ Black Ops 6
+sonar	COD_ Black Ops 7 [Game].json	1	使命召唤 黑色行动 7	使命召唤 黑色行动 7 COD_ Black Ops 7
+sonar	COD_ Modern Warfare 4 [Game].json	1	使命召唤 现代战争 4	使命召唤 现代战争 4 COD_ Modern Warfare 4
+sonar	CS_GO Pro Preset [Game].json	1	反恐精英 全球攻势 · 专业预设	CS:GO · 专业预设 CS_GO Pro Preset 反恐精英 全球攻势 · 费兹战队 CS:GO · FaZe CS_GO by FaZe
+sonar	CS_GO by Valve [Game].json	1	反恐精英 全球攻势 · 维尔福	CS:GO · Valve CS_GO by Valve
+sonar	Call of Duty_ Modern Warfare 3 [Game].json	1	使命召唤 现代战争 3	使命召唤 现代战争 3 Call of Duty_ Modern Warfare 3
+sonar	Castlevania_ Belmont's Curse [Game].json	1	恶魔城 贝尔蒙特的诅咒	恶魔城 贝尔蒙特的诅咒 Castlevania_ Belmont's Curse
+sonar	Cat Quest III [Game].json	1	猫咪斗恶龙 3	猫咪斗恶龙 3 Cat Quest III
+sonar	Clair Obscur_ Expedition 33 [Game].json	1	光与影 33 号远征队	光与影 33 号远征队 Clair Obscur_ Expedition 33
+sonar	Commandos_ Origins [Game].json	1	盟军敢死队 起源	盟军敢死队 起源 Commandos_ Origins
+sonar	Content Warning [Game].json	1	内容警告	内容警告 Content Warning
+sonar	Control Resonant [Game].json	1	控制 · 共鸣	Control Resonant Control Resonant
+sonar	Crimson Desert [Game].json	1	红色沙漠	红色沙漠 Crimson Desert
+sonar	Cult of the Lamb [Game].json	1	咩咩启示录	咩咩启示录 Cult of the Lamb
+sonar	Cyberpunk 2077 [Game].json	1	赛博朋克 2077	赛博朋克 2077 Cyberpunk 2077
+sonar	DEAD OR ALIVE Xtreme [Game].json	1	死或生 沙滩排球	死或生 沙滩排球 DEAD OR ALIVE Xtreme
+sonar	DOOM_ The Dark Ages [Game].json	1	毁灭战士 黑暗时代	毁灭战士 黑暗时代 DOOM_ The Dark Ages
+sonar	Darkest Dungeon II [Game].json	1	暗黑地牢 2	暗黑地牢 2 Darkest Dungeon II
+sonar	Dave the diver [Game].json	1	潜水员戴夫	潜水员戴夫 Dave the diver
+sonar	DayZ [Game].json	1	僵尸末日	僵尸末日 DayZ
+sonar	Dead Island 2 [Game].json	1	死亡岛 2	死亡岛 2 Dead Island 2
+sonar	Dead by daylight [Game].json	1	黎明杀机	黎明杀机 Dead by daylight
+sonar	Deadlock [Game].json	1	死锁	死锁 Deadlock
+sonar	Death Stranding [Game].json	1	死亡搁浅	死亡搁浅 Death Stranding
+sonar	Deep Rock Galactic_ Rogue Core [Game].json	1	深岩银河 叛逆核心	深岩银河 叛逆核心 Deep Rock Galactic_ Rogue Core
+sonar	Deep Voice [Mic].json	4	低沉人声	低沉人声 Deep Voice 低沉人声 低沉人声 Deep voice
+sonar	Deltarune [Game].json	1	三角符文	三角符文 Deltarune
+sonar	Destiny 2 by Bungie [Game].json	1	命运2 · 邦吉	命运 2 · Bungie Destiny 2 by Bungie
+sonar	Diablo IV by Blizzard [Game].json	1	暗黑破坏神 4 · 暴雪	暗黑破坏神 4 · 暴雪 Diablo IV by Blizzard
+sonar	Digimon Story Time Stranger [Game].json	1	数码宝贝物语 时空异客	数码宝贝物语 时空异客 Digimon Story Time Stranger
+sonar	Disney Epic Mickey_ Rebrushed [Game].json	1	迪士尼传奇米奇 重制版	迪士尼传奇米奇 重制版 Disney Epic Mickey_ Rebrushed
+sonar	Dispatch [Game].json	1	超英派遣中心	超英派遣中心 Dispatch
+sonar	Doki Doki Literature Club! [Game].json	1	心跳文学部	心跳文学部 Doki Doki Literature Club!
+sonar	Dota 2 [Game].json	1	刀塔 2	刀塔 2 Dota 2
+sonar	Dragon Age_ The Veilguard [Game].json	1	龙腾世纪 影障守护者	龙腾世纪 影障守护者 Dragon Age_ The Veilguard
+sonar	Dragon Quest III HD-2D Remake [Game].json	1	勇者斗恶龙3 · 高清重制	勇者斗恶龙 3 HD-2D Dragon Quest III HD-2D Remake
+sonar	Dragon Quest VII Reimagined [Game].json	1	勇者斗恶龙 7 重制版	勇者斗恶龙 7 重制版 Dragon Quest VII Reimagined
+sonar	Dragon ball_ Sparking! ZERO [Game].json	1	七龙珠 电光炸裂 · 零	七龙珠 电光炸裂 ZERO Dragon ball_ Sparking! ZERO
+sonar	Dragon's Dogma 2 [Game].json	1	龙之信条 2	龙之信条 2 Dragon's Dogma 2
+sonar	Dune_ Awakening [Game].json	1	沙丘 觉醒	沙丘 觉醒 Dune_ Awakening
+sonar	Dungeon Fighter Online [Game].json	1	地下城与勇士	地下城与勇士 Dungeon Fighter Online
+sonar	Duskfade [Game].json	1	暮色消逝	Duskfade Duskfade
+sonar	Dying Light 2 [Game].json	1	消逝的光芒 2	消逝的光芒 2 Dying Light 2
+sonar	Dying Light_ The Beast [Game].json	1	消逝的光芒 困兽	消逝的光芒 困兽 Dying Light_ The Beast
+sonar	Dynasty Warriors_ Origins [Game].json	1	真三国无双 起源	真三国无双 起源 Dynasty Warriors_ Origins
+sonar	EA SPORTS FC 26 [Game].json	1	艺电足球26	EA SPORTS FC 26 EA SPORTS FC 26
+sonar	EA Sports FC 24 [Game].json	1	艺电足球24	EA Sports FC 24 EA Sports FC 24
+sonar	EA Sports FC 25 [Game].json	1	艺电足球25	EA Sports FC 25 EA Sports FC 25
+sonar	EA Sports FC 27 [Game].json	1	艺电足球27	EA Sports FC 27 EA Sports FC 27
+sonar	Elden Ring Nightreign [Game].json	1	艾尔登法环 黑夜君临	艾尔登法环 黑夜君临 Elden Ring Nightreign
+sonar	Elden Ring [Game].json	1	艾尔登法环	艾尔登法环 Elden Ring
+sonar	Enotria_ The last song [Game].json	1	艾诺提亚 失落之歌	艾诺提亚 失落之歌 Enotria_ The last song
+sonar	Enshrouded [Game].json	1	雾锁王国	雾锁王国 Enshrouded
+sonar	Escape from Tarkov_ Arena [Game].json	1	逃离塔科夫 竞技场	逃离塔科夫 竞技场 Escape from Tarkov_ Arena
+sonar	Escape the Backrooms [Game].json	1	逃离后室	逃离后室 Escape the Backrooms
+sonar	Euro Truck Simulator 2 [Game].json	1	欧洲卡车模拟 2	欧洲卡车模拟 2 Euro Truck Simulator 2
+sonar	Exoprimal [Game].json	1	原始袭变	原始袭变 Exoprimal
+sonar	F1 by Mercedes-AMG Petronas Esports Team [Game].json	1	一级方程式 · 梅赛德斯车队	F1 · 梅赛德斯车队 F1 by Mercedes-AMG Petronas Esports Team
+sonar	FANTASIAN Neo Dimension [Game].json	1	幻想世界 · 新维度	FANTASIAN Neo Dimension FANTASIAN Neo Dimension
+sonar	FATAL FURY_ City of the Wolves [Game].json	1	饿狼传说 群狼之城	饿狼传说 群狼之城 FATAL FURY_ City of the Wolves
+sonar	FBC_ Firebreak [Game].json	1	联邦控制局 · 防火带	FBC 防火带 FBC_ Firebreak
+sonar	Factorio [Game].json	1	异星工厂	异星工厂 Factorio
+sonar	Fall Guys [Game].json	1	糖豆人	糖豆人 Fall Guys
+sonar	Fallout 76 [Game].json	1	辐射 76	辐射 76 Fallout 76
+sonar	Far Far West [Game].json	1	遥远西部	Far Far West Far Far West
+sonar	Farlight 84 [Game].json	1	高能英雄国际版	Farlight 84 Farlight 84
+sonar	Final Fantasy VII Rebirth [Game].json	1	最终幻想 7 重生	最终幻想 7 重生 Final Fantasy VII Rebirth
+sonar	Final Fantasy XIV Online [Game].json	1	最终幻想 14	最终幻想 14 Final Fantasy XIV Online
+sonar	Final Fantasy XVI [Game].json	1	最终幻想 16	最终幻想 16 Final Fantasy XVI
+sonar	Fortnite Ballistic [Game].json	1	堡垒之夜 弹道	堡垒之夜 弹道 Fortnite Ballistic
+sonar	Fortnite Pro Preset [Game].json	1	堡垒之夜 · 专业预设	堡垒之夜 · 专业预设 Fortnite Pro Preset 堡垒之夜 · 费兹战队 堡垒之夜 · FaZe Fortnite by FaZe
+sonar	Fortnite by SCROLL [Game].json	1	堡垒之夜 · 滚轮	堡垒之夜 · SCROLL Fortnite by SCROLL
+sonar	Fortnite by SKY [Game].json	1	堡垒之夜 · 天空	堡垒之夜 · SKY Fortnite by SKY
+sonar	Forza Horizon 5 [Game].json	1	极限竞速 地平线 5	极限竞速 地平线 5 Forza Horizon 5
+sonar	Forza Horizon 6 [Game].json	1	极限竞速 地平线 6	极限竞速 地平线 6 Forza Horizon 6
+sonar	Forza Motorsport [Game].json	1	极限竞速	极限竞速 Forza Motorsport
+sonar	FragPunk [Game].json	1	界外狂潮	界外狂潮 FragPunk
+sonar	Frostpunk 2 [Game].json	1	冰汽时代 2	冰汽时代 2 Frostpunk 2
+sonar	GTA V [Game].json	1	侠盗猎车手 5	侠盗猎车手 5 GTA V
+sonar	Gamble With Your Friends [Game].json	1	与好友豪赌	Gamble With Your Friends Gamble With Your Friends
+sonar	Gears of War_ E-Day [Game].json	1	战争机器 事变日	战争机器 事变日 Gears of War_ E-Day
+sonar	Geometry Dash [Game].json	1	几何冲刺	几何冲刺 Geometry Dash
+sonar	Ghost of Tsushima [Game].json	1	对马岛之魂	对马岛之魂 Ghost of Tsushima
+sonar	God of War Ragnarok [Game].json	1	战神 诸神黄昏	战神 诸神黄昏 God of War Ragnarok
+sonar	Gray Zone Warfare [Game].json	1	灰区战争	灰区战争 Gray Zone Warfare
+sonar	Grounded 2 [Game].json	1	禁闭求生 2	禁闭求生 2 Grounded 2
+sonar	Grounded [Game].json	1	禁闭求生	禁闭求生 Grounded
+sonar	Guild Wars 2 [Game].json	1	激战 2	激战 2 Guild Wars 2
+sonar	Gundam Breaker 4 [Game].json	1	高达破坏者 4	高达破坏者 4 Gundam Breaker 4
+sonar	Hades II [Game].json	1	哈迪斯 2	哈迪斯 2 Hades II
+sonar	Halo Infinite [Game].json	1	光环 无限	光环 无限 Halo Infinite
+sonar	Halo_ Campaign Evolved [Game].json	1	光环 战役进化	光环 战役进化 Halo_ Campaign Evolved
+sonar	Harry Potter Quidditch Champions [Game].json	1	哈利波特 魁地奇锦标赛	哈利波特 魁地奇锦标赛 Harry Potter Quidditch Champions
+sonar	Hearthstone [Game].json	1	炉石传说	炉石传说 Hearthstone
+sonar	Heave Ho 2 [Game].json	1	嘿哟走你2	Heave Ho 2 Heave Ho 2
+sonar	Hell Let Loose [Game].json	1	人间地狱	人间地狱 Hell Let Loose
+sonar	Helldivers 2 [Game].json	1	绝地潜兵 2	绝地潜兵 2 Helldivers 2
+sonar	Hi-Fi RUSH [Game].json	1	完美音浪	完美音浪 Hi-Fi RUSH
+sonar	Highguard [Game].json	1	巅峰守卫	Highguard Highguard
+sonar	Hogwarts Legacy [Game].json	1	霍格沃茨之遗	霍格沃茨之遗 Hogwarts Legacy
+sonar	Hollow Knight [Game].json	1	空洞骑士	空洞骑士 Hollow Knight
+sonar	Hollow Knight_ Silksong [Game].json	1	空洞骑士 丝之歌	空洞骑士 丝之歌 Hollow Knight_ Silksong
+sonar	Horizon Forbidden West [Game].json	1	地平线 西之绝境	地平线 西之绝境 Horizon Forbidden West
+sonar	Horizon Zero Dawn Remastered [Game].json	1	地平线 零之曙光 重制版	地平线 零之曙光 重制版 Horizon Zero Dawn Remastered
+sonar	How to fish [Game].json	1	如何钓鱼	How to fish How to fish
+sonar	Hunt_ Showdown [Game].json	1	猎杀 对决	猎杀 对决 Hunt_ Showdown
+sonar	Hytale [Game].json	1	海泰尔	Hytale Hytale
+sonar	Immortals of Aveum [Game].json	1	不朽者传奇	不朽者传奇 Immortals of Aveum
+sonar	Indiana Jones And The Great Circle [Game].json	1	夺宝奇兵 古老之圈	夺宝奇兵 古老之圈 Indiana Jones And The Great Circle
+sonar	Infinity Nikki [Game].json	1	无限暖暖	无限暖暖 Infinity Nikki
+sonar	Jujutsu Kaisen Cursed Clash [Game].json	1	咒术回战 双华乱舞	咒术回战 双华乱舞 Jujutsu Kaisen Cursed Clash
+sonar	Killing Floor 3 [Game].json	1	杀戮空间 3	杀戮空间 3 Killing Floor 3
+sonar	Kingdom Come_ Deliverance II [Game].json	1	天国 拯救 2	天国 拯救 2 Kingdom Come_ Deliverance II
+sonar	Kunitsu-Gami_ Path of the Goddess [Game].json	1	祇 女神之路	祇 女神之路 Kunitsu-Gami_ Path of the Goddess
+sonar	LEGO Horizon Adventures [Game].json	1	乐高地平线大冒险	乐高地平线大冒险 LEGO Horizon Adventures
+sonar	Last Epoch [Game].json	1	最后纪元	最后纪元 Last Epoch
+sonar	Left 4 Dead 2 [Game].json	1	求生之路 2	求生之路 2 Left 4 Dead 2
+sonar	Less Nasal [Chat].json	4	减弱鼻音	减弱鼻音 Less Nasal 减弱鼻音 减弱鼻音 Less Nasal
+sonar	Lethal Company [Game].json	1	致命公司	致命公司 Lethal Company
+sonar	Lies of P [Game].json	1	匹诺曹的谎言	匹诺曹的谎言 Lies of P
+sonar	Life is Strange_ Double Exposure [Game].json	1	奇异人生 双重曝光	奇异人生 双重曝光 Life is Strange_ Double Exposure
+sonar	Like a Dragon_ Infinite Wealth [Game].json	1	如龙 8	如龙 8 Like a Dragon_ Infinite Wealth
+sonar	Like a Dragon_ Pirate Yakuza in Hawaii [Game].json	1	如龙 8 外传 夏威夷海盗	如龙 8 外传 夏威夷海盗 Like a Dragon_ Pirate Yakuza in Hawaii
+sonar	Lineage 2 [Game].json	1	天堂 2	天堂 2 Lineage 2
+sonar	Little Nightmares III [Game].json	1	小小梦魇 3	小小梦魇 3 Little Nightmares III
+sonar	Lords of the Fallen [Game].json	1	堕落之主	堕落之主 Lords of the Fallen
+sonar	Lost Ark [Game].json	1	命运方舟	命运方舟 Lost Ark
+sonar	MARVEL Tokon_ Fighting Souls [Game].json	1	漫威斗魂	漫威斗魂 MARVEL Tokon_ Fighting Souls
+sonar	MOUSE_ P.I. For Hire [Game].json	1	鼠胆妙探	MOUSE: P.I. For Hire MOUSE_ P.I. For Hire
+sonar	Madden NFL 25 [Game].json	1	麦登橄榄球25	Madden NFL 25 Madden NFL 25
+sonar	Mafia_ The Old Country [Game].json	1	四海兄弟 故乡	四海兄弟 故乡 Mafia_ The Old Country
+sonar	Marathon [Game].json	1	马拉松	马拉松 Marathon
+sonar	Marvel's Spider-Man 2 [Game].json	1	漫威蜘蛛侠 2	漫威蜘蛛侠 2 Marvel's Spider-Man 2
+sonar	Meccha Chameleon [Game].json	1	超级变色龙	Meccha Chameleon Meccha Chameleon
+sonar	Megabonk [Game].json	1	超级邦克	Megabonk Megabonk
+sonar	Metaphor_ ReFantazio [Game].json	1	暗喻幻想	暗喻幻想 Metaphor_ ReFantazio
+sonar	Microsoft Flight Simulator 2024 [Game].json	1	微软模拟飞行 2024	微软模拟飞行 2024 Microsoft Flight Simulator 2024
+sonar	Monster Hunter Rise [Game].json	1	怪物猎人 崛起	怪物猎人 崛起 Monster Hunter Rise
+sonar	Monster Hunter Stories 3_ Twisted Reflection [Game].json	1	怪物猎人物语 3	怪物猎人物语 3 Monster Hunter Stories 3_ Twisted Reflection
+sonar	Monster Hunter Wilds [Game].json	1	怪物猎人 荒野	怪物猎人 荒野 Monster Hunter Wilds
+sonar	Monster Hunter World [Game].json	1	怪物猎人 世界	怪物猎人 世界 Monster Hunter World
+sonar	Monster Train 2 [Game].json	1	怪物火车 2	怪物火车 2 Monster Train 2
+sonar	Moon Sweepers [Game].json	1	月球清扫队	Moon Sweepers Moon Sweepers
+sonar	Moonlight Peaks [Game].json	1	月光峰	Moonlight Peaks Moonlight Peaks
+sonar	Mortal Kombat 1 [Game].json	1	真人快打 1	真人快打 1 Mortal Kombat 1
+sonar	Mortal Shell II [Game].json	1	致命躯壳 2	致命躯壳 2 Mortal Shell II
+sonar	MultiVersus [Game].json	1	华纳大乱斗	MultiVersus MultiVersus
+sonar	Music - Afrobeats [Game].json	2	音乐 · 非洲节拍	音乐 · 非洲节拍 Music - Afrobeats
+sonar	Music - Bright [Game].json	2	音乐 · 明亮	音乐 · 明亮 Music - Bright
+sonar	Music - Classical [Game].json	2	音乐 · 古典	音乐 · 古典 Music - Classical
+sonar	Music - Electronic Dance Music (EDM) [Game].json	2	音乐 · 电子舞曲	音乐 · 电子舞曲 Music - Electronic Dance Music (EDM)
+sonar	Music - Hip-HopRap [Game].json	2	音乐 · 嘻哈与说唱	音乐 · 嘻哈与说唱 Music - Hip-HopRap
+sonar	Music - Jazz [Game].json	2	音乐 · 爵士	音乐 · 爵士 Music - Jazz
+sonar	Music - K-Pop [Game].json	2	音乐 · 韩流	音乐 · 韩流 Music - K-Pop
+sonar	Music - Lo-fi Chill [Game].json	2	音乐 · 低保真休闲	音乐 · 低保真休闲 Music - Lo-fi Chill
+sonar	Music - Metal [Game].json	2	音乐 · 金属	音乐 · 金属 Music - Metal
+sonar	Music - Pop [Game].json	2	音乐 · 流行	音乐 · 流行 Music - Pop
+sonar	Music - Punchy [Game].json	2	音乐 · 强劲节奏	音乐 · 强劲节奏 Music - Punchy
+sonar	Music - Reggae [Game].json	2	音乐 · 雷鬼	音乐 · 雷鬼 Music - Reggae
+sonar	Music - Rock [Game].json	2	音乐 · 摇滚	音乐 · 摇滚 Music - Rock
+sonar	Music - Synthwave [Game].json	2	音乐 · 合成器浪潮	音乐 · 合成器浪潮 Music - Synthwave
+sonar	Music - Trap [Game].json	2	音乐 · 陷阱说唱	音乐 · 陷阱说唱 Music - Trap
+sonar	NBA 2K24 [Game].json	1	美职篮24	NBA 2K24 NBA 2K24
+sonar	NieR_Automata [Game].json	1	尼尔 机械纪元	尼尔 机械纪元 NieR_Automata
+sonar	Ninja Gaiden 4 [Game].json	1	忍者龙剑传 4	忍者龙剑传 4 Ninja Gaiden 4
+sonar	Nioh 3 [Game].json	1	仁王 3	仁王 3 Nioh 3
+sonar	No Man's Sky [Game].json	1	无人深空	无人深空 No Man's Sky
+sonar	No Rest for the Wicked [Game].json	1	恶意不息	恶意不息 No Rest for the Wicked
+sonar	Octopath Traveler II [Game].json	1	歧路旅人 2	歧路旅人 2 Octopath Traveler II
+sonar	Once Human [Game].json	1	七日世界 · 阴阳师	七日世界 Once Human 阴阳师 阴阳师 Onmyoji
+sonar	Onimusha_ Way of the Sword [Game].json	1	鬼武者 剑之道	鬼武者 剑之道 Onimusha_ Way of the Sword
+sonar	Out of Sight [Game].json	1	视线之外	Out of Sight Out of Sight
+sonar	PEAK [Game].json	1	攀登高峰	攀登高峰 PEAK
+sonar	Palworld [Game].json	1	幻兽帕鲁	幻兽帕鲁 Palworld
+sonar	Path of Exile 2 [Game].json	1	流放之路 1 与 2	流放之路 2 Path of Exile 2 流放之路 流放之路 Path of Exile
+sonar	Payday 3 [Game].json	1	收获日 3	收获日 3 Payday 3
+sonar	Persona 3 Reload [Game].json	1	女神异闻录3 · 重制版	女神异闻录 3 Reload Persona 3 Reload
+sonar	Persona5_ The Phantom X [Game].json	1	女神异闻录 夜幕魅影	女神异闻录 夜幕魅影 Persona5_ The Phantom X
+sonar	Phantom Blade Zero [Game].json	1	影之刃零	影之刃零 Phantom Blade Zero
+sonar	Phasmophobia [Game].json	1	恐鬼症	恐鬼症 Phasmophobia
+sonar	Podcast [Chat].json	4	播客人声	播客人声 Podcast 播客 播客 Podcast
+sonar	Pragmata [Game].json	1	识质存在	识质存在 Pragmata
+sonar	Prince of Persia The Lost Crown [Game].json	1	波斯王子 失落的王冠	波斯王子 失落的王冠 Prince of Persia The Lost Crown
+sonar	Project Zomboid [Game].json	1	僵尸毁灭工程	僵尸毁灭工程 Project Zomboid
+sonar	Project_ Playtime [Game].json	1	计划 · 游戏时间	Project: Playtime Project_ Playtime
+sonar	R.E.P.O. [Game].json	1	回收行动	R.E.P.O. · 回收行动 R.E.P.O.
+sonar	REMATCH [Game].json	1	足球再战	REMATCH REMATCH
+sonar	ROMEO IS A DEAD MAN [Game].json	1	罗密欧是个死人	ROMEO IS A DEAD MAN ROMEO IS A DEAD MAN
+sonar	RV There Yet [Game].json	1	房车到哪了	RV There Yet RV There Yet
+sonar	Raft [Game].json	1	木筏求生	木筏求生 Raft
+sonar	Rainbow Six Extraction by Ubisoft [Game].json	1	彩虹六号 异种 · 育碧	彩虹六号 异种 · 育碧 Rainbow Six Extraction by Ubisoft
+sonar	Rainbow Six Siege [Game].json	1	彩虹六号 围攻	彩虹六号 围攻 Rainbow Six Siege
+sonar	Rainbow Six Siege by Ubisoft [Game].json	1	彩虹六号 围攻 · 育碧	彩虹六号 围攻 · 育碧 Rainbow Six Siege by Ubisoft
+sonar	Raji_ An Ancient Epic [Game].json	1	拉吉 · 远古传奇	Raji: An Ancient Epic Raji_ An Ancient Epic
+sonar	Ready or Not [Game].json	1	严阵以待	严阵以待 Ready or Not
+sonar	Reanimal [Game].json	1	生灵重塑	生灵重塑 Reanimal
+sonar	Red Dead Redemption 2 [Game].json	1	荒野大镖客 救赎 2	荒野大镖客 救赎 2 Red Dead Redemption 2
+sonar	Redfall [Game].json	1	红霞岛	红霞岛 Redfall
+sonar	Remnant II [Game].json	1	遗迹 2	遗迹 2 Remnant II
+sonar	Resident Evil 2 Remake [Game].json	1	生化危机 2 重制版	生化危机 2 重制版 Resident Evil 2 Remake
+sonar	Resident Evil 3 Remake [Game].json	1	生化危机 3 重制版	生化危机 3 重制版 Resident Evil 3 Remake
+sonar	Resident Evil 4 Remake [Game].json	1	生化危机 4 重制版	生化危机 4 重制版 Resident Evil 4 Remake
+sonar	Resident Evil 7 Biohazard [Game].json	1	生化危机 7	生化危机 7 Resident Evil 7 Biohazard
+sonar	Resident Evil Requiem [Game].json	1	生化危机 安魂曲	生化危机 安魂曲 Resident Evil Requiem
+sonar	Resident Evil Village [Game].json	1	生化危机 村庄	生化危机 村庄 Resident Evil Village
+sonar	Resonance_ A Plague Tale Legacy [Game].json	1	共鸣 · 瘟疫传说遗产	Resonance: A Plague Tale Legacy Resonance_ A Plague Tale Legacy
+sonar	Risk of Rain 2 [Game].json	1	雨中冒险 2	雨中冒险 2 Risk of Rain 2
+sonar	Rob Run [Game].json	1	抢了就跑	Rob Run Rob Run
+sonar	Roblox [Game].json	1	罗布乐思	罗布乐思 Roblox
+sonar	Robocop_ Rogue City [Game].json	1	机械战警 暴戾都市	机械战警 暴戾都市 Robocop_ Rogue City
+sonar	Rocket League [Game].json	1	火箭联盟	火箭联盟 Rocket League
+sonar	Rust [Game].json	1	腐蚀	腐蚀 Rust
+sonar	S.T.A.L.K.E.R. 2_ Heart of Chornobyl [Game].json	1	潜行者 2 切尔诺贝利之心	潜行者 2 切尔诺贝利之心 S.T.A.L.K.E.R. 2_ Heart of Chornobyl
+sonar	SILENT HILL f [Game].json	1	寂静岭 · 花	寂静岭 f SILENT HILL f
+sonar	STAR WARS Battlefront II [Game].json	1	星球大战 前线 2	星球大战 前线 2 STAR WARS Battlefront II
+sonar	STAR WARS Zero Company [Game].json	1	星球大战 · 零号连队	STAR WARS Zero Company STAR WARS Zero Company
+sonar	Schedule I [Game].json	1	一级管制	Schedule I Schedule I
+sonar	Sea of Thieves [Game].json	1	盗贼之海	盗贼之海 Sea of Thieves
+sonar	Senua's Saga_ Hellblade II [Game].json	1	地狱之刃 2	地狱之刃 2 Senua's Saga_ Hellblade II
+sonar	Shift At Midnight [Game].json	1	午夜换班	Shift At Midnight Shift At Midnight
+sonar	Shin Megami Tensei 5_ Vengeance [Game].json	1	真女神转生 5 复仇	真女神转生 5 复仇 Shin Megami Tensei 5_ Vengeance
+sonar	Sid Meier's Civilization VII [Game].json	1	文明 7	文明 7 Sid Meier's Civilization VII
+sonar	Sifu [Game].json	1	师父	师父 Sifu
+sonar	Silent Hill 2 [Game].json	1	寂静岭 2	寂静岭 2 Silent Hill 2
+sonar	Silent Hill_ Townfall [Game].json	1	寂静岭 · 小镇陷落	Silent Hill: Townfall Silent Hill_ Townfall
+sonar	Skull and Bones [Game].json	1	碧海黑帆	碧海黑帆 Skull and Bones
+sonar	Sky_ Children of the Light [Game].json	1	光遇	光遇 Sky_ Children of the Light
+sonar	Slay the Spire 2 [Game].json	1	杀戮尖塔 2	杀戮尖塔 2 Slay the Spire 2
+sonar	Smite 2 [Game].json	1	神之浩劫 2	神之浩劫 2 Smite 2
+sonar	Sniper Elite_ Resistance [Game].json	1	狙击精英 抵抗	狙击精英 抵抗 Sniper Elite_ Resistance
+sonar	Sons Of The Forest [Game].json	1	森林之子	森林之子 Sons Of The Forest
+sonar	South of Midnight [Game].json	1	午夜之南	午夜之南 South of Midnight
+sonar	Split Fiction [Game].json	1	双影奇境	双影奇境 Split Fiction
+sonar	Splitgate 2 [Game].json	1	分裂之门 2	分裂之门 2 Splitgate 2
+sonar	Splitgate [Game].json	1	分裂之门	分裂之门 Splitgate
+sonar	Star Trucker [Game].json	1	星际卡车司机	星际卡车司机 Star Trucker
+sonar	Star Wars Jedi_ Survivor [Game].json	1	星球大战 绝地 幸存者	星球大战 绝地 幸存者 Star Wars Jedi_ Survivor
+sonar	Star Wars Outlaws [Game].json	1	星球大战 亡命之徒	星球大战 亡命之徒 Star Wars Outlaws
+sonar	Star citizen [Game].json	1	星际公民	星际公民 Star citizen
+sonar	StarRupture [Game].json	1	星球裂变	StarRupture StarRupture
+sonar	Stardew Valley [Game].json	1	星露谷物语	星露谷物语 Stardew Valley
+sonar	Starfield [Game].json	1	星空	星空 Starfield
+sonar	Stellar Blade [Game].json	1	星刃	星刃 Stellar Blade
+sonar	Stray [Game].json	1	迷失	迷失 Stray
+sonar	Street Fighter 6 [Game].json	1	街头霸王 6	街头霸王 6 Street Fighter 6
+sonar	Subnautica 2 [Game].json	1	深海迷航 2	深海迷航 2 Subnautica 2
+sonar	Suicide Squad_ Kill the Justice League [Game].json	1	自杀小队 战胜正义联盟	自杀小队 战胜正义联盟 Suicide Squad_ Kill the Justice League
+sonar	System Shock 2_ 25th Anniversary Remaster [Game].json	1	网络奇兵 2 重制版	网络奇兵 2 重制版 System Shock 2_ 25th Anniversary Remaster
+sonar	System shock [Game].json	1	网络奇兵	网络奇兵 System shock
+sonar	Tales of Kenzera_ ZAU [Game].json	1	肯泽拉传说 · 扎乌	Tales of Kenzera: ZAU Tales of Kenzera_ ZAU
+sonar	Team Fortress 2 [Game].json	1	军团要塞 2	军团要塞 2 Team Fortress 2
+sonar	Teenage Mutant Ninja Turtles_ Splintered Fate [Game].json	1	忍者神龟 破碎命运	忍者神龟 破碎命运 Teenage Mutant Ninja Turtles_ Splintered Fate
+sonar	Tekken 8 [Game].json	1	铁拳 8	铁拳 8 Tekken 8
+sonar	Terraria [Game].json	1	泰拉瑞亚	泰拉瑞亚 Terraria
+sonar	The Alters [Game].json	1	多重人生	多重人生 The Alters
+sonar	The Binding of Isaac_ Rebirth [Game].json	1	以撒的结合 重生	以撒的结合 重生 The Binding of Isaac_ Rebirth
+sonar	The Blood of Dawnwalker [Game].json	1	黎明行者之血	The Blood of Dawnwalker The Blood of Dawnwalker
+sonar	The Division 2 [Game].json	1	全境封锁 2	全境封锁 2 The Division 2
+sonar	The Elder Scrolls Online [Game].json	1	上古卷轴网络版	上古卷轴 Online The Elder Scrolls Online
+sonar	The First Berserker_ Khazan [Game].json	1	第一狂战士 卡赞	第一狂战士 卡赞 The First Berserker_ Khazan
+sonar	The First Descendant [Game].json	1	第一后裔	第一后裔 The First Descendant
+sonar	The Last of Us Part II Remastered [Game].json	1	最后生还者 2 重制版	最后生还者 2 重制版 The Last of Us Part II Remastered
+sonar	The Outer Worlds 2 [Game].json	1	天外世界 2	天外世界 2 The Outer Worlds 2
+sonar	The Outlast Trials [Game].json	1	逃生 试炼	逃生 试炼 The Outlast Trials
+sonar	The Sinking City 2 [Game].json	1	沉没之城 2	沉没之城 2 The Sinking City 2
+sonar	The Witcher 3 [Game].json	1	巫师 3	巫师 3 The Witcher 3
+sonar	The last of us Part I [Game].json	1	最后生还者 第一部	最后生还者 第一部 The last of us Part I
+sonar	Throne and Liberty [Game].json	1	王权与自由	王权与自由 Throne and Liberty
+sonar	Tony Hawk's Pro Skater 3 + 4 [Game].json	1	托尼霍克职业滑板3与4	Tony Hawk's Pro Skater 3 + 4 Tony Hawk's Pro Skater 3 + 4
+sonar	Tukoni_ Forest Keepers [Game].json	1	图科尼 · 森林守护者	Tukoni: Forest Keepers Tukoni_ Forest Keepers
+sonar	UFL [Game].json	1	终极足球联赛	UFL UFL
+sonar	V Rising [Game].json	1	夜族崛起	夜族崛起 V Rising
+sonar	Valheim [Game].json	1	英灵神殿	英灵神殿 Valheim
+sonar	Vampire_ The Masquerade - Bloodhunt [Game].json	1	吸血鬼 避世血族 · 血猎	Vampire: The Masquerade - Bloodhunt Vampire_ The Masquerade - Bloodhunt
+sonar	Vampire_ The Masquerade - Bloodlines 2 [Game].json	1	吸血鬼 避世血族 · 血族2	Vampire: The Masquerade - Bloodlines 2 Vampire_ The Masquerade - Bloodlines 2
+sonar	Virtua Fighter 5 R.E.V.O World Stage [Game].json	1	虚拟战士5 · 世界舞台	Virtua Fighter 5 R.E.V.O World Stage Virtua Fighter 5 R.E.V.O World Stage
+sonar	Visions of Mana [Game].json	1	圣剑传说 · 玛娜幻象	Visions of Mana Visions of Mana
+sonar	WWE 2K25 [Game].json	1	美国职业摔角25	WWE 2K25 WWE 2K25
+sonar	Walkie Talkie [Chat].json	5	对讲机	对讲机 Walkie Talkie 对讲机 对讲机 Walkie Talkie
+sonar	War Thunder [Game].json	1	战争雷霆	战争雷霆 War Thunder
+sonar	Wardogs [Game].json	1	战争之犬	Wardogs Wardogs
+sonar	Warframe [Game].json	1	星际战甲	星际战甲 Warframe
+sonar	Warhammer 40,000_ Boltgun [Game].json	1	战锤四万 · 爆矢枪	战锤 40K 爆矢枪 Warhammer 40,000_ Boltgun
+sonar	Warhammer 40,000_ Space Marine 2 [Game].json	1	战锤四万 · 星际战士2	战锤 40K 星际战士 2 Warhammer 40,000_ Space Marine 2
+sonar	Warhammer_ Vermintide 2 [Game].json	1	战锤 末世鼠疫 2	战锤 末世鼠疫 2 Warhammer_ Vermintide 2
+sonar	Way of the hunter [Game].json	1	猎人之路	猎人之路 Way of the hunter
+sonar	Windrose [Game].json	1	风之罗盘	Windrose Windrose
+sonar	Wo Long_ Fallen Dynasty [Game].json	1	卧龙 苍天陨落	卧龙 苍天陨落 Wo Long_ Fallen Dynasty
+sonar	World of Tanks [Game].json	1	坦克世界	坦克世界 World of Tanks
+sonar	World of Warcraft [Game].json	1	魔兽世界	魔兽世界 World of Warcraft
+sonar	XDefiant [Game].json	1	不羁联盟	不羁联盟 XDefiant
+sonar	Yakuza 0 [Game].json	1	如龙 0	如龙 0 Yakuza 0
+sonar	Yakuza Kiwami 3 [Game].json	1	如龙 极 3	如龙 极 3 Yakuza Kiwami 3
+sonar	iRacing [Game].json	1	拟真赛车	iRacing iRacing
+sonar	inZOI [Game].json	1	云族裔	inZOI inZOI
+sonar	skate. [Game].json	1	滑板	skate. skate.
+sculpt	Bass Boost	2	低音增强 · 十六段	Bass Boost
+sculpt	Rock	2	摇滚	Rock
+sculpt	Pop	2	流行 · 十六段	Pop
+sculpt	Jazz	2	爵士	Jazz
+sculpt	Classical	2	古典	Classical
+sculpt	Vocal	4	人声聚焦	Vocal
+edge	FPS Competitive	1	射击竞技	FPS Competitive
+edge	Gunfire Tamer	1	枪声柔化	Gunfire Tamer
+edge	Immersive 3D	3	沉浸影院	Immersive 3D
+edge	Warm	2	温暖柔和	Warm
+edge	Bass Boost	2	浑厚低音	Bass Boost
+voice	telephone	5	电话听筒	telephone
+voice	megaphone	5	扩音喇叭	megaphone
+voice	radio	5	老式收音机	radio
+voice	underwater	5	水下听感	underwater
+voice	villain	5	反派低沉音	villain
+voice	squeaky	5	尖细嗓音	squeaky

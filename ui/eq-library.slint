@@ -50,7 +50,7 @@ component QueryBox inherits Rectangle {
     }
     if PresetLibrary.query=="" && entry.preedit-text=="":TextLabel {
         x:37px; width:parent.width - 48px; color:#909eb1;
-        text:root.link ? "粘贴 SteelSeries GG 中复制的 Sonar 分享链接" : "搜索 FxSound 预设";
+        text:root.link ? "粘贴 SteelSeries GG 中复制的 Sonar 分享链接" : "搜索预设、游戏或音效";
     }
     entry:=ComposingInput {
         x:37px; width:parent.width - 72px; height:parent.height; font-size:13px;
@@ -97,9 +97,9 @@ component Catalog inherits Rectangle {
     filters:=Rectangle {
         x:root.list-width + 24px; width:parent.width - self.x; y:0;height:36px;
         background:#181d26; border-radius:7px;
-        for label[i] in ["全部","官方内置","官方扩展","社区预设"]:Rectangle {
+        for label[i] in ["全部","游戏","音乐","影视","人声","特殊效果"]:Rectangle {
             property <bool> selected:PresetLibrary.category==i;
-            width:(parent.width - 15px)/4; height:30px; x:3px + i*(self.width + 3px);
+            width:(parent.width - 21px)/6; height:30px; x:3px + i*(self.width + 3px);
             background:self.selected ? #414b5a : hit.has-hover ? #303846: transparent;border-radius:5px;
             TextLabel {text:label;horizontal-alignment:center;color:parent.selected ? #f0f6ff:#b6c2d2;}
             accessible-role:button;accessible-label:label;
@@ -143,7 +143,7 @@ export component PresetDialog inherits FocusScope {
         drop-shadow-blur:24px; drop-shadow-color:#0006; drop-shadow-offset-y:6px;
         TouchArea {}
         TextLabel { x:24px;y:18px;width:parent.width - 230px; height:30px;font-size:21px; font-weight:650;
-            text:root.link ? "导入赛睿 GG 链接" : "FxSound 预设库"; }
+            text:root.link ? "导入赛睿 GG 链接" : "均衡器预设库"; }
         Rectangle {
             x:parent.width - 49px; y:17px; width:32px; height:32px;border-radius:6px;background:close.has-hover ? #ffffff14 : transparent;
             Image { width:18px;height:18px;source:@image-url("../assets/icons/Dismiss.svg");colorize:#c4cfdd; }
@@ -165,10 +165,10 @@ export component PresetDialog inherits FocusScope {
         }
         TextLabel {
             x:24px;y:parent.height - 55px; height:36px; width:parent.width - 295px;font-size:12px;color:#9eacc0;
-            text:root.link ? "来源  SteelSeries Sonar · 仅导入 EQ" : "共 \{PresetLibrary.rows.length} 项   ·   FxSound 在线预设";
+            text:root.link ? "来源  赛睿 · 仅导入均衡器" : "共 \{PresetLibrary.rows.length} 项   ·   在线场景预设";
         }
         if !root.link && !PresetLibrary.eq-only:Action {
-            x:parent.width - 270px; y:parent.height - 54px; width:98px; label:"仅应用 EQ";
+            x:parent.width - 270px; y:parent.height - 54px; width:98px; label:"仅均衡器";
             disabled:PresetLibrary.payload=="" || PresetLibrary.busy;activate=>{PresetLibrary.action("eq-only","");}
         }
         if root.link || PresetLibrary.eq-only:Action { x:parent.width - 252px; y:parent.height - 54px; width:80px; label:"取消"; activate=>{PresetLibrary.action("close","");} }
