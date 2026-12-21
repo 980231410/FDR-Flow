@@ -7,7 +7,25 @@ use flow_contracts::{
 use serde_json::{Value, json};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-const SLOTS: usize = 8;
+const SLOTS: usize = flow_contracts::FAVORITES;
+pub(crate) fn rack(row: &Value) -> flow_contracts::Rack {
+    <flow_contracts::Rack as serde::Deserialize>::deserialize(&row["rack"])
+        .ok()
+        .filter(|r| r.valid())
+        .unwrap_or_default()
+}
+fn same_effects(saved: &Value, current: &Value) -> bool {
+    if saved["rack"].is_null() {
+        return true;
+    }
+    let a = rack(saved);
+    let b = rack(current);
+    a.intensity == b.intensity
+        && a.effective() == b.effective()
+        && saved["eqOn"]
+            .as_bool()
+            .is_none_or(|on| on == (current["eq"] == true))
+}
 
 fn active(row: &Value) -> bool {
     row["enabled"] == true && (!mic(row) || !row["device"].as_str().unwrap_or("").is_empty())
@@ -167,6 +185,7 @@ fn plots(ui: &AppWindow, bands: &[Band], renderer: &crate::eq_plot::Renderer) {
         ui,
         crate::eq_plot::Request {
             bands: bands.to_vec(),
+            intensity: fx.get_intensity().clamp(1, 10) as u8,
             active: fx.get_fx_on() && fx.get_eq_on(),
             auto_gain: fx.get_auto_gain(),
             range,
@@ -262,7 +281,13 @@ pub fn sync(
     if channel_changed {
         fx.set_selected_band(-1);
     }
-    let trim_changed = fx.get_auto_gain() != (s["autoGain"] == true)
+    let rack = if mic(s) {
+        flow_contracts::Rack::default()
+    } else {
+        rack(s)
+    };
+    let trim_changed = fx.get_intensity() != rack.intensity as i32
+        || fx.get_auto_gain() != (s["autoGain"] == true)
         || fx.get_eq_on() != (s["eq"] == true)
         || fx.get_fx_on() != (s["fx"] == true);
     fx.set_active_index(i as i32);
@@ -273,8 +298,13 @@ pub fn sync(
     fx.set_mic(mic(s));
     fx.set_fx_on(s["fx"] == true);
     fx.set_eq_on(s["eq"] == true);
-    fx.set_boost_on(!mic(s) && s["volumeBoost"] == true);
-    fx.set_boost_db(s["boostDb"].as_i64().unwrap_or(3).clamp(0, 12) as i32);
+    fx.set_intensity(rack.intensity as i32);
+    fx.set_enhanced(rack.effective() != [0; 5]);
+    refresh(
+        fx.get_effect_steps(),
+        rack.steps().map(i32::from).to_vec(),
+        |v| fx.set_effect_steps(v),
+    );
     fx.set_smart_on(!mic(s) && s["smartVolume"] == true);
     fx.set_smart_strength(s["smartStrength"].as_i64().unwrap_or(50).clamp(0, 100) as i32);
     fx.set_mode(
@@ -352,6 +382,7 @@ pub fn sync(
             }
             if saved < 0
                 && (preset["autoGain"] == true) == fx.get_auto_gain()
+                && same_effects(preset, s)
                 && load_bands(&preset["bands"]) == raw
             {
                 saved = j as i32;
@@ -427,14 +458,21 @@ pub(super) enum Favorite {
 // Curve and favourite are part of the same profile update. Only explicit
 // imports come here. Browsing, resetting and loading a saved slot never do.
 pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -> Option<Favorite> {
-    if eq.version != 1 || !flow_contracts::valid_bands(&eq.bands) {
+    if eq.validate().is_err() {
         return None;
     }
     let bands = json!(eq.bands);
     row["bands"] = bands.clone();
     row["autoGain"] = json!(eq.auto_gain);
-    row["eq"] = json!(true);
+    let eq_on = eq.eq_on.unwrap_or(true);
+    row["eq"] = json!(eq_on);
     row["fx"] = json!(true);
+    let imported_rack = eq.rack.filter(|_| !mic(row));
+    if let Some(settings) = imported_rack {
+        row["rack"] = json!(settings);
+        row["smartVolume"] = json!(false);
+    }
+    let current_rack = rack(row);
     if !row["stars"].is_array() {
         row["stars"] = json!([]);
     }
@@ -446,6 +484,12 @@ pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -
         s.is_object()
             && (s["autoGain"] == true) == eq.auto_gain
             && s["bands"].is_array()
+            && s["eqOn"].as_bool().unwrap_or(true) == eq_on
+            && (if s["rack"].is_null() {
+                imported_rack.is_none()
+            } else {
+                imported_rack.is_some() && rack(s) == current_rack
+            })
             && load_bands(&s["bands"]) == eq.bands
     }) {
         return Some(Favorite::Existing(i));
@@ -464,7 +508,7 @@ pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -
     } else {
         label
     };
-    stars[i] = json!({"name":label,"bands":bands,"autoGain":eq.auto_gain});
+    stars[i] = json!({"name":label,"bands":bands,"autoGain":eq.auto_gain,"eqOn":eq_on,"rack":imported_rack});
     Some(Favorite::Added(i))
 }
 
@@ -474,12 +518,7 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
     };
     let row = &mut state["speakers"][index];
     let (action, idx) = key.split_once(':').unwrap_or((key, ""));
-    if mic(row)
-        && matches!(
-            action,
-            "volumeBoost" | "boostDb" | "smartVolume" | "smartStrength"
-        )
-    {
+    if mic(row) && matches!(action, "enhance" | "smartVolume" | "smartStrength") {
         return;
     }
     if !mic(row)
@@ -494,6 +533,25 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
         "denoiseMode" => {
             if matches!(value, "performance" | "quality") {
                 row["denoiseMode"] = json!(value);
+            }
+            return;
+        }
+        "move-slot" => {
+            let (Ok(a), Ok(b)) = (idx.parse::<usize>(), value.parse::<usize>()) else {
+                return;
+            };
+            let Some(slots) = row["stars"].as_array_mut() else {
+                return;
+            };
+            if a >= SLOTS || b >= SLOTS || a == b || slots.get(a).is_none_or(Value::is_null) {
+                return;
+            }
+            slots.resize(SLOTS, Value::Null);
+            if slots[b].is_null() {
+                slots.swap(a, b);
+            } else {
+                let entry = slots.remove(a);
+                slots.insert(b, entry);
             }
             return;
         }
@@ -517,44 +575,54 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
                     if !preset["bands"].is_array() {
                         return;
                     }
-                    let compensation = preset["autoGain"] == true;
+                    let preset = preset.clone();
                     row["bands"] = preset["bands"].clone();
-                    row["autoGain"] = json!(compensation);
-                    row["eq"] = json!(true);
+                    row["autoGain"] = json!(preset["autoGain"] == true);
+                    row["eq"] = json!(preset["eqOn"].as_bool().unwrap_or(true));
+                    if preset["rack"].is_object() && !mic(row) {
+                        row["rack"] = preset["rack"].clone();
+                        row["smartVolume"] = json!(false);
+                    }
                 }
                 _ => {
                     let name: String = value.trim().chars().take(16).collect();
                     if name.is_empty() || (action == "rename" && preset.is_null()) {
                         return;
                     }
-                    let bands = if action == "rename" {
-                        &preset["bands"]
+                    if action == "rename" {
+                        row["stars"][slot]["name"] = json!(name);
                     } else {
-                        &row["bands"]
-                    };
-                    let auto_gain = if action == "rename" {
-                        preset["autoGain"] == true
-                    } else {
-                        row["autoGain"] == true
-                    };
-                    row["stars"][slot] = json!({"name":name,"bands":bands,"autoGain":auto_gain});
+                        row["stars"][slot] = json!({"name":name,"bands":row["bands"],"autoGain":row["autoGain"]==true,
+                          "rack":if mic(row){None}else{Some(rack(row))},"eqOn":row["eq"]==true});
+                    }
                     return;
                 }
             }
         }
         "fx" => {}
-        "eq" | "ai" | "gate" | "auto" | "echo" | "volumeBoost" | "smartVolume" => {
+        "eq" | "ai" | "gate" | "auto" | "echo" | "smartVolume" => {
             row[action] = json!(row[action] != true);
         }
-        "boostDb" | "smartStrength" => {
-            let Ok(n) = value.parse::<i32>() else { return };
-            let (flag, max) = if action == "boostDb" {
-                ("volumeBoost", 12)
-            } else {
-                ("smartVolume", 100)
+        "enhance" => {
+            let (Ok(i), Ok(n)) = (idx.parse::<usize>(), value.parse::<u8>()) else {
+                return;
             };
-            row[action] = json!(n.clamp(0, max));
-            row[flag] = json!(true);
+            if i > 5 || n > 10 {
+                return;
+            }
+            let mut r = rack(row);
+            if i == 0 {
+                r.intensity = n.max(1);
+                row["eq"] = json!(true);
+            } else {
+                r.set_step(i - 1, n);
+            }
+            row["rack"] = json!(r);
+        }
+        "smartStrength" => {
+            let Ok(n) = value.parse::<i32>() else { return };
+            row[action] = json!(n.clamp(0, 100));
+            row["smartVolume"] = json!(true);
         }
         "strength" | "threshold" => {
             let Ok(n) = value.parse::<i32>() else { return };
@@ -648,6 +716,8 @@ mod tests {
         row["stars"] = json!([{"name":"保留","bands":flat()},null,null,null,null,null,null,null]);
         let mut eq = crate::eq_file::EqFile {
             version: 1,
+            rack: None,
+            eq_on: None,
             bands: flow_contracts::flat(),
             auto_gain: false,
         };
@@ -660,13 +730,13 @@ mod tests {
         eq.auto_gain = true;
         assert_eq!(import(row, "三角洲 · 补偿", &eq), Some(Favorite::Added(2)));
         assert_eq!(row["stars"][2]["autoGain"], true);
-        for n in 3..8 {
+        for n in 3..SLOTS {
             eq.bands[1].gain = n as f64;
             assert_eq!(import(row, "新曲线", &eq), Some(Favorite::Added(n)));
         }
         let old = row["stars"].clone();
         eq.bands[1].gain = -2.;
-        assert_eq!(import(row, "第九个", &eq), Some(Favorite::Full));
+        assert_eq!(import(row, "第十一个", &eq), Some(Favorite::Full)); // Ten occupied slots are never evicted.
         assert_eq!(row["stars"], old);
         assert_eq!(row["bands"][1]["gain"], -2.0);
         assert_eq!(row["stars"][0]["name"], "保留");
@@ -677,14 +747,48 @@ mod tests {
     }
 
     #[test]
+    fn sorting_keeps_effects_and_empty_slots_and_leaves_audio_unchanged() {
+        let mut s = state();
+        let mut settings = flow_contracts::Rack::default();
+        settings.intensity = 4;
+        settings.set_step(1, 6);
+        let mut eq = crate::eq_file::EqFile {
+            version: 1,
+            bands: flow_contracts::flat(),
+            rack: Some(settings),
+            auto_gain: false,
+            eq_on: Some(true),
+        };
+        let row = &mut s["speakers"][0];
+        assert_eq!(import(row, "第一项", &eq), Some(Favorite::Added(0)));
+        settings.set_step(3, 9);
+        eq.rack = Some(settings);
+        assert_eq!(import(row, "第二项", &eq), Some(Favorite::Added(1)));
+        apply(&mut s, "game", "move-slot:0", "1");
+        assert_eq!(s["speakers"][0]["stars"][0]["name"], "第二项");
+        apply(&mut s, "game", "move-slot:1", "9");
+        apply(&mut s, "game", "rename:9", "已移动");
+        assert_eq!(rack(&s["speakers"][0]).steps()[3], 9);
+        assert!(s["speakers"][0]["stars"][1].is_null());
+        apply(&mut s, "game", "load:9", "");
+        let r = rack(&s["speakers"][0]);
+        assert_eq!(r.steps(), [0, 6, 0, 0, 0]);
+        assert_eq!(r.intensity, 4);
+        assert_eq!(s["speakers"][0]["stars"][9]["name"], "已移动");
+        let before = s.clone();
+        apply(&mut s, "game", "move-slot:9", "10");
+        apply(&mut s, "game", "move-slot:1", "9");
+        assert_eq!(s, before);
+    }
+    #[test]
     fn extend_legacy_presets_without_losing_names() {
         let mut s = state();
         s["speakers"][0]["stars"] = json!([null,null,null,null,{"name":"旧预设","bands":flat()}]);
         apply(&mut s, "game", "save:7", "第八个");
         apply(&mut s, "game", "rename:7", "八");
-        apply(&mut s, "game", "remove:8", "");
+        apply(&mut s, "game", "remove:10", "");
         let slots = s["speakers"][0]["stars"].as_array().unwrap();
-        assert_eq!(slots.len(), 8);
+        assert_eq!(slots.len(), SLOTS);
         assert_eq!(slots[4]["name"], "旧预设");
         assert_eq!(slots[7]["name"], "八");
     }
@@ -752,9 +856,9 @@ mod tests {
         let mut s = state();
         let mic = s["speakers"][1].clone();
         for (action, value) in [
-            ("volumeBoost", ""),
+            ("enhance:1", "5"),
             ("smartVolume", ""),
-            ("boostDb", "21"),
+            ("enhance:4", "7"),
             ("smartStrength", "65"),
         ] {
             apply(&mut s, "game", action, value);
@@ -764,15 +868,15 @@ mod tests {
         apply(&mut s, "game", "reset", "");
         let r = &s["speakers"][0];
         assert_eq!(r["fx"], true);
-        assert_eq!(r["boostDb"], 12);
+        assert_eq!(rack(r).steps()[3], 7);
         assert_eq!(r["smartStrength"], 65);
         assert_eq!(r["smartVolume"], true);
-        assert_eq!(r["volumeBoost"], true);
+        assert_eq!(rack(r).steps()[0], 5);
         assert!(r["eq"].is_null() && r["volume"].is_null());
         apply(&mut s, "game", "smartVolume", "");
         assert_eq!(s["speakers"][0]["smartStrength"], 65);
         assert_eq!(s["speakers"][0]["smartVolume"], false);
-        assert_eq!(s["speakers"][0]["volumeBoost"], true);
+        assert_eq!(rack(&s["speakers"][0]).steps()[0], 5);
     }
     #[test]
     fn gate_manual_value_is_preserved_and_echo_is_mic_only() {

@@ -7,7 +7,64 @@ pub const INPUTS: [&str; 8] = [
 ];
 pub const MIXES: [&str; 5] = ["personal", "stream", "aux1", "aux2", "aux3"];
 pub const FREQUENCIES: [u32; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-pub const SCHEMA: i32 = 5;
+pub const SCHEMA: i32 = 6;
+pub const FAVORITES: usize = 10;
+
+/// Values are stored at FAC precision. A disabled control may retain a nonzero
+/// value in third-party files. Its effective slider and DSP input are zero.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Rack {
+    pub intensity: u8,
+    // Clarity, ambience, surround, dynamics, bass. NOT the FAC storage order.
+    pub amounts: [u8; 5],
+    pub enabled: [bool; 5],
+    pub headphone: bool,
+    pub music_mode: u8,
+}
+impl Default for Rack {
+    fn default() -> Self {
+        Self {
+            intensity: 10,
+            amounts: [0; 5],
+            enabled: [false; 5],
+            headphone: false,
+            music_mode: 2,
+        }
+    }
+}
+impl Rack {
+    pub fn valid(&self) -> bool {
+        (1..=10).contains(&self.intensity)
+            && self.amounts.iter().all(|v| *v <= 127)
+            && self.music_mode <= 2
+    }
+    pub fn effective(self) -> [u8; 5] {
+        std::array::from_fn(|i| {
+            if self.enabled[i] {
+                self.amounts[i].min(127)
+            } else {
+                0
+            }
+        })
+    }
+    pub fn steps(self) -> [u8; 5] {
+        self.effective().map(|n| {
+            if n == 0 {
+                0
+            } else {
+                (((n as u16 * 10 + 63) / 127) as u8).max(1)
+            }
+        })
+    }
+    pub fn set_step(&mut self, index: usize, value: u8) {
+        if index >= 5 {
+            return;
+        }
+        self.amounts[index] = ((value.min(10) as u16 * 127 + 5) / 10) as u8;
+        self.enabled[index] = value != 0;
+    }
+}
 pub const MAX_BANDS: usize = 31;
 pub const EQ_LAYOUTS: [usize; 5] = [5, 10, 15, 20, 31];
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +124,10 @@ pub fn valid_bands(bands: &[Band]) -> bool {
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Preset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<Rack>,
+    #[serde(default, rename = "eqOn", skip_serializing_if = "Option::is_none")]
+    pub eq_on: Option<bool>,
     pub name: String,
     pub bands: Vec<Band>,
     #[serde(default, rename = "autoGain")]
@@ -127,8 +188,7 @@ pub struct Speaker {
     pub mute: bool,
     pub fx: bool,
     pub eq: bool,
-    pub volume_boost: bool,
-    pub boost_db: i32,
+    pub rack: Rack,
     pub smart_volume: bool,
     pub smart_strength: i32,
     pub ai: bool,
@@ -163,8 +223,7 @@ impl Default for Speaker {
             mute: false,
             fx: true,
             eq: false,
-            volume_boost: false,
-            boost_db: 3,
+            rack: Rack::default(),
             smart_volume: false,
             smart_strength: 50,
             ai: false,
@@ -178,7 +237,7 @@ impl Default for Speaker {
             bands: flat(),
             auto_gain: false,
             eq_layout: 10,
-            stars: vec![None; 8],
+            stars: vec![None; FAVORITES],
             sends: BTreeMap::new(),
         }
     }
@@ -429,10 +488,10 @@ impl Profile {
             ensure!(valid_echo_device(&r.echo_device), "回声参考设备标识无效");
             r.volume = r.volume.clamp(0, 100);
             r.strength = r.strength.clamp(0, 100);
-            r.boost_db = r.boost_db.clamp(0, 12);
+            ensure!(r.rack.valid(), "音效增强参数无效");
             r.smart_strength = r.smart_strength.clamp(0, 100);
             if r.mic() {
-                r.volume_boost = false;
+                r.rack = Rack::default();
                 r.smart_volume = false;
             }
             r.threshold = r.threshold.clamp(-60, -10);
@@ -445,13 +504,16 @@ impl Profile {
                     10
                 };
             }
-            if r.stars.len() == 5 {
-                r.stars.resize(8, None)
+            if matches!(r.stars.len(), 5 | 8) {
+                r.stars.resize(FAVORITES, None)
             }
             ensure!(
-                r.stars.len() == 8
+                r.stars.len() == FAVORITES
                     && valid_bands(&r.bands)
-                    && r.stars.iter().flatten().all(|s| valid_bands(&s.bands)),
+                    && r.stars
+                        .iter()
+                        .flatten()
+                        .all(|s| valid_bands(&s.bands) && s.rack.is_none_or(|r| r.valid())),
                 "均衡器参数无效"
             );
             for (bus, level) in &mut r.sends {
@@ -534,6 +596,18 @@ impl Profile {
                 root.insert("closeToTray".into(), Value::from(false));
             }
             if let Some(rows) = root.get_mut("speakers").and_then(Value::as_array_mut) {
+                // Only migrate a previously enabled fixed boost. Choose the nearest
+                // documented dynamic step, with no new effects on old neutral rows.
+                if version < 6 {
+                    for r in rows.iter_mut().take(6) {
+                        if r["volumeBoost"] == true && r.get("rack").is_none() {
+                            let db = r["boostDb"].as_i64().unwrap_or(3).clamp(0, 12) as usize;
+                            let mut rack = Rack::default();
+                            rack.set_step(3, [0, 1, 1, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6][db]);
+                            r["rack"] = serde_json::to_value(rack)?;
+                        }
+                    }
+                }
                 for r in rows.iter_mut().skip(6) {
                     if r["device"].as_str().is_some_and(|v| !v.trim().is_empty())
                         && r["ai"] == true
@@ -649,8 +723,11 @@ impl Profile {
                     "mute" => r.mute = flag()?,
                     "eq" => r.eq = flag()?,
                     "fx" => r.fx = flag()?,
-                    "volumeBoost" if !r.mic() => r.volume_boost = flag()?,
-                    "boostDb" if !r.mic() => r.boost_db = num(0, 12)?,
+                    "rack" if !r.mic() => {
+                        let rack: Rack = serde_json::from_value(v.clone())?;
+                        ensure!(rack.valid(), "音效增强参数无效");
+                        r.rack = rack;
+                    }
                     "smartVolume" if !r.mic() => r.smart_volume = flag()?,
                     "smartStrength" if !r.mic() => r.smart_strength = level()?,
                     "ai" => r.ai = flag()?,

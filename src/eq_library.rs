@@ -1,4 +1,4 @@
-//! Localized catalogue of public Sonar preset identifiers, not a bundled copy of GG.
+//! Pinned public FxSound factory and bonus identifiers. No third-party DSP or preset blobs bundled.
 //! Only a chosen preset is retrieved. The preview never writes mixer or audio state.
 use crate::{
     AppWindow, EffectsData, LibraryEntry, PresetLibrary, eq_file::EqFile, eq_plot,
@@ -16,8 +16,9 @@ use std::{
     thread,
 };
 
-const REV: &str = "afbf69a1767332a3a056928c74f2d305ea5cf342";
-const TITLES: [&str; 5] = ["全部", "游戏", "影音", "聊天", "麦克风"];
+const FACTORY: &str = "576eb5d38895af236d7cc6e7fc8fd3f79a3be012";
+const BONUS: &str = "68fd53f39f3a55e8233f867ec7f439af5f7f2fa8";
+const TITLES: [&str; 3] = ["全部", "内置", "扩展"];
 const MAX_CACHE: u64 = 2 * 1024 * 1024;
 
 struct Entry {
@@ -41,38 +42,14 @@ fn entries() -> &'static [Entry] {
             .map(|line| {
                 let mut cols = line.split('\t');
                 let category = match cols.next() {
-                    Some("game") => 1,
-                    Some("media") => 2,
-                    Some("chat") => 3,
-                    Some("mic") => 4,
+                    Some("factory") => 1,
+                    Some("bonus") => 2,
                     _ => unreachable!(),
                 };
                 let file = cols.next().unwrap();
                 let title = cols.next().unwrap();
-                let en = file.rsplit_once(" [").unwrap().0.replace('_', ":");
-                let aliases = match &*en {
-                    s if s.starts_with("CS2") => "反恐精英2 Counter Strike 2",
-                    s if s.starts_with("CS:GO") => "反恐精英全球攻势 CSGO",
-                    s if s.starts_with("COD") => "Call of Duty 使命召唤",
-                    s if s.starts_with("Valorant") => "瓦洛兰特 瓦",
-                    "Delta Force" => "三角洲 DF DeltaForceClient",
-                    "PUBG: BATTLEGROUNDS" => "吃鸡 TslGame",
-                    "League of Legends" => "LOL 英雄联盟",
-                    "Wuthering Waves" => "WuWa",
-                    "GTA V" => "GTA5 侠盗飞车",
-                    "Rainbow Six Siege" | "Rainbow Six Siege by Ubisoft" => "R6 R6S 彩六",
-                    "Dota 2" => "刀塔",
-                    "Escape from Tarkov" => "EFT 塔科夫",
-                    "CrossFire" => "CF",
-                    "Minecraft" => "MC",
-                    _ => "",
-                };
-                let terms = normalize(&format!("{title} {en} {aliases}"));
-                let subtitle = if en == title {
-                    format!("Sonar · {}", TITLES[category])
-                } else {
-                    en
-                };
+                let subtitle = cols.next().unwrap().to_owned();
+                let terms = normalize(&format!("{title} {subtitle}"));
                 Entry {
                     file,
                     title,
@@ -124,18 +101,23 @@ fn encoded(file: &str) -> String {
     out
 }
 fn download(e: &Entry) -> Result<EqFile> {
-    let path = format!("src/arctis_sound_manager/gui/presets/{}", encoded(e.file));
-    let data = eq_sonar::get(
+    let (repo, rev, folder) = if e.category == 1 {
+        ("fxsound-app", FACTORY, "Installer/Resources/Factsoft")
+    } else {
+        ("Resources", BONUS, "Presets/Bonus")
+    };
+    let path = format!("{folder}/{}", encoded(e.file));
+    let bytes = eq_sonar::get(
         "raw.githubusercontent.com",
-        &format!("/loteran/Arctis-Sound-Manager/{REV}/{path}"),
+        &format!("/fxsound2/{repo}/{rev}/{path}"),
     )
     .or_else(|_| {
         eq_sonar::get(
             "cdn.jsdelivr.net",
-            &format!("/gh/loteran/Arctis-Sound-Manager@{REV}/{path}"),
+            &format!("/gh/fxsound2/{repo}@{rev}/{path}"),
         )
     })?;
-    eq_sonar::parse(&data)
+    EqFile::fac_bytes(&bytes).map(|(eq, _)| eq)
 }
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Cache {
@@ -154,22 +136,25 @@ fn cached(path: &Path) -> Cache {
             return None;
         }
         let cache: Cache = serde_json::from_slice(&bytes).ok()?;
-        (cache.rev == REV && cache.values.len() <= entries().len()).then_some(cache)
+        (cache.rev == format!("{FACTORY}:{BONUS}") && cache.values.len() <= entries().len())
+            .then_some(cache)
     };
     load().unwrap_or_else(|| Cache {
-        rev: REV.into(),
+        rev: format!("{FACTORY}:{BONUS}"),
         values: Default::default(),
     })
 }
 fn fetch_entry(e: &Entry, dir: Option<&Path>) -> Result<(EqFile, &'static str)> {
     let Some(dir) = dir else {
-        return Ok((download(e)?, "在线预设"));
+        return Ok((download(e)?, "FxSound 官方"));
     };
     let path = dir.join("eq-library.json");
     let mut data = cached(&path);
-    if let Some(eq) = data.values.get(e.file).filter(|eq| {
-        eq.version == 1 && !eq.bands.is_empty() && flow_contracts::valid_bands(&eq.bands)
-    }) {
+    if let Some(eq) = data
+        .values
+        .get(e.file)
+        .filter(|eq| eq.validate().is_ok() && eq.rack.is_some() && !eq.bands.is_empty())
+    {
         return Ok((eq.clone(), "本地缓存"));
     }
     let eq = download(e)?;
@@ -231,7 +216,7 @@ impl Job {
         }
     }
 }
-fn invalidate(lib: &PresetLibrary<'_>) {
+pub(crate) fn invalidate(lib: &PresetLibrary<'_>) {
     lib.set_request_id(lib.get_request_id().wrapping_add(1));
     lib.set_busy(false);
     lib.set_failed(false);
@@ -269,7 +254,7 @@ fn initial(ui: &AppWindow) {
         .into(),
     );
 }
-fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
+pub(crate) fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
     let lib = ui.global::<PresetLibrary>();
     if !lib.get_opened() || lib.get_request_id() != id {
         return;
@@ -293,18 +278,32 @@ fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
         }
         Ok((name, source, mut eq)) => {
             let n = eq.bands.iter().filter(|b| b.enabled).count();
-            eq.auto_gain = fx.get_auto_gain();
-            lib.set_preview(eq_plot::preview(&eq.bands, eq.auto_gain));
+            let full = eq.rack.is_some() && !fx.get_mic();
+            if !full {
+                eq.auto_gain = fx.get_auto_gain();
+                eq.rack = None;
+            }
+            lib.set_preview(eq_plot::preview(
+                &eq.bands,
+                eq.auto_gain,
+                eq.rack.map_or(fx.get_intensity() as u8, |r| r.intensity),
+            ));
             lib.set_headline(name.into());
             lib.set_subtitle(source.into());
-            lib.set_status(
+            let status = if let Some(r) = eq.rack {
+                let [c, a, w, d, b] = r.steps();
                 format!(
-                    "{} 个节点，已启用 {n} 个。仅替换「{}」的均衡器曲线，保留其他音效。",
+                    "清晰度 {c}    环境 {a}    环绕声 {w}    动态增强 {d}    低音增强 {b}\n将应用到「{}」，并关闭智能音量。",
+                    lib.get_channel_label()
+                )
+            } else {
+                format!(
+                    "{} 个节点，已启用 {n} 个。仅替换「{}」的均衡器曲线。",
                     eq.bands.len(),
                     lib.get_channel_label()
                 )
-                .into(),
-            );
+            };
+            lib.set_status(status.into());
             lib.set_payload(serde_json::to_string(&eq).unwrap().into());
         }
     }
@@ -363,6 +362,7 @@ pub fn bind(ui: &AppWindow) {
                     return;
                 }
                 lib.set_mode_link(k == "link");
+                lib.set_eq_only(fx.get_mic() || k == "link");
                 lib.set_target_id(fx.get_active_id());
                 let channel = fx
                     .get_tabs()
@@ -381,10 +381,14 @@ pub fn bind(ui: &AppWindow) {
             }
             "close" => close(&ui),
             "filter" => {
-                initial(&ui);
+                invalidate(&lib);
+                lib.set_status("选择预设后可预览并应用。".into());
                 filter(&ui);
             }
-            "edit" => initial(&ui),
+            "edit" => {
+                invalidate(&lib);
+                lib.set_status("点击「读取预设」预览分享链接。".into());
+            }
             "choose" | "fetch" => {
                 if !lib.get_opened() {
                     return;
@@ -409,7 +413,9 @@ pub fn bind(ui: &AppWindow) {
                     }
                     Source::Index(i)
                 };
-                initial(&ui);
+                // Keep the last fully rendered preview while I/O is in flight.
+                // Only invalidate its right to be applied. Late completions are ignored.
+                invalidate(&lib);
                 if let Source::Index(i) = &source {
                     lib.set_selection(*i as i32);
                 }
@@ -428,7 +434,7 @@ pub fn bind(ui: &AppWindow) {
                     finish(&ui, id, Err(e));
                 }
             }
-            "apply" => {
+            "apply" | "eq-only" => {
                 if !lib.get_opened() || lib.get_busy() || lib.get_payload().is_empty() {
                     return;
                 }
@@ -437,10 +443,27 @@ pub fn bind(ui: &AppWindow) {
                     notice(&ui, "通道已切换，未应用预设");
                     return;
                 }
-                let payload = lib.get_payload();
+                let mut payload = lib.get_payload();
+                if k == "eq-only" {
+                    let Ok(mut eq) = serde_json::from_str::<EqFile>(&payload) else {
+                        return;
+                    };
+                    eq.rack = None;
+                    eq.auto_gain = fx.get_auto_gain();
+                    payload = serde_json::to_string(&eq).unwrap().into();
+                }
                 let name = lib.get_headline();
                 close(&ui);
-                fx.invoke_import_preset(name, payload, "已应用 EQ 预设".into());
+                fx.invoke_import_preset(
+                    name,
+                    payload,
+                    if k == "eq-only" {
+                        "已应用 EQ"
+                    } else {
+                        "已应用预设"
+                    }
+                    .into(),
+                );
             }
             _ => (),
         }
@@ -453,56 +476,41 @@ mod tests {
     fn library_entries_are_unique_searchable_and_scoped() {
         let all = entries();
         let mut names = std::collections::HashSet::new();
-        assert_eq!(all.len(), 385);
+        assert_eq!(all.len(), 25);
         for e in all {
             assert!(names.insert(e.file));
-            assert!(e.file.ends_with(".json") && !e.file.contains(['/', '\\']));
-            assert!(!e.title.is_empty() && !e.terms.is_empty());
+            assert!(e.file.ends_with(".fac") && !e.file.contains(['/', '\\']));
         }
-        for q in ["三角洲行动", "Delta Force", "DeltaForceClient"] {
-            let ids = matches(q, 1);
-            assert_eq!(ids.len(), 1);
-            assert_eq!(all[ids[0]].title, "三角洲行动");
-        }
-        assert_eq!(matches("鸣潮", 1), matches("Wuthering Waves", 1));
-        assert_eq!(matches("cs2", 1).len(), 2);
-        assert!(matches("三角洲", 4).is_empty());
-        for category in 0..=4 {
-            for q in ["", "a", "2", "人声"] {
-                let rows = matches(q, category);
-                assert!(
-                    rows.windows(2)
-                        .all(|p| crate::settings::sort_key(all[p[0]].title)
-                            <= crate::settings::sort_key(all[p[1]].title))
-                );
-            }
+        assert_eq!(matches("", 1).len(), 13);
+        assert_eq!(matches("", 2).len(), 12);
+        assert_eq!(matches("爵士", 0), matches("Jazz", 0));
+        assert_eq!(matches("游戏", 1).len(), 1);
+        assert!(matches("游戏", 2).is_empty());
+        for category in 0..=2 {
+            let rows = matches("", category);
+            assert!(
+                rows.windows(2)
+                    .all(|p| crate::settings::sort_key(all[p[0]].title)
+                        <= crate::settings::sort_key(all[p[1]].title))
+            );
         }
         assert!(crate::settings::sort_key("2") < crate::settings::sort_key("10"));
         assert!(crate::settings::sort_key("暗黑") < crate::settings::sort_key("战地"));
-        assert_eq!(encoded("#a [Mic].json"), "%23a%20%5BMic%5D.json");
+        assert_eq!(encoded("R&B.fac"), "R%26B.fac");
     }
     #[test]
-    #[ignore = "full external Sonar catalogue checkout"]
-    fn external_sonar_files() {
-        let d = PathBuf::from(std::env::var_os("FLOW_GG_SAMPLES").unwrap());
-        let mut kinds = std::collections::HashSet::new();
-        let mut count = 0;
+    #[ignore = "full external FxSound factory and bonus checkouts"]
+    fn official_fx_files() {
+        let dir = PathBuf::from(std::env::var_os("FLOW_FX_FACTORY").unwrap());
+        let bonus = PathBuf::from(std::env::var_os("FLOW_FAC_SAMPLES").unwrap()).join("Bonus");
         for e in entries() {
-            let path = d.join(e.file);
-            let (preset, sonar, _) = EqFile::read_for_channel(&path, true)
-                .unwrap_or_else(|err| panic!("{} {err:#}", e.file));
-            assert!(sonar && preset.auto_gain);
+            let path = if e.category == 1 { &dir } else { &bonus }.join(e.file);
+            let (preset, sonar, name) = EqFile::read_for_channel(&path, false).unwrap();
+            assert_eq!(preset.rack.unwrap().intensity, 10);
+            assert_eq!(name, e.subtitle);
+            assert!(!sonar && preset.rack.is_some());
             assert_eq!(preset.bands.len(), 10);
-            for b in &preset.bands {
-                kinds.insert(format!("{:?}", b.kind));
-            }
-            count += 1;
         }
-        assert_eq!(kinds.len(), 6);
-        println!(
-            "Validated {count} external Sonar files across {} filter types",
-            kinds.len()
-        );
     }
     #[test]
     #[ignore = "online GitHub preset and offline cache"]
@@ -515,7 +523,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let entry = entries().iter().find(|e| e.title == "三角洲行动").unwrap();
+        let entry = entries().iter().find(|e| e.title == "游戏").unwrap();
         let (downloaded, origin) = fetch_entry(entry, Some(&dir)).unwrap();
         assert_eq!(origin, "已缓存");
         let (again, origin) = fetch_entry(entry, Some(&dir)).unwrap();

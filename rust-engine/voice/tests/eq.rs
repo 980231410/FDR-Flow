@@ -193,3 +193,52 @@ fn disabled_shelves_and_zero_db_sections_are_identity() {
     proc.process_row(&mut x, &fx);
     assert_eq!(x, [0.123; SAMPLES]);
 }
+#[test]
+fn strength_scales_audible_eq_without_rewriting_nodes() {
+    use flow_contracts::{equalizer::Response, Kind, Speaker};
+    for kind in [
+        Kind::Peak,
+        Kind::HighShelf,
+        Kind::LowShelf,
+        Kind::HighPass,
+        Kind::LowPass,
+        Kind::Notch,
+    ] {
+        let mut row = Speaker {
+            eq: true,
+            fx: true,
+            bands: vec![Band {
+                freq: 1000.,
+                gain: 10.,
+                q: 1.,
+                kind,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let original = row.bands.clone();
+        let mut proc = Simple::default();
+        for strength in [10, 5, 1, 10] {
+            row.rack.intensity = strength;
+            let fx = Fx::from(&row);
+            let db = Response::with_strength(&row.bands, strength).db(1000.);
+            if kind == Kind::Peak {
+                assert!((db - strength as f64).abs() < 0.001);
+            }
+            let mut b = [0.; SAMPLES];
+            for _ in 0..8 {
+                b = std::array::from_fn(|i| {
+                    0.01 * (std::f64::consts::TAU * (i / 2) as f64 / 48.).sin() as f32
+                });
+                proc.process_row(&mut b, &fx);
+            }
+            let power = b.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / SAMPLES as f64;
+            let ratio = (2. * power).sqrt() / 0.01;
+            assert!(
+                (ratio - 10f64.powf(db / 20.)).abs() < 0.0005,
+                "{kind:?} {strength} {ratio} {db}"
+            );
+            assert_eq!(row.bands, original);
+        }
+    }
+}

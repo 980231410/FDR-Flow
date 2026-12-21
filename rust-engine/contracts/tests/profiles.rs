@@ -30,13 +30,12 @@ fn compare_defaults_and_preparation() {
 fn playback_levels_migrate_persist_and_reject_invalid_edits() {
     let s = Profile::read(fixture!("defaults")).unwrap();
     for row in &s.speakers {
-        assert!(!row.volume_boost && !row.smart_volume);
-        assert_eq!((row.boost_db, row.smart_strength), (3, 50));
+        assert!(!row.smart_volume && row.rack == Rack::default());
+        assert_eq!(row.smart_strength, 50);
     }
     let changed = s
         .patched(&json!([
-            ["game", "", "volumeBoost", true],
-            ["game", "", "boostDb", 12],
+            ["game","","rack",{"intensity":6,"amounts":[0,0,0,64,0],"enabled":[false,false,false,true,false]}],
             ["media", "", "smartVolume", true],
             ["media", "", "smartStrength", 71]
         ]))
@@ -45,13 +44,13 @@ fn playback_levels_migrate_persist_and_reject_invalid_edits() {
         Profile::read(&serde_json::to_vec(&changed).unwrap()).unwrap(),
         changed
     );
-    assert!(changed.speakers[0].volume_boost && !changed.speakers[0].smart_volume);
-    assert!(changed.speakers[2].smart_volume && !changed.speakers[2].volume_boost);
+    assert!(changed.speakers[0].rack.effective()[3] == 64 && !changed.speakers[0].smart_volume);
+    assert!(changed.speakers[2].smart_volume && changed.speakers[2].rack == Rack::default());
     assert_eq!(changed.speakers[0].volume, s.speakers[0].volume);
     for (id, key, val) in [
-        ("mic1", "volumeBoost", json!(true)),
+        ("mic1", "rack", json!(Rack::default())),
         ("mic2", "smartStrength", json!(42)),
-        ("game", "boostDb", json!(13)),
+        ("game", "rack", json!({"intensity":0})),
         ("media", "smartStrength", json!(-1)),
     ] {
         assert!(s.patched(&json!([[id, "", key, val]])).is_err());
@@ -63,7 +62,7 @@ fn migrate_and_edit_against_managed_reference() {
     assert_eq!(s, Profile::read(fixture!("migrated")).unwrap());
     assert_eq!(s.speakers[6].denoise_mode, "quality");
     assert!(!s.speakers[7].echo);
-    assert_eq!(s.speakers[0].stars.len(), 8);
+    assert_eq!(s.speakers[0].stars.len(), FAVORITES);
     assert!(s.speakers[0].endpoint.is_empty());
     let s2 = s
         .patched(&serde_json::from_slice(fixture!("edits")).unwrap())
@@ -80,6 +79,8 @@ fn disconnected_sends_and_presets_survive() {
     let mut s = Profile::default();
     s.speaker_mut(0).sends.clear();
     s.speaker_mut(3).stars[7] = Some(Arc::new(Preset {
+        rack: None,
+        eq_on: None,
         name: "尝试 #8".into(),
         bands: flat(),
         auto_gain: false,
@@ -175,6 +176,8 @@ fn arbitrary_counts_crossed_nodes_and_favorites_round_trip() {
             ]))
             .unwrap();
         s.speaker_mut(2).stars[3] = Some(Arc::new(Preset {
+            rack: None,
+            eq_on: None,
             name: "sample".into(),
             bands: v.clone(),
             auto_gain: true,

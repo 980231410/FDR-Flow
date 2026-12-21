@@ -27,6 +27,7 @@ pub struct Equalizer {
     last: [Band; MAX_BANDS],
     count: usize,
     scale: f64,
+    intensity: u8,
     active: bool,
 }
 impl Equalizer {
@@ -56,12 +57,14 @@ impl Equalizer {
             && (!self.active
                 || count != self.count
                 || self.last[..count] != *bands
+                || self.intensity != fx.intensity
                 || self.scale != fx.eq_scale);
         // Preserve the existing single-peaking-band retune behaviour. Structural
         // changes, bypass and gain compensation use separate 5 ms transitions.
         let fade = enabled != self.active
             || changed
                 && (count != self.count
+                    || self.intensity != fx.intensity
                     || self.scale != fx.eq_scale
                     || bands.iter().zip(self.last.iter()).any(|(a, b)| {
                         a.kind != b.kind
@@ -89,7 +92,7 @@ impl Equalizer {
                     if reset {
                         self.filters[i].state = Default::default();
                     }
-                    self.filters[i].coeff = Coefficients::for_band(*b);
+                    self.filters[i].coeff = Coefficients::for_strength(*b, fx.intensity);
                 }
             }
         }
@@ -124,6 +127,7 @@ impl Equalizer {
                 self.last = fx.bands;
                 self.count = count;
                 self.scale = fx.eq_scale;
+                self.intensity = fx.intensity;
             }
             self.active = true;
         } else {

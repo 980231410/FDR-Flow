@@ -1,6 +1,6 @@
 use crate::{telemetry::Envelope, *};
 use flow_rt::PortInfo;
-use flow_voice::{ms, PlaybackVolume, Simple, SmartVolume};
+use flow_voice::{ms, Plate, PlaybackVolume, Simple, SmartVolume};
 use std::time::Instant;
 
 pub struct Matrix {
@@ -90,24 +90,33 @@ fn smooth(prev: Option<f64>, curr: f64) -> f64 {
 impl Matrix {
     // The live clock receives these already allocated in its patch. Old AGCs go
     // back to the control thread for destruction, including on a source change.
-    pub(crate) fn prepare_smart(
+    pub(crate) fn prepare_states<T: Default>(
         old: [Option<u64>; 6],
         new: [Option<u64>; 6],
-    ) -> [Swap<SmartVolume>; 6] {
+    ) -> [Swap<T>; 6] {
         std::array::from_fn(|i| {
             if old[i] == new[i] {
                 Swap::Keep
             } else {
-                Swap::Set(new[i].map(|_| SmartVolume::default()))
+                Swap::Set(new[i].map(|_| T::default()))
             }
         })
     }
     /// Synchronous entry point for offline matrices and tests.
     pub fn transition(&mut self, g: &Graph) {
-        let mut smart = Self::prepare_smart(self.previous.smart_sources(), g.smart_sources());
-        self.transition_prepared(g, &mut smart);
+        let mut smart = Self::prepare_states(self.previous.smart_sources(), g.smart_sources());
+        let mut plates = Self::prepare_states(self.previous.plate_sources(), g.plate_sources());
+        self.transition_prepared(g, &mut smart, &mut plates);
     }
-    pub(crate) fn transition_prepared(&mut self, g: &Graph, smart: &mut [Swap<SmartVolume>; 6]) {
+    pub(crate) fn transition_prepared(
+        &mut self,
+        g: &Graph,
+        smart: &mut [Swap<SmartVolume>; 6],
+        plates: &mut [Swap<Plate>; 6],
+    ) {
+        for (change, volume) in plates.iter_mut().zip(&mut self.volume) {
+            change.apply(&mut volume.plate);
+        }
         for (change, volume) in smart.iter_mut().zip(&mut self.volume) {
             change.apply(&mut volume.smart);
         }
@@ -393,13 +402,15 @@ mod volume_tests {
             row.fx = true;
             row.smart_volume = true;
             row.smart_strength = amount;
-            row.volume_boost = amount > 0;
-            row.boost_db = 6;
+            for i in 0..5 {
+                row.rack.set_step(i, (amount / 10) as u8);
+            }
             let new = Graph::offline(&p);
-            let mut slots = Matrix::prepare_smart(g.smart_sources(), new.smart_sources());
+            let mut slots = Matrix::prepare_states(g.smart_sources(), new.smart_sources());
+            let mut plates = Matrix::prepare_states(g.plate_sources(), new.plate_sources());
             {
                 let mut watch = flow_rt::AllocationWatch::start();
-                m.transition_prepared(&new, &mut slots);
+                m.transition_prepared(&new, &mut slots, &mut plates);
                 m.begin();
                 m.rows[0].fill(0.08);
                 m.render(&new, 10);

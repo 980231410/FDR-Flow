@@ -55,6 +55,21 @@ impl Coefficients {
             }
         })
     }
+    pub fn for_strength(mut b: Band, intensity: u8) -> Option<Self> {
+        let wet = intensity.clamp(1, 10) as f64 / 10.;
+        if b.kind.gain() {
+            b.gain *= wet;
+        }
+        let mut c = Self::for_band(b)?;
+        // Filters without a dB control blend their transfer with unity while
+        // retaining the original poles. The plot uses these exact coefficients.
+        if !b.kind.gain() && intensity < 10 {
+            c.b0 = 1. + (c.b0 - 1.) * wet;
+            c.b1 = c.a1 + (c.b1 - c.a1) * wet;
+            c.b2 = c.a2 + (c.b2 - c.a2) * wet;
+        }
+        Some(c)
+    }
     pub fn audition(freq: f64, q: f64) -> Self {
         let (s, c) = (TAU * freq / RATE).sin_cos();
         let a = s / (2. * q);
@@ -91,6 +106,9 @@ pub struct Response {
 }
 impl Response {
     pub fn new(bands: &[Band]) -> Self {
+        Self::with_strength(bands, 10)
+    }
+    pub fn with_strength(bands: &[Band], intensity: u8) -> Self {
         let mut v = Self {
             stages: [Coefficients::default(); MAX_BANDS],
             n: 0,
@@ -98,7 +116,7 @@ impl Response {
         for c in bands
             .iter()
             .copied()
-            .filter_map(Coefficients::for_band)
+            .filter_map(|b| Coefficients::for_strength(b, intensity))
             .take(MAX_BANDS)
         {
             v.stages[v.n] = c;

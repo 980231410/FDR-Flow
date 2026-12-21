@@ -2,15 +2,14 @@ use flow_voice::{Block, EffectTimes, Fx, PlaybackVolume, SmartVolume, FRAMES, RA
 use rodio::{
     buffer::SamplesBuffer,
     math::{db_to_linear, linear_to_db},
-    source::{AutomaticGainControlSettings, LimitSettings},
+    source::AutomaticGainControlSettings,
     ChannelCount, SampleRate, Source,
 };
-use std::time::Duration;
 
 fn fx(db: u8, smart: u8) -> Fx {
     Fx {
         on: true,
-        boost_db: db,
+        effects: [0, 0, 0, db, 0],
         smart_strength: smart,
         ..Default::default()
     }
@@ -86,40 +85,33 @@ fn smart_matches_rodio_per_sample_and_reduces_quiet_loud_gap() {
     assert!(low > 2. * peak(&quiet) && high <= db_to_linear(-6.) + 2e-5 && gap < raw_gap - 10.);
 }
 #[test]
-fn boost_matches_rodio_and_limits_first_asymmetric_peak_without_delay() {
+fn dynamics_catch_asymmetric_peaks_at_block_edges_without_sample_delay() {
     let mut v = chain();
-    let on = fx(6, 0);
+    let on = fx(127, 0);
     let _ = pass(&mut v, &on, signal(0.01));
     let b = pass(&mut v, &on, signal(0.01));
     let gain = linear_to_db(peak(&b) / 0.01);
-    assert!((gain - 6.).abs() < 0.0001);
-    let mut input: Block = [0.; SAMPLES];
-    for (j, frame) in input.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-        if j == 53 || j > 160 {
-            *frame = [0.24, -0.96];
-        }
+    assert!((gain - 11.6).abs() < 0.0001);
+    for offset in [0, 1, 35, 170, 479] {
+        let mut input = [0.; SAMPLES];
+        input[offset * 2] = 0.24;
+        input[offset * 2 + 1] = -0.96;
+        let b = pass(&mut v, &on, input);
+        assert_eq!(b.chunks_exact(2).position(|s| s[1] != 0.), Some(offset));
+        assert_eq!(b[offset * 2], -0.25 * b[offset * 2 + 1]);
+        assert!(peak(&b) <= db_to_linear(-0.3) + 1e-6);
+        println!(
+            "peak at frame {offset}: gain {gain:.2}, output {:.2} dBFS, shift 0 samples",
+            linear_to_db(peak(&b))
+        );
     }
-    let mut reference = mono(input.chunks_exact(2).map(|s| s[1].abs() as f64).collect())
-        .amplify_decibel(6.)
-        .limit(LimitSettings::default().with_attack(Duration::ZERO));
-    let b = pass(&mut v, &on, input);
-    assert_eq!(b.chunks_exact(2).position(|s| s[1] != 0.), Some(53));
-    for frame in b.chunks_exact(2) {
-        assert!((frame[1].abs() as f64 - reference.next().unwrap()).abs() < 2e-6);
-        assert_eq!(frame[0], -0.25 * frame[1]);
-    }
-    println!(
-        "boost {gain:.3} dB, transient {:.3} dBFS, offset 0 samples",
-        linear_to_db(peak(&b))
-    );
-    assert!(peak(&b) <= db_to_linear(-1.) + 1e-6);
 }
 #[test]
 fn off_zero_bypass_mic_silence_and_invalid_samples() {
     let mut v = chain();
     let dry = signal(0.042);
     assert_eq!(dry, pass(&mut v, &fx(0, 0), dry));
-    let boosted = fx(12, 100);
+    let boosted = fx(127, 100);
     for _ in 0..10 {
         assert_eq!(pass(&mut v, &boosted, [0.; SAMPLES]), [0.; SAMPLES]);
     }
@@ -176,4 +168,108 @@ fn slider_mix_is_monotonic_and_preserves_opposite_channels() {
         gains.push(b[2 * (FRAMES - 1)]);
     }
     assert!(gains.windows(2).all(|w| w[0] > w[1]));
+}
+#[test]
+fn five_effects_keep_the_direct_frame_and_the_plate_has_a_tail() {
+    for settings in [
+        [127, 0, 0, 0, 0],
+        [0, 127, 0, 0, 0],
+        [0, 0, 127, 0, 0],
+        [0, 0, 0, 127, 0],
+        [0, 0, 0, 0, 127],
+        [127; 5],
+    ] {
+        let mut v = chain();
+        v.plate = Some(flow_voice::Plate::default());
+        let opts = Fx {
+            effects: settings,
+            ..fx(0, 0)
+        };
+        let mut pulse = [0.; SAMPLES];
+        pulse[2 * 319] = 0.15;
+        pulse[2 * 319 + 1] = -0.06;
+        let out = pass(&mut v, &opts, pulse);
+        assert_eq!(
+            out.chunks_exact(2).position(|s| s[0] != 0. || s[1] != 0.),
+            Some(319)
+        );
+        assert_ne!(pulse, out);
+        let mut tail = 0f64;
+        for _ in 0..36 {
+            let b = pass(&mut v, &opts, [0.; SAMPLES]);
+            assert!(b.iter().all(|s| s.is_finite()));
+            tail = tail.max(peak(&b));
+        }
+        if settings[1] != 0 {
+            assert!(tail > 0.00001, "reverb missing {tail}");
+        }
+        let dry = signal(0.011);
+        let _ = pass(&mut v, &fx(0, 0), dry);
+        assert_eq!(dry, pass(&mut v, &fx(0, 0), dry));
+    }
+}
+
+#[test]
+fn side_width_bass_and_harmonics_match_the_control_contract() {
+    let mut v = chain();
+    let wide = Fx {
+        effects: [0, 0, 127, 0, 0],
+        ..fx(0, 0)
+    };
+    let _ = pass(&mut v, &wide, [0.1; SAMPLES]);
+    let mid = pass(&mut v, &wide, [0.1; SAMPLES]);
+    assert!((mid[10] - 0.079).abs() < 0.0001);
+    let side = pass(
+        &mut v,
+        &wide,
+        std::array::from_fn(|i| if i % 2 == 0 { 0.1 } else { -0.1 }),
+    );
+    assert!((side[10] - 0.31).abs() < 0.0001 && side[11] == -side[10]);
+    let mut v = chain();
+    let bass = Fx {
+        effects: [0, 0, 0, 0, 127],
+        ..fx(0, 0)
+    };
+    let mut amplitude = 0f64;
+    for block in 0..60 {
+        let b = pass(
+            &mut v,
+            &bass,
+            std::array::from_fn(|i| {
+                0.01 * (std::f64::consts::TAU * (block * FRAMES + i / 2) as f64 * 90. / RATE as f64)
+                    .sin() as f32
+            }),
+        );
+        if block > 40 {
+            amplitude = amplitude.max(peak(&b));
+        }
+    }
+    let gain = linear_to_db(amplitude / 0.01);
+    println!(
+        "90 Hz {gain:.3} dB; mid {:.2}, side {:.2}",
+        mid[10] / 0.1,
+        side[10] / 0.1
+    );
+    assert!((gain - 15.).abs() < 0.02);
+    let mut v = chain();
+    let clarity = Fx {
+        effects: [127, 0, 0, 0, 0],
+        ..fx(0, 0)
+    };
+    let tone = std::array::from_fn(|i| {
+        0.35 * (std::f64::consts::TAU * (i / 2) as f64 * 3000. / RATE as f64).sin() as f32
+    });
+    let _ = pass(&mut v, &clarity, tone);
+    let b = pass(&mut v, &clarity, tone);
+    let harmonic = |x: &Block| {
+        let (a, b) = x
+            .chunks_exact(2)
+            .enumerate()
+            .fold((0., 0.), |(a, b), (i, p)| {
+                let (s, c) = (std::f64::consts::TAU * i as f64 * 9000. / RATE as f64).sin_cos();
+                (a + p[0] as f64 * s, b + p[0] as f64 * c)
+            });
+        (a * a + b * b).sqrt() / FRAMES as f64
+    };
+    assert!(harmonic(&b) > harmonic(&tone) + 0.0001);
 }

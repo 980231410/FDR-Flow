@@ -578,31 +578,68 @@ impl Ui {
             self.point(WM_MOUSEMOVE, x, y, 0)?;
         }
         self.shot("repaint")?;
-        self.tap(773, 207)?;
-        self.shot("media")?;
-        self.tap(694, 207)?;
+        self.tap(910, 207)?;
+        self.shot("bonus")?;
+        self.tap(778, 207)?;
         self.tap(278, 264)?;
-        pause(2200);
+        pause(1800);
+        self.shot("first-curve")?;
+        self.tap(278, 320)?;
+        self.shot("switch-curve")?;
+        pause(1700);
         self.point(WM_MOUSEMOVE, 530, 220, 0)?;
         self.shot("library-preview")?;
         ensure!(self.rx.is_empty(), "preview altered the active audio");
         self.edit(924, 621)?;
         let p = &self.state.profile.speakers[0];
         ensure!(
-            p.eq && p.auto_gain
+            p.eq && !p.auto_gain
                 && p.bands != flow_contracts::flat()
                 && !p.smart_volume
-                && !p.volume_boost,
-            "library apply did not isolate EQ"
+                && p.rack.effective() != [0; 5],
+            "full FxSound preset was not applied"
         );
         ensure!(
             p.stars.iter().flatten().count() == 1
                 && p.stars[0].as_ref().is_some_and(|x| !x.name.is_empty()
                     && x.bands == p.bands
-                    && x.auto_gain == p.auto_gain),
+                    && x.auto_gain == p.auto_gain
+                    && x.rack == Some(p.rack)),
             "import was not saved to first free slot"
         );
         self.shot("applied")?;
+        let selected = p.stars[0].clone();
+        let active = p.bands.clone();
+        self.point(WM_MOUSEMOVE, 270, 179, 0)?;
+        self.point(WM_LBUTTONDOWN, 270, 179, 1)?;
+        for x in [277, 353, 460, 560, 690, 818, 916] {
+            self.point(WM_MOUSEMOVE, x, 179, 1)?;
+        }
+        self.shot("moving")?;
+        self.point(WM_LBUTTONUP, 916, 179, 0)?;
+        self.change()?;
+        let p = &self.state.profile.speakers[0];
+        ensure!(
+            p.stars[0].is_none() && p.stars[9] == selected && p.bands == active,
+            "drag should only move the favourite"
+        );
+        self.shot("moved")?;
+        let effects = p.rack;
+        self.edit(684, 588)?;
+        self.tap(1005, 179)?;
+        self.tap(921, 207)?;
+        self.tap(262, 265)?;
+        pause(2000);
+        self.shot("official-bonus")?;
+        self.edit(778, 621)?;
+        let p = &self.state.profile.speakers[0];
+        ensure!(
+            p.rack == effects
+                && p.smart_volume
+                && p.bands != active
+                && p.stars[0].as_ref().is_some_and(|s| s.rack.is_none()),
+            "EQ-only application replaced playback effects"
+        );
         self.tap(1044, 179)?;
         self.shot("import-menu")?;
         self.tap(978, 280)?;
@@ -616,23 +653,34 @@ impl Ui {
         self.shot("app-volume-default")?;
         let row = &self.state.profile.speakers[0];
         ensure!(
-            !row.volume_boost && !row.smart_volume && row.boost_db == 3 && row.smart_strength == 50,
+            row.rack == flow_contracts::Rack::default() && !row.smart_volume,
             "unexpected defaults"
         );
-        self.edit(140, 588)?;
+        for (x, y) in [
+            (246, 588),
+            (519, 588),
+            (254, 638),
+            (490, 638),
+            (267, 688),
+            (529, 688),
+        ] {
+            self.edit(x, y)?;
+        }
         self.edit(684, 588)?;
-        let row = &self.state.profile.speakers[0];
-        ensure!(
-            row.volume_boost && row.smart_volume && row.fx && !row.eq,
-            "switches"
-        );
-        self.edit(350, 641)?;
         self.edit(980, 641)?;
         let row = &self.state.profile.speakers[0];
-        let (db, mix) = (row.boost_db, row.smart_strength);
+        let current = row.rack;
         ensure!(
-            (5..=7).contains(&db) && (65..=80).contains(&mix) && row.volume == 100,
-            "sliders {db} {mix}"
+            current.intensity < 10
+                && current.intensity >= 1
+                && current.effective().iter().all(|v| *v > 0)
+                && row.fx
+                && row.eq
+                && row.smart_volume
+                && (65..=80).contains(&row.smart_strength)
+                && row.volume == 100,
+            "six effects {:?}",
+            current
         );
         self.point(WM_MOUSEMOVE, 615, 700, 0)?;
         self.shot("app-volume-enabled")?;
@@ -640,18 +688,18 @@ impl Ui {
         self.edit(684, 588)?;
         ensure!(
             self.state.profile.speakers[1].smart_volume
-                && !self.state.profile.speakers[1].volume_boost,
+                && self.state.profile.speakers[1].rack == Default::default(),
             "independent channel"
         );
         self.tap(145, 104)?;
-        self.edit(140, 588)?;
-        let row = &self.state.profile.speakers[0];
         ensure!(
-            !row.volume_boost
-                && row.smart_volume
-                && row.boost_db == db
-                && row.smart_strength == mix,
-            "retained channel settings"
+            self.state.profile.speakers[0].rack == current,
+            "rack retained"
+        );
+        self.edit(440, 588)?;
+        ensure!(
+            self.state.profile.speakers[0].rack.effective()[0] == 0,
+            "zero disables clarity"
         );
         self.tap(520, 104)?;
         self.shot("volume-mic")?;
@@ -669,7 +717,7 @@ impl Ui {
         self.edit(1069, 688)?;
         self.shot("gate-manual")?;
         ensure!(
-            !self.state.profile.speakers[6].volume_boost
+            self.state.profile.speakers[6].rack == Default::default()
                 && !self.state.profile.speakers[6].smart_volume,
             "mic unaffected"
         );
@@ -821,7 +869,7 @@ impl Ui {
         self.edit(140, 179)?;
         ensure!(self.state.profile.speakers[0].eq, "EQ");
         self.shot("eq")?;
-        self.tap(778, 179)?;
+        self.tap(773, 179)?;
         self.edit(735, 419)?;
         ensure!(
             self.state.profile.speakers[0].stars[7]
@@ -829,10 +877,10 @@ impl Ui {
                 .is_some_and(|v| v.name == "预设 8"),
             "preset 8"
         );
-        self.point(WM_MOUSEMOVE, 778, 179, 0)?;
-        self.point(WM_RBUTTONDOWN, 778, 179, 2)?;
-        self.point(WM_RBUTTONUP, 778, 179, 0)?;
-        self.edit(798, 254)?;
+        self.point(WM_MOUSEMOVE, 773, 179, 0)?;
+        self.point(WM_RBUTTONDOWN, 773, 179, 2)?;
+        self.point(WM_RBUTTONUP, 773, 179, 0)?;
+        self.edit(780, 254)?;
         ensure!(
             self.state.profile.speakers[0].stars[7].is_none(),
             "remove preset 8"

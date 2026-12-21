@@ -2,8 +2,10 @@
 use flow_contracts::{equalizer::Response, Band, Speaker, FREQUENCIES, MAX_BANDS};
 use serde::Serialize;
 use std::time::Instant;
+mod enhance;
 mod eq;
 mod volume;
+pub use enhance::Plate;
 pub use eq::{Equalizer, Gate};
 pub use volume::{PlaybackVolume, SmartVolume};
 
@@ -28,8 +30,8 @@ pub struct EffectTimes {
     pub gate: f64,
     #[serde(rename = "smartVolume")]
     pub smart_volume: f64,
-    #[serde(rename = "volumeBoost")]
-    pub volume_boost: f64,
+    #[serde(rename = "enhancement")]
+    pub enhancement: f64,
 }
 impl EffectTimes {
     pub fn total(&self) -> f64 {
@@ -39,7 +41,7 @@ impl EffectTimes {
             + self.eq
             + self.gate
             + self.smart_volume
-            + self.volume_boost
+            + self.enhancement
     }
     pub fn smoothed(self, last: Self) -> Self {
         let smooth = |a: f64, b: f64| {
@@ -56,7 +58,7 @@ impl EffectTimes {
             eq: smooth(last.eq, self.eq),
             gate: smooth(last.gate, self.gate),
             smart_volume: smooth(last.smart_volume, self.smart_volume),
-            volume_boost: smooth(last.volume_boost, self.volume_boost),
+            enhancement: smooth(last.enhancement, self.enhancement),
         }
     }
 }
@@ -75,7 +77,8 @@ pub struct Fx {
     pub bands: [Band; MAX_BANDS],
     pub band_count: usize,
     pub eq_scale: f64,
-    pub boost_db: u8,
+    pub intensity: u8,
+    pub effects: [u8; 5],
     pub smart_strength: u8,
 }
 impl Default for Fx {
@@ -94,7 +97,8 @@ impl Default for Fx {
             bands: flat_array(),
             band_count: 10,
             eq_scale: 1.,
-            boost_db: 0,
+            intensity: 10,
+            effects: [0; 5],
             smart_strength: 0,
         }
     }
@@ -105,10 +109,15 @@ impl From<&Speaker> for Fx {
         Self {
             on: s.fx,
             eq: s.eq,
-            boost_db: if !s.mic() && s.fx && s.volume_boost {
-                s.boost_db.clamp(0, 12) as u8
+            intensity: if !s.mic() {
+                s.rack.intensity.clamp(1, 10)
             } else {
-                0
+                10
+            },
+            effects: if s.fx && !s.mic() {
+                s.rack.effective()
+            } else {
+                [0; 5]
             },
             smart_strength: if !s.mic() && s.fx && s.smart_volume {
                 s.smart_strength.clamp(0, 100) as u8
@@ -133,7 +142,11 @@ impl From<&Speaker> for Fx {
             band_count: s.bands.len().min(MAX_BANDS),
             // Calculated once on the control side. Never scan a response on the audio thread.
             eq_scale: if s.eq && s.fx && s.auto_gain {
-                10f64.powf(Response::new(&s.bands).compensation(&s.bands) / 20.)
+                10f64.powf(
+                    Response::with_strength(&s.bands, if s.mic() { 10 } else { s.rack.intensity })
+                        .compensation(&s.bands)
+                        / 20.,
+                )
             } else {
                 1.
             },
@@ -148,7 +161,7 @@ impl Fx {
         self.on
             && (self.eq
                 || self.mic && (self.gate || self.echo || self.ai)
-                || !self.mic && (self.boost_db != 0 || self.smart_strength != 0))
+                || !self.mic && (self.effects != [0; 5] || self.smart_strength != 0))
     }
 }
 pub fn ms(s: Instant) -> f64 {

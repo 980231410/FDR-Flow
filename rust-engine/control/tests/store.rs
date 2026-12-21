@@ -52,11 +52,13 @@ fn newer_version_never_overwritten() {
     let mut s = Store::new(&tmp.0);
     s.save(&Profile::default()).unwrap();
     s.save(&Profile::default()).unwrap();
-    fs::write(&s.path, br#"{"schema":6}"#).unwrap();
+    let future =
+        serde_json::to_vec(&serde_json::json!({"schema":flow_contracts::SCHEMA + 1})).unwrap();
+    fs::write(&s.path, &future).unwrap();
     let _ = s.load(None);
     assert!(s.blocked());
     assert!(s.save(&Profile::default()).is_err());
-    assert_eq!(fs::read(s.path).unwrap(), br#"{"schema":6}"#);
+    assert_eq!(fs::read(s.path).unwrap(), future);
 }
 #[test]
 fn interrupted_first_save() {
@@ -133,4 +135,35 @@ fn first_v5_write_retains_pre_migration_copy() {
     store.save(&state).unwrap();
     assert_eq!(fs::read(suffix(&store.path, ".before-eq-v5")).unwrap(), old);
     assert_eq!(store.load(None).0.speakers[0].bands.len(), 0);
+}
+#[test]
+fn migrate_eight_slots_and_old_boost_without_touching_the_original() {
+    let tmp = Temp::new();
+    let mut store = Store::new(&tmp.0);
+    let mut v = serde_json::to_value(Profile::default()).unwrap();
+    v["schema"] = serde_json::json!(5);
+    for row in v["speakers"].as_array_mut().unwrap() {
+        row.as_object_mut().unwrap().remove("rack");
+        row["stars"].as_array_mut().unwrap().truncate(8);
+    }
+    v["speakers"][0]["stars"][7] =
+        serde_json::json!({"name":"原收藏","bands":flow_contracts::flat(),"autoGain":true});
+    v["speakers"][0]["volumeBoost"] = serde_json::json!(true);
+    v["speakers"][0]["boostDb"] = serde_json::json!(6);
+    let old = serde_json::to_vec(&v).unwrap();
+    fs::write(&store.path, &old).unwrap();
+    let (mut p, msg) = store.load(None);
+    assert!(msg.is_empty(), "{msg}");
+    assert_eq!(p.speakers[0].stars[7].as_ref().unwrap().name, "原收藏");
+    assert!(p
+        .speakers
+        .iter()
+        .all(|s| s.stars.len() == 10 && s.stars[9].is_none()));
+    assert_eq!(p.speakers[0].rack.steps(), [0, 0, 0, 4, 0]);
+    assert_eq!(p.speakers[1].rack.intensity, 10);
+    store.save(&p).unwrap();
+    p.speaker_mut(0).rack.set_step(3, 0);
+    store.save(&p).unwrap();
+    assert_eq!(fs::read(suffix(&store.path, ".before-fx-v6")).unwrap(), old);
+    assert_eq!(store.load(None).0, p);
 }

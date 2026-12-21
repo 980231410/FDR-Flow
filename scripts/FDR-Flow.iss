@@ -304,6 +304,7 @@ begin
     WarnCleanup('未能删除临时配置。');
   if FileExists(FileName + '.bak') and not DeleteFile(FileName + '.bak') then WarnCleanup('未能删除配置备份。');
   if FileExists(FileName + '.bad') and not DeleteFile(FileName + '.bad') then WarnCleanup('未能删除损坏的配置副本。');
+  if FileExists(FileName + '.before-fx-v6') and not DeleteFile(FileName + '.before-fx-v6') then WarnCleanup('未能删除旧音效配置备份。');
   if FileExists(FileName + '.before-eq-v5') and not DeleteFile(FileName + '.before-eq-v5') then WarnCleanup('未能删除旧均衡器配置备份。');
 end;
 

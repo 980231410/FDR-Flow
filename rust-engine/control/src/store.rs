@@ -167,16 +167,27 @@ impl Store {
         let tmp = suffix(path, ".tmp");
         let bad = suffix(path, ".bad");
         let backup = if path.try_exists()? {
-            match read(path) {
-                Ok(_) => {
-                    // Keep one copy of the last legacy profile across subsequent saves.
-                    // Older clients cannot read arbitrary band counts or the new filter kinds.
-                    let old = suffix(path, ".before-eq-v5");
-                    if !old.try_exists()? {
-                        let bytes = read_bounded(path)?;
-                        let text = bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes);
-                        let value: serde_json::Value = serde_json::from_slice(text)?;
-                        if value["schema"].as_i64().unwrap_or(0) < 5 {
+            // Validate and classify the exact bytes being backed up, with a single read.
+            let check = (|| -> Result<_> {
+                let bytes = read_bounded(path)?;
+                let text = bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes);
+                let value: serde_json::Value = serde_json::from_slice(text)?;
+                let version = value["schema"].as_i64().unwrap_or(0);
+                Profile::from_json(value, true)?;
+                Ok((version, bytes))
+            })();
+            match check {
+                Ok((version, bytes)) => {
+                    if version < 6 {
+                        let old = suffix(
+                            path,
+                            if version < 5 {
+                                ".before-eq-v5"
+                            } else {
+                                ".before-fx-v6"
+                            },
+                        );
+                        if !old.try_exists()? {
                             let mut file =
                                 OpenOptions::new().create_new(true).write(true).open(old)?;
                             file.write_all(&bytes)?;

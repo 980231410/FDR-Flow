@@ -59,6 +59,7 @@ impl<T> Swap<T> {
 pub struct Patch {
     pub graph: Graph,
     pub smart: [Swap<flow_voice::SmartVolume>; 6],
+    pub plates: [Swap<flow_voice::Plate>; 6],
     pub output: Swap<Playback>,
     pub inputs: [Swap<Box<dyn InputPort>>; 2],
     pub mirrors: [Swap<PcmWriter>; 2],
@@ -71,6 +72,7 @@ pub struct Clock {
     stop: Arc<AtomicBool>,
     outstanding: bool,
     smart_sources: [Option<u64>; 6],
+    plate_sources: [Option<u64>; 6],
 }
 impl Clock {
     pub fn start(io: EngineIo) -> Result<Self> {
@@ -94,6 +96,7 @@ impl Clock {
             stop,
             outstanding: false,
             smart_sources: [None; 6],
+            plate_sources: [None; 6],
         })
     }
     pub fn ready(&mut self) -> bool {
@@ -105,11 +108,14 @@ impl Clock {
     pub fn publish(&mut self, mut p: Box<Patch>) -> Result<()> {
         anyhow::ensure!(self.ready(), "音频图更新尚未完成");
         let sources = p.graph.smart_sources();
-        p.smart = Matrix::prepare_smart(self.smart_sources, sources);
+        p.smart = Matrix::prepare_states(self.smart_sources, sources);
+        let plates = p.graph.plate_sources();
+        p.plates = Matrix::prepare_states(self.plate_sources, plates);
         self.tx
             .try_send(p)
             .map_err(|_| anyhow::anyhow!("音频时钟已停止"))?;
         self.smart_sources = sources;
+        self.plate_sources = plates;
         self.outstanding = true;
         Ok(())
     }
@@ -199,7 +205,8 @@ impl Render {
                 }
             }
         }
-        self.matrix.transition_prepared(g, &mut patch.smart);
+        self.matrix
+            .transition_prepared(g, &mut patch.smart, &mut patch.plates);
         self.graph = *g;
     }
     fn runway(&self) -> bool {

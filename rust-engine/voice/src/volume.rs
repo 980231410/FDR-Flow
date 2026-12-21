@@ -1,10 +1,11 @@
-//! Playback-only adapters for RustAudio/rodio v0.22.2 (a352fb53846b47523d828b276b6d625f251aabb2).
-//! Rodio's agc.rs, amplify.rs, limit.rs and linear_ramp.rs run unmodified. No audio
-//! device, queue, file decoder, resampler or second clock is created by these adapters.
-use crate::{ms, Block, EffectTimes, Fx, RATE};
+//! Smart Volume uses Rodio's AGC only. The following five effects are independent.
+use crate::{
+    enhance::{Enhance, Plate},
+    ms, Block, EffectTimes, Fx, RATE,
+};
 use rodio::{
     math::db_to_linear,
-    source::{Amplify, AutomaticGainControl, AutomaticGainControlSettings, Limit, LimitSettings},
+    source::{AutomaticGainControl, AutomaticGainControlSettings},
     ChannelCount, SampleRate, Source,
 };
 use std::time::{Duration, Instant};
@@ -59,17 +60,10 @@ impl Default for SmartVolume {
     }
 }
 
-fn limiter() -> Limit<Amplify<Level>> {
-    // Rodio default soft knee, -1 dBFS threshold and 100 ms recovery. Instant
-    // attack handles the first loud sample without delaying any program audio.
-    Level(0.)
-        .amplify_decibel(0.)
-        .limit(LimitSettings::default().with_attack(Duration::ZERO))
-}
 pub struct PlaybackVolume {
     pub smart: Option<SmartVolume>,
-    boost: Limit<Amplify<Level>>,
-    db: u8,
+    pub plate: Option<Plate>,
+    enhance: Enhance,
     last_smart_gain: f64,
     silent: bool,
 }
@@ -77,8 +71,8 @@ impl Default for PlaybackVolume {
     fn default() -> Self {
         Self {
             smart: None,
-            boost: limiter(),
-            db: 0,
+            plate: None,
+            enhance: Enhance::default(),
             last_smart_gain: 1.,
             silent: true,
         }
@@ -86,7 +80,7 @@ impl Default for PlaybackVolume {
 }
 impl PlaybackVolume {
     pub fn reset(&mut self) {
-        self.db = 0;
+        self.enhance = Enhance::default();
         self.last_smart_gain = 1.;
         self.silent = true;
     }
@@ -96,22 +90,16 @@ impl PlaybackVolume {
             return;
         }
         let smart = fx.smart_strength > 0 && self.smart.is_some();
-        if fx.boost_db == 0 && self.db == 0 && !smart && self.last_smart_gain == 1. {
+        if fx.effects == [0; 5] && !self.enhance.active() && !smart && self.last_smart_gain == 1. {
             return;
         }
         // Do not let long digital silence wind up an automatic gain controller.
-        if block.iter().all(|s| *s == 0.) {
-            self.silent = true;
-            // No stale ramp from a setting disabled while this track was paused.
-            if fx.boost_db == 0 {
-                self.db = 0;
-            }
+        let silent = block.iter().all(|s| *s == 0.);
+        if silent {
             if !smart {
                 self.last_smart_gain = 1.;
             }
-            return;
-        }
-        if let Some(state) = self.smart.as_mut().filter(|_| smart) {
+        } else if let Some(state) = self.smart.as_mut().filter(|_| smart) {
             // The slider mixes dry and levelled signals. Both refer to this same frame.
             let start = Instant::now();
             let wet = f64::from(fx.smart_strength) / 100.;
@@ -141,38 +129,13 @@ impl PlaybackVolume {
             }
             self.last_smart_gain = 1.;
         }
-        if fx.boost_db != 0 || self.db != 0 {
+        if fx.effects != [0; 5] || self.enhance.active() {
             let start = Instant::now();
-            if self.db == 0 || self.silent {
-                self.boost = limiter();
-            }
-            let changed = fx.boost_db != self.db;
-            let target = f64::from(fx.boost_db);
-            let mut ramp = Level(1.).linear_gain_ramp(
-                FADE,
-                db_to_linear(f64::from(self.db)),
-                db_to_linear(target),
-                true,
-            );
-            if !changed {
-                self.boost.inner_mut().set_log_factor(target);
-            }
-            for frame in block.as_chunks_mut::<2>().0 {
-                let peak = frame_peak(frame);
-                let amp = self.boost.inner_mut();
-                if changed {
-                    amp.set_factor(ramp.next().unwrap());
-                }
-                amp.inner_mut().0 = peak;
-                let limited = self.boost.next().unwrap();
-                if peak > 0. {
-                    apply(frame, limited / peak);
-                }
-            }
-            self.db = fx.boost_db;
-            times.volume_boost = ms(start);
+            self.enhance
+                .render(block, fx.effects, self.plate.as_mut(), silent);
+            times.enhancement = ms(start);
         }
-        self.silent = false;
+        self.silent = silent;
     }
 }
 

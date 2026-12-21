@@ -1,8 +1,8 @@
-//! Local preset interchange. Only EQ data is read; no program paths or other effects.
+//! Interchange for EQ and the five FxSound playback effects. No external code is executed.
 //! FxSound CLASS1 is handled from its public text-file records, not linked DSP code.
 use anyhow::{Context, Result, bail, ensure};
 use flow_contracts::{
-    Band, Kind, MAX_BANDS,
+    Band, Kind, MAX_BANDS, Rack,
     equalizer::{Response, frequency},
     valid_bands,
 };
@@ -21,6 +21,10 @@ pub struct EqFile {
     pub bands: Vec<Band>,
     #[serde(default)]
     pub auto_gain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<Rack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq_on: Option<bool>,
 }
 impl EqFile {
     pub fn from_row(row: &serde_json::Value) -> Result<Self> {
@@ -29,11 +33,18 @@ impl EqFile {
             version: 1,
             bands,
             auto_gain: row["autoGain"] == true,
+            rack: if row["id"].as_str().unwrap_or("").starts_with("mic") {
+                None
+            } else {
+                Some(crate::effects::rack(row))
+            },
+            eq_on: Some(row["eq"] == true),
         };
         v.validate()?;
         Ok(v)
     }
-    fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.rack.is_none_or(|r| r.valid()), "音效参数无效");
         ensure!(self.version == 1, "无法识别预设版本");
         ensure!(valid_bands(&self.bands), "频段数量或参数超出范围");
         Ok(())
@@ -53,9 +64,10 @@ impl EqFile {
     fn fac(&self, name: &str) -> Result<Vec<u8>> {
         self.validate()?;
         let mut bands = self.bands.clone();
+        let rack = self.rack.unwrap_or_default();
         if self.projected() {
             // FAC stores a graphic EQ: project the effective transfer onto 31 centers.
-            let shape = Response::new(&bands);
+            let shape = Response::with_strength(&bands, rack.intensity);
             let trim = if self.auto_gain {
                 shape.compensation(&bands)
             } else {
@@ -71,8 +83,14 @@ impl EqFile {
                     }
                 })
                 .collect();
+        } else if rack.intensity < 10 {
+            for b in &mut bands {
+                b.gain *= rack.intensity as f64 / 10.;
+            }
         }
-        bands.sort_by(|a, b| a.freq.total_cmp(&b.freq));
+        if !bands.windows(2).all(|w| w[0].freq <= w[1].freq) {
+            bands.sort_by(|a, b| a.freq.total_cmp(&b.freq));
+        }
         let mut label: String = name.chars().filter(|c| !c.is_control()).take(48).collect();
         if label.trim().is_empty() {
             label = "FDR Flow EQ".into()
@@ -80,9 +98,9 @@ impl EqFile {
         let mut out = format!(
             "CLASS1 : Effect Type\n9: Version\n{label}\n0: Double Params Flag\n1: Total number of elements\n"
         );
-        // Neutral non-EQ fields. No application-specific enhancements are exported.
-        for i in 0..6 {
-            writeln!(out, "0: Main {i}")?;
+        let [c, a, s, d, b] = rack.amounts;
+        for (i, v) in [c, s, 0, a, d, b].into_iter().enumerate() {
+            writeln!(out, "{v}: Main {i}")?;
         }
         writeln!(out, "0: Element Number")?;
         for i in 0..7 {
@@ -91,14 +109,31 @@ impl EqFile {
         for (n, field) in [(7, "Integers"), (0, "Reals"), (0, "Strings")] {
             writeln!(out, "{n}: Number of Application Dependent {field}")?;
         }
-        for (i, v) in [0, 0, 0, 0, 0, 0, 2].iter().enumerate() {
+        let flags = rack.enabled.map(u8::from);
+        for (i, v) in [
+            flags[0],
+            flags[2],
+            flags[1],
+            flags[3],
+            flags[4],
+            u8::from(rack.headphone),
+            rack.music_mode,
+        ]
+        .iter()
+        .enumerate()
+        {
             writeln!(out, "{v}: Integer[{i}]")?;
         }
-        writeln!(out, "{}: Number of EQ Bands\n1: On/Off Flag", bands.len())?;
+        writeln!(
+            out,
+            "{}: Number of EQ Bands\n{}: On/Off Flag",
+            bands.len(),
+            u8::from(self.eq_on.unwrap_or(true))
+        )?;
         for (i, b) in bands.iter().enumerate() {
             writeln!(
                 out,
-                "Band {}\n   {:.5}: CF\n   {:.5}: Boost/Cut",
+                "Band {}\n   {}: CF\n   {}: Boost/Cut",
                 i + 1,
                 b.freq,
                 b.gain
@@ -122,9 +157,56 @@ impl EqFile {
         );
         let version = field(lines.next().unwrap_or(""), "Version")?.parse::<f64>()?;
         ensure!(version.is_finite() && version > 0., "FxSound 预设版本无效");
-        let header = lines
-            .find(|v| v.to_ascii_lowercase().ends_with("number of eq bands"))
-            .context("未找到 FxSound 均衡器")?;
+        // Main 2 is reserved. The effect enable array does not contain this gap.
+        // Read each by its labelled index, not by row count or UI order.
+        lines.next().context("缺少 FxSound 预设名称")?;
+        let mut main = [None; 6];
+        let mut flags = [None; 7];
+        let header = loop {
+            let line = lines.next().context("未找到 FxSound 均衡器")?;
+            if line.to_ascii_lowercase().ends_with("number of eq bands") {
+                break line;
+            }
+            let Some((number, key)) = line.split_once(':') else {
+                continue;
+            };
+            let key = key.trim();
+            let value = || number.trim().parse::<u8>().context("FxSound 音效数值无效");
+            if let Some(n) = key.strip_prefix("Main ") {
+                let i = n.parse::<usize>().context("音效编号无效")?;
+                if let Some(slot) = main.get_mut(i) {
+                    ensure!(slot.replace(value()?).is_none(), "音效参数重复");
+                }
+            } else if let Some(n) = key
+                .strip_prefix("Integer[")
+                .and_then(|s| s.strip_suffix(']'))
+            {
+                let i = n.parse::<usize>().context("音效开关编号无效")?;
+                if let Some(slot) = flags.get_mut(i) {
+                    ensure!(slot.replace(value()?).is_none(), "音效开关重复");
+                }
+            }
+        };
+        let mut rack = Rack::default();
+        for (i, (m, f)) in [(0, 0), (3, 2), (1, 1), (4, 3), (5, 4)]
+            .into_iter()
+            .enumerate()
+        {
+            if version < 3. && i == 4 {
+                continue;
+            }
+            rack.amounts[i] = main[m].context("FxSound 音效参数缺失")?;
+            rack.enabled[i] = flags[f]
+                .filter(|v| *v <= 1)
+                .context("FxSound 音效开关无效")?
+                == 1;
+        }
+        rack.headphone = flags[5].unwrap_or(0) == 1;
+        rack.music_mode = flags[6].unwrap_or(2);
+        ensure!(
+            main[2].unwrap_or(0) == 0 && flags[5].unwrap_or(0) <= 1 && rack.valid(),
+            "不支持的 FxSound 控制参数"
+        );
         let n = field(header, "Number of EQ Bands")?.parse::<usize>()?;
         ensure!(
             (1..=MAX_BANDS).contains(&n),
@@ -132,7 +214,14 @@ impl EqFile {
         );
         let on = field(lines.next().unwrap_or(""), "On/Off Flag")?;
         ensure!(matches!(on, "0" | "1"), "FxSound EQ 开关无效");
-        // Import the stored curve even if it was temporarily bypassed in FxSound.
+        // Approximate the nominal logarithmic graphic-EQ bandwidth at reference
+        // spacing (62.5 Hz to 16 kHz). FAC itself does not encode a Q per node.
+        let ratio = 256f64.powf(1. / (n.max(2) - 1) as f64);
+        let base_q = if n == 10 {
+            1.6
+        } else {
+            (ratio.sqrt() / (ratio - 1.)).clamp(0.1, 12.)
+        };
         let mut bands = Vec::with_capacity(n);
         for index in 1..=n {
             let label = lines.next().context("预设频段不完整")?;
@@ -151,7 +240,11 @@ impl EqFile {
             bands.push(Band {
                 freq,
                 gain,
-                q: 1.,
+                q: if gain.abs() > 0. && gain.abs() < 6. {
+                    base_q.min(3.3 * gain.abs() + 0.2)
+                } else {
+                    base_q
+                },
                 ..Default::default()
             });
         }
@@ -163,9 +256,41 @@ impl EqFile {
             version: 1,
             bands,
             auto_gain: false,
+            rack: Some(rack),
+            eq_on: Some(on == "1"),
         };
         eq.validate()?;
         Ok(eq)
+    }
+    pub fn fac_bytes(bytes: &[u8]) -> Result<(Self, String)> {
+        ensure!(bytes.len() <= 128 * 1024, "预设超过 128 KiB");
+        let bytes = bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes);
+        let text = if bytes.starts_with(&[255, 254]) || bytes.starts_with(&[254, 255]) {
+            let (parts, tail) = bytes[2..].as_chunks::<2>();
+            ensure!(tail.is_empty(), "FxSound 预设编码无效");
+            String::from_utf16_lossy(
+                &parts
+                    .iter()
+                    .map(|&v| {
+                        if bytes[0] == 255 {
+                            u16::from_le_bytes(v)
+                        } else {
+                            u16::from_be_bytes(v)
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            String::from_utf8_lossy(bytes).into_owned()
+        };
+        let name = text
+            .lines()
+            .nth(2)
+            .map(str::trim)
+            .filter(|s| !s.contains('�'))
+            .unwrap_or_default()
+            .to_owned();
+        Ok((Self::parse_fac(&text)?, name))
     }
     #[cfg(test)]
     pub fn read(path: &Path) -> Result<Self> {
@@ -191,31 +316,8 @@ impl EqFile {
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("fac"))
         {
-            let text = if bytes.starts_with(&[255, 254]) || bytes.starts_with(&[254, 255]) {
-                let le = bytes[0] == 255;
-                let (chunks, tail) = bytes[2..].as_chunks::<2>();
-                ensure!(tail.is_empty(), "FxSound 预设编码无效");
-                String::from_utf16_lossy(
-                    &chunks
-                        .iter()
-                        .map(|&v| {
-                            if le {
-                                u16::from_le_bytes(v)
-                            } else {
-                                u16::from_be_bytes(v)
-                            }
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                String::from_utf8_lossy(bytes).into_owned()
-            };
-            let label = text
-                .lines()
-                .map(str::trim)
-                .nth(2)
-                .filter(|s| !s.contains("Double Params Flag") && !s.contains('�'));
-            return Ok((Self::parse_fac(&text)?, false, name(label)));
+            let (data, title) = Self::fac_bytes(bytes)?;
+            return Ok((data, false, name(Some(&title))));
         }
         let root: serde_json::Value =
             serde_json::from_slice(bytes).context("无法读取均衡器 JSON")?;
@@ -271,14 +373,14 @@ impl EqFile {
     }
 }
 
-pub fn choose(owner: usize, mode: &str) -> Result<Option<PathBuf>> {
+pub fn choose(owner: usize, mode: &str) -> Result<Option<(PathBuf, bool)>> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (title, pattern, extension) = match mode {
         "import" => (
             "导入均衡器预设",
-            "均衡器预设 (*.json, *.fac)\0*.json;*.fac\0FDR Flow / SteelSeries Sonar (*.json)\0*.json\0FxSound (*.fac)\0*.fac\0",
+            "均衡器预设 (*.json, *.fac)\0*.json;*.fac\0FDR Flow / SteelSeries Sonar (*.json)\0*.json\0FxSound 完整预设 (*.fac)\0*.fac\0FxSound 仅导入 EQ (*.fac)\0*.fac\0",
             "",
         ),
         "export" => (
@@ -328,15 +430,64 @@ pub fn choose(owner: usize, mode: &str) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     let end = path.iter().position(|&w| w == 0).context("路径过长")?;
-    Ok(Some(std::ffi::OsString::from_wide(&path[..end]).into()))
+    Ok(Some((
+        std::ffi::OsString::from_wide(&path[..end]).into(),
+        mode == "import" && dialog.nFilterIndex == 4,
+    )))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn fac_control_order_disabled_values_and_native_intensity_are_preserved() {
+        let r = Rack {
+            intensity: 10,
+            amounts: [50, 38, 20, 89, 25],
+            enabled: [true, false, true, true, true],
+            ..Default::default()
+        };
+        let mut p = EqFile {
+            version: 1,
+            bands: flow_contracts::flat(),
+            rack: Some(r),
+            auto_gain: false,
+            eq_on: Some(false),
+        };
+        let dump = String::from_utf8(p.fac("精确").unwrap()).unwrap();
+        for field in [
+            "50: Main 0",
+            "20: Main 1",
+            "38: Main 3",
+            "89: Main 4",
+            "25: Main 5",
+            "0: Integer[2]",
+            "0: On/Off Flag",
+        ] {
+            assert!(dump.contains(field));
+        }
+        let parsed = EqFile::parse_fac(&dump).unwrap();
+        assert_eq!(parsed.rack, Some(r));
+        assert_eq!(parsed.eq_on, Some(false));
+        assert_eq!(parsed.rack.unwrap().effective(), [50, 0, 20, 89, 25]);
+        assert!(EqFile::parse_fac(&dump.replace("50: Main 0", "128: Main 0")).is_err());
+        assert!(EqFile::parse_fac(&dump.replace("20: Main 1", "20: Main 0")).is_err());
+        p.rack.as_mut().unwrap().intensity = 5;
+        p.bands[2].gain = 8.;
+        assert_eq!(
+            serde_json::from_slice::<EqFile>(&p.native().unwrap()).unwrap(),
+            p
+        );
+        assert_eq!(
+            EqFile::fac_bytes(&p.fac("test").unwrap()).unwrap().0.bands[2].gain,
+            4.
+        );
+    }
+    #[test]
     fn lossless_json_and_fac_roundtrip() {
         let mut x = EqFile {
             version: 1,
+            rack: None,
+            eq_on: None,
             bands: flow_contracts::flat(),
             auto_gain: false,
         };
@@ -348,7 +499,7 @@ mod tests {
         assert_eq!(f.bands[2].freq, x.bands[2].freq);
         assert_eq!(f.bands[2].gain, x.bands[2].gain);
         assert!(EqFile::parse_fac(&data.replace("Band 4", "Band 96")).is_err());
-        assert!(EqFile::parse_fac(&data.replace("123.45600", "NaN")).is_err());
+        assert!(EqFile::parse_fac(&data.replace("123.456", "NaN")).is_err());
         assert!(EqFile::parse_fac(&data.replace("10: Number of EQ", "32: Number of EQ")).is_err());
         x.bands[3].kind = Kind::HighPass;
         x.bands[0].enabled = false;
@@ -379,7 +530,9 @@ mod tests {
                         let bytes = bank.fac("FDR Flow").unwrap();
                         let result =
                             EqFile::parse_fac(std::str::from_utf8(&bytes).unwrap()).unwrap();
-                        assert_eq!(result.bands.len(), bank.bands.len());
+                        assert_eq!(result.bands, bank.bands);
+                        assert_eq!(result.rack, bank.rack);
+                        assert_eq!(result.eq_on, bank.eq_on);
                         1
                     } else {
                         0

@@ -136,27 +136,33 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
     data.save();
     let operation = mode.to_string();
     let auto_gain = fx.get_auto_gain();
+    let mic = fx.get_mic();
     let weak = ui.as_weak();
     fx.set_file_busy(true);
     let task = thread::Builder::new()
         .name("Flow EQ files".into())
         .spawn(move || {
             let work = (|| -> anyhow::Result<Option<(String, Option<(String, String)>)>> {
-                let Some(path) = eq_file::choose(owner, &operation)? else {
+                let Some((path, only_eq)) = eq_file::choose(owner, &operation)? else {
                     return Ok(None);
                 };
                 if operation == "import" {
-                    let (preset, sonar, name) = EqFile::read_for_channel(&path, auto_gain)?;
+                    let (mut preset, sonar, name) = EqFile::read_for_channel(&path, auto_gain)?;
+                    if (mic || only_eq) && preset.rack.is_some() {
+                        preset.rack = None;
+                        preset.auto_gain = auto_gain;
+                    }
                     let is_fac = path
                         .extension()
                         .is_some_and(|s| s.eq_ignore_ascii_case("fac"));
                     let msg = if sonar {
                         format!("已导入 Sonar 的 {} 个 EQ 频段", preset.bands.len())
                     } else if is_fac {
-                        format!(
-                            "已导入 FxSound 的 {} 个频段，Q 值使用 1.0",
-                            preset.bands.len()
-                        )
+                        if mic || only_eq {
+                            format!("已导入 FxSound 的 {} 个 EQ 频段", preset.bands.len())
+                        } else {
+                            format!("已导入 FxSound 的 {} 个频段及音效", preset.bands.len())
+                        }
                     } else {
                         format!("已导入 {} 个频段", preset.bands.len())
                     };
@@ -165,7 +171,7 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
                     let fac = operation == "fac";
                     bank.save(&path, fac)?;
                     let status = if fac {
-                        "已导出 FxSound 预设，仅保存频率与增益"
+                        "已导出 FxSound 预设"
                     } else {
                         "已导出 FDR Flow 预设"
                     };
@@ -347,7 +353,15 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                     if let Some((channel, bank)) = data.eq_undo.take()
                         && channel == id
                     {
-                        for f in ["eq", "fx", "bands", "autoGain", "eqLayout"] {
+                        for f in [
+                            "eq",
+                            "fx",
+                            "bands",
+                            "autoGain",
+                            "eqLayout",
+                            "rack",
+                            "smartVolume",
+                        ] {
                             data.state["speakers"][i][f] = bank[f].clone();
                         }
                     }
@@ -382,8 +396,7 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                         "gate",
                         "auto",
                         "eq",
-                        "volumeBoost",
-                        "boostDb",
+                        "rack",
                         "smartVolume",
                         "smartStrength",
                         "denoiseMode",

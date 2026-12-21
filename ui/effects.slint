@@ -28,8 +28,9 @@ export global EffectsData {
     in-out property <bool> mic;
     in-out property <bool> fx-on;
     in-out property <bool> eq-on;
-    in-out property <bool> boost-on;
-    in-out property <int> boost-db: 3;
+    in-out property <bool> enhanced;
+    in-out property <int> intensity:10;
+    in-out property <[int]> effect-steps;
     in-out property <bool> smart-on;
     in-out property <int> smart-strength: 50;
     in-out property <string> mode:"performance";
@@ -120,6 +121,7 @@ component Toggle inherits Rectangle {
     hit := TouchArea { x:0; y:3px; width:40px; height:20px; mouse-cursor: pointer; clicked => { EffectsData.change(root.field,""); } }
 }
 component EffectSlider inherits Rectangle {
+    in property <bool> compact;
     in property <string> field;
     in property <int> minimum;
     in property <int> maximum;
@@ -160,7 +162,7 @@ component EffectSlider inherits Rectangle {
             }
         }
     }
-    if hit.pressed && !root.locked : Flyout {
+    if hit.pressed && !root.locked && !root.compact : Flyout {
         width: 68px; height: 30px; x: root.position - self.width/2; y: -31px;
         Label { text: "\{root.value}\{root.unit}"; horizontal-alignment: center; }
     }
@@ -186,29 +188,55 @@ component Hint inherits Flyout {
     hint-text := Text { text: root.message; font-size: 12px; color: #eef2fd; horizontal-alignment: center; vertical-alignment: center; }
 }
 
-// Both pages use the same layout, including horizontal track endpoints and all three baselines.
+// The six controls share a single card and the original two-column footprint.
+component EnhancementCard inherits Card {
+    property <length> pad: root.width<430px ? 13px : 21px;
+    property <length> gap: root.width<430px ? 20px : 32px;
+    property <length> column-width: (root.width - 2*root.pad - root.gap)/2;
+    Rectangle { width:1px; height:root.height*0.68; background:#ffffff15; }
+    for label[i] in ["强度","清晰度","环境","环绕声","动态增强","低音增强"] : Rectangle {
+        property <int> amount:i==0 ? EffectsData.intensity : EffectsData.effect-steps.length>=5 ? EffectsData.effect-steps[i - 1] : 0;
+        width:root.column-width; height:30px;
+        x:root.pad + Math.mod(i,2)*(root.column-width + root.gap);
+        y:round((root.height*(0.21 + floor(i/2)*0.295) - self.height/2)/1px)*1px;
+        Label {x:0; width:56px; text:label; color:#e3e9f2;font-size:13px;}
+        EffectSlider {
+            x:root.width<430px ? 56px:61px; width:parent.width - self.x - 25px;
+            field:"enhance:"+i;caption: i==0 ? "均衡器强度" : label;
+            minimum:i==0 ? 1 : 0; maximum:10;value:parent.amount;compact:true;
+        }
+        Label { x:parent.width - 24px;width:24px; text:""+parent.amount;horizontal-alignment:right;
+            color:parent.amount>0 && EffectsData.fx-on && (i!=0 || EffectsData.eq-on) ? #9acbff : #a9b1bf; font-weight:600;}
+        title:=TouchArea {x:0;width:54px;}
+        if title.has-hover:Hint {
+            x: i==0 || i==2 || i==4 ? 0px : min(0px, parent.width - self.width);
+            y:-29px;
+            message:["调整 EQ 整体强度，保留节点原值","增加高频细节","加入轻微空间混响","拓宽左右声场","提升响度并控制峰值","增强 90 Hz 附近的低频"][i];
+        }
+    }
+}
+
 component LowerEffect inherits Card {
     in property <bool> right-card;
     property <bool> ai: EffectsData.mic && !root.right-card;
     property <bool> gate: EffectsData.mic && root.right-card;
-    property <bool> smart: !EffectsData.mic && root.right-card;
     property <length> inset: self.width < 420px ? 17px : 23px;
     property <length> top: root.height * 0.21;
     property <length> center-line: root.height * 0.53;
     property <length> bottom-line: root.height * 0.80;
-    property <string> title: root.ai ? "AI 降噪" : root.gate ? "噪声门" : root.smart ? "智能音量" : "音量增强";
-    property <bool> checked: root.ai ? EffectsData.ai-on : root.gate ? EffectsData.gate-on : root.smart ? EffectsData.smart-on : EffectsData.boost-on;
-    property <int> amount: root.ai ? EffectsData.strength : root.gate ? EffectsData.threshold : root.smart ? EffectsData.smart-strength : EffectsData.boost-db;
+    property <string> title: root.ai ? "AI 降噪" : root.gate ? "噪声门" : "智能音量";
+    property <bool> checked: root.ai ? EffectsData.ai-on : root.gate ? EffectsData.gate-on : EffectsData.smart-on;
+    property <int> amount: root.ai ? EffectsData.strength : root.gate ? EffectsData.threshold : EffectsData.smart-strength;
     Toggle {
         x:root.inset; y:root.top - self.height/2;
         label:root.title; checked:root.checked;
-        field:root.ai ? "ai" : root.gate ? "gate" : root.smart ? "smartVolume" : "volumeBoost";
+        field:root.ai ? "ai" : root.gate ? "gate" : "smartVolume";
     }
     if !root.ai: Label {
         x:parent.width - root.inset - self.width; y:root.top - self.height/2;
         width:98px; height:26px; font-size:14px; font-weight:600; horizontal-alignment:right;
         color:root.checked && EffectsData.fx-on ? #9acbff : #a9b1bf;
-        text:root.gate ? "\{EffectsData.live-threshold} dB" : root.smart ? "\{root.amount}%" : (root.amount > 0 ? "+" : "") + root.amount + " dB";
+        text:root.gate ? "\{EffectsData.live-threshold} dB" : "\{root.amount}%";
     }
     if root.ai: Rectangle {
         width: min(140px,root.width - 2*root.inset - 124px);
@@ -230,14 +258,14 @@ component LowerEffect inherits Card {
     }
     Rectangle {
         x:root.inset; width:root.width - self.x*2; height:28px; y:root.center-line - self.height/2;
-        Label { x:0; width:50px; text:root.gate ? "−60 dB" : root.ai || root.smart ? "0%" : "0 dB"; }
+        Label { x:0; width:50px; text:root.gate ? "−60 dB" : "0%"; }
         Label { x:parent.width - self.width; width:50px; horizontal-alignment:right;
-            text:root.gate ? "−10 dB" : root.ai || root.smart ? "100%" : "+12 dB"; }
+            text:root.gate ? "−10 dB" : "100%"; }
         EffectSlider {
             x:55px; width:parent.width - 110px; caption:root.title;
-            field:root.ai ? "strength" : root.gate ? "threshold" : root.smart ? "smartStrength" : "boostDb";
-            minimum:root.gate ? -60 : 0; maximum:root.gate ? -10 : root.ai || root.smart ? 100 : 12;
-            value:root.amount; locked:root.gate && EffectsData.auto-on; unit:root.ai || root.smart ? "%" : " dB";
+            field:root.ai ? "strength" : root.gate ? "threshold" : "smartStrength";
+            minimum:root.gate ? -60 : 0; maximum:root.gate ? -10 : 100;
+            value:root.amount; locked:root.gate && EffectsData.auto-on; unit:root.gate ? " dB" : "%";
         }
     }
     if root.ai: Rectangle {
@@ -251,7 +279,7 @@ component LowerEffect inherits Card {
     if !root.ai: Label {
         x:root.inset; width:parent.width - self.x*2 - (root.gate ? 96px : 0px);
         y:root.bottom-line - self.height/2; height:22px; font-size:12px; color:#aeb8c8;
-        text:root.gate ? "声音低于阈值时，减弱背景噪声。" : root.smart ? "抬高轻声，压低突发响声，减小音量起伏。" : "提高整个通道的音量，并限制过高的峰值。";
+        text:root.gate ? "声音低于阈值时，减弱背景噪声。" : "抬高轻声，压低突发响声，减小音量起伏。";
     }
     if root.gate : Rectangle {
         x: root.width - root.inset - self.width; width: 83px; height: 26px;
@@ -556,44 +584,54 @@ component ChannelBar inherits Rectangle {
 component PresetSlot inherits Rectangle {
     in property <int> index;
     in property <string> preset;
+    in property <bool> origin;
+    in property <bool> target;
+    in property <length> stride;
     property <bool> active: EffectsData.saved-idx == root.index;
     property <bool> vacant: root.preset == "";
-    property <color> border: hit.has-hover ? #87beff82 : #ffffff38;
+    property <bool> moving;
+    property <bool> held;
     callback create();
     callback manage();
+    callback move-at(int,length);
+    callback drop-at(int);
     function activate() {
         if root.vacant { root.create(); }
         else { EffectsData.change("load:" + root.index, ""); }
     }
-    accessible-role: button;
-    accessible-label: root.vacant ? "收藏到位置 \{root.index+1}" : root.preset;
-    accessible-action-default => { root.activate(); }
-    height: 30px; border-radius: 6px;
-    border-width: root.active ? 1px : 0px; border-color: #8abeff80;
-    background: root.active ? #8abeff21 : hit.has-hover ? #ffffff12 : root.vacant ? transparent : #373d47;
-    if root.vacant: Rectangle {
-        Path {
-            width: parent.width; height: parent.height;
-            viewbox-width: 64; viewbox-height: 30;
-            commands: "M5 1H9M12 1H16M19 1H23M26 1H30M33 1H37M40 1H44M47 1H51M54 1H58M60 1Q63 1 63 5M63 8V12M63 16V20M63 23Q63 29 59 29M56 29H52M49 29H45M42 29H38M35 29H31M28 29H24M21 29H17M14 29H10M7 29Q1 29 1 24M1 21V17M1 14V10M1 7Q1 1 4 1";
-            stroke: root.border; stroke-width: 1px;
+    accessible-role:button;accessible-label:root.vacant ? "收藏到位置 \{root.index+1}" : root.preset;
+    accessible-action-default=>{root.activate();}
+    height:28px;border-radius:3px;
+    border-width:1px;
+    border-color:root.target ? #92c7ff : root.active ? #78b1ea : hit.has-hover ? #74869c : root.vacant ? #47505e : #485361;
+    background:root.target ? #374e68 : root.active ? #324761 : hit.has-hover ? #3c4654 : root.vacant ? #222832 : #323a46;
+    opacity:root.origin ? 0.35:1;
+    if root.vacant: Image {source:@image-url("../assets/icons/Add.svg");width:14px;height:14px;colorize:hit.has-hover ? #94c9ff : #8995a8;}
+    if !root.vacant: Label {x:4px;width:root.width - 8px;text:root.preset;horizontal-alignment:center;color:root.active ? #b4daff : #edf1fa;font-size:12px;}
+    if hit.has-hover && !root.moving: Hint { y:-35px;message:root.vacant ? "收藏到位置 \{root.index+1}" : root.preset + " · 拖动排序，右键管理"; }
+    hit:=DragArea {
+        function dest()->int {
+            return self.mouse-y < -16px || self.mouse-y > self.height + 16px ? -1 : root.index + floor((self.mouse-x + (root.stride - root.width)/2)/root.stride);
         }
-        Image { source: @image-url("../assets/icons/Add.svg"); width: 15px; height: 15px; colorize: hit.has-hover ? #87beff : #939eaf; }
-    }
-    if !root.vacant: Label {
-        text: root.preset; x: 6px; width: root.width - self.x * 2;
-        horizontal-alignment: center; color: root.active ? #a9cfff : #edf1fa;
-    }
-    if hit.has-hover: Hint {
-        y: -35px;
-        message: root.vacant ? "收藏到位置 \{root.index+1}" : root.preset + " · 右键管理";
-    }
-    hit := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.activate(); }
-        pointer-event(e) => {
-            if !root.vacant && e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+        pointer-event(e)=>{
+            if e.kind==PointerEventKind.down && e.button==PointerEventButton.right && !root.vacant && !root.held {
                 root.manage();
+            } else if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {
+                root.held=true;root.moving=false;
+            } else if e.kind==PointerEventKind.cancel {
+                if root.moving {root.drop-at(-1);}
+                root.held=false;root.moving=false;
+            } else if e.kind==PointerEventKind.up && e.button==PointerEventButton.left && root.held {
+                root.held=false;
+                if root.moving {root.drop-at(self.dest());}
+                else if self.has-hover {root.activate();}
+                root.moving=false;
+            }
+        }
+        moved=>{
+            if root.held && self.pressed && !root.vacant && (root.moving || abs(self.mouse-x - self.pressed-x)>4px) {
+                root.moving=true;
+                root.move-at(self.dest(),self.mouse-x - self.pressed-x);
             }
         }
     }
@@ -732,9 +770,14 @@ export component EffectsPage inherits Rectangle {
     property <int> editor: -1;
     property <bool> rename;
     property <bool> full;
-    property <length> slot-gap: 5px;
-    property <length> slot-left: self.width < 880px ? 147px : 166px;
-    property <length> slot-width: clamp(floor((self.width - 64px - root.slot-left - 165px - root.panel-inset - 7 * root.slot-gap) / 8 / 1px) * 1px, 39px, 64px);
+    property <length> slot-gap:4px;
+    property <length> slot-left:root.width<880px ? 130px:143px;
+    property <length> slot-width:min(84px,floor((self.width - 64px - root.slot-left - 164px - root.panel-inset - 9*root.slot-gap)/10px)*1px);
+    property <int> moving-slot:-1;
+    property <int> drop-slot:-1;
+    property <length> move-x;
+    property <string> channel:EffectsData.active-id;
+    changed channel=>{root.moving-slot=-1;root.drop-slot=-1;root.editor=-1;root.menu=-1;}
     property <length> eq-top: (self.compact ? 111px : 126px) + root.pad;
     function open(i:int,renaming:bool) { root.menu = -1; root.rename = renaming; root.editor = i; }
     Label {
@@ -745,7 +788,7 @@ export component EffectsPage inherits Rectangle {
         x: 32px; y: 86px; width: 160px; label: "前往混音添加通道"; solid: true;
         action => { EffectsData.change("mix",""); }
     }
-    if EffectsData.active-index >= 0 && !EffectsData.fx-on && (EffectsData.eq-on || EffectsData.ai-on || EffectsData.gate-on || EffectsData.echo-on || EffectsData.boost-on || EffectsData.smart-on): Button {
+    if EffectsData.active-index >= 0 && !EffectsData.fx-on && (EffectsData.eq-on || EffectsData.ai-on || EffectsData.gate-on || EffectsData.echo-on || EffectsData.enhanced || EffectsData.smart-on): Button {
         x: parent.width - self.width - 32px; y: root.compact ? 19px : 29px;
         width: 156px; label: "已旁通 · 恢复音效"; tint: #94c5ff;
         action => { EffectsData.change("fx",""); }
@@ -763,8 +806,20 @@ export component EffectsPage inherits Rectangle {
                 for p[i] in EffectsData.presets : PresetSlot {
                     x: root.slot-left - parent.x + i * (root.slot-width + root.slot-gap);
                     width: root.slot-width; index: i; preset: p;
+                    stride:root.slot-width + root.slot-gap;
+                    origin:root.moving-slot==i;target:root.drop-slot==i;
+                    move-at(dest,dx)=>{root.moving-slot=i;root.drop-slot=dest;root.move-x=dx;}
+                    drop-at(dest)=>{
+                        root.moving-slot=-1;root.drop-slot=-1;
+                        if dest>=0 && dest<10 && dest!=i { EffectsData.change("move-slot:"+i,""+dest); }
+                    }
                     create => { root.open(i,false); }
                     manage => { root.menu = i; }
+                }
+                if root.moving-slot>=0 && root.moving-slot<EffectsData.presets.length: Rectangle {
+                    x:root.slot-left - parent.x + clamp(root.moving-slot*(root.slot-width + root.slot-gap) + root.move-x,0px,9*(root.slot-width + root.slot-gap));
+                    width:root.slot-width;height:28px;border-radius:3px;background:#324d6c;border-width:1px;border-color:#93caff;
+                    Label{x:4px;width:parent.width - 8px;text:EffectsData.presets[root.moving-slot];font-size:12px;horizontal-alignment:center;}
                 }
                 Rectangle {
                     x: parent.width - 156px; width:32px; height:32px; border-radius:5px;
@@ -846,7 +901,8 @@ export component EffectsPage inherits Rectangle {
         }
         Rectangle {
             y: parent.height - self.height - root.pad; height: root.lower-height;
-            LowerEffect { x:0; width:(parent.width - root.pad)/2; }
+            if EffectsData.mic: LowerEffect { x:0; width:(parent.width - root.pad)/2; }
+            if !EffectsData.mic: EnhancementCard { x:0; width:(parent.width - root.pad)/2; }
             LowerEffect { x:parent.width - self.width; width:(parent.width - root.pad)/2; right-card:true; }
         }
     }
@@ -888,10 +944,10 @@ export component EffectsPage inherits Rectangle {
                 action=>{root.files=false;PresetLibrary.action("link","");}}
             Rectangle {x:13px;y:108px;height:1px;width:parent.width - 26px;background:#ffffff1b;}
             EqMenuEntry {x:5px; y:111px;width:parent.width - 10px;
-                title:"导出 FDR Flow 预设";small:"保留滤波器、Q 值、启停和补偿";
+                title:"导出 FDR Flow 预设";small:"保留节点、强度、补偿和五项音效";
                 icon:"M12 16V2 M6 8L12 2L18 8 M3 15V21H21V15"; action=>{root.file-op("export");}}
             EqMenuEntry {x:5px; y:161px;width:parent.width - 10px;
-                title:"导出 FxSound 预设";small:"仅频率和增益，特殊滤波器近似转换";
+                title:"导出 FxSound 预设";small:"含五项音效，特殊滤波器近似转换";
                 icon:"M4 3H15L20 8V21H4Z M14 3V9H20 M7 16Q10 9 12 14T17 13"; action=>{root.file-op("fac");}}
         }
     }

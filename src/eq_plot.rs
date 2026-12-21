@@ -21,6 +21,7 @@ use std::{
 pub struct Renderer(OnceCell<Option<Worker>>);
 
 pub struct Request {
+    pub intensity: u8,
     pub bands: Vec<Band>,
     pub active: bool,
     pub auto_gain: bool,
@@ -50,13 +51,14 @@ impl Frame {
 impl Request {
     fn render(self) -> Frame {
         let trim = if self.auto_gain {
-            Response::new(&self.bands).compensation(&self.bands)
+            Response::with_strength(&self.bands, self.intensity).compensation(&self.bands)
         } else {
             0.
         };
         let mut pixels = SharedPixelBuffer::new(self.w, self.h);
         Plot {
             bands: &self.bands,
+            intensity: self.intensity,
             active: self.active,
             trim,
             range: self.range,
@@ -132,15 +134,16 @@ impl Renderer {
     }
 }
 
-pub fn preview(bands: &[Band], auto_gain: bool) -> Image {
+pub fn preview(bands: &[Band], auto_gain: bool, intensity: u8) -> Image {
     let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(760, 314);
     let trim = if auto_gain {
-        Response::new(bands).compensation(bands)
+        Response::with_strength(bands, intensity).compensation(bands)
     } else {
         0.
     };
     Plot {
         bands,
+        intensity,
         active: true,
         trim,
         range: None,
@@ -158,6 +161,7 @@ fn blend(a: Rgb, b: Rgb, w: f32) -> Rgb {
 }
 
 pub struct Plot<'a> {
+    pub intensity: u8,
     pub bands: &'a [Band],
     pub active: bool,
     pub trim: f64,
@@ -166,7 +170,7 @@ pub struct Plot<'a> {
 }
 impl Plot<'_> {
     fn heights(&self, w: usize, h: usize) -> Vec<f32> {
-        let response = Response::new(self.bands);
+        let response = Response::with_strength(self.bands, self.intensity);
         let y = |f: f64| {
             ((12. - (response.db(f) + self.trim).clamp(-12., 12.)) / 24. * (h - 1) as f64) as f32
         };
@@ -288,6 +292,7 @@ mod tests {
         bands[3].gain = 6.;
         bands[5].gain = -5.;
         let mut p = Plot {
+            intensity: 10,
             bands: &bands,
             active: true,
             trim: 0.,

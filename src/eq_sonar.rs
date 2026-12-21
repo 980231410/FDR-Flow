@@ -86,6 +86,8 @@ pub fn parse(root: &Value) -> Result<EqFile> {
         version: 1,
         bands,
         auto_gain: false,
+        rack: None,
+        eq_on: None,
     })
 }
 
@@ -174,7 +176,8 @@ fn share_id(input: &str) -> Result<String> {
 }
 pub fn import(link: &str) -> Result<(String, EqFile)> {
     let id = share_id(link)?;
-    let data = get(CDN, &format!("/v1/{id}"))?;
+    let bytes = get(CDN, &format!("/v1/{id}"))?;
+    let data: Value = serde_json::from_slice(&bytes).context("服务未返回有效的预设 JSON")?;
     let name = data["metadata"]["name"]
         .as_str()
         .unwrap_or("Sonar EQ")
@@ -207,7 +210,7 @@ fn ok(v: i32) -> Result<()> {
     }
     Ok(())
 }
-pub fn get(host: &str, path: &str) -> Result<Value> {
+pub fn get(host: &str, path: &str) -> Result<Vec<u8>> {
     ensure!(
         matches!(host, CDN | "raw.githubusercontent.com" | "cdn.jsdelivr.net"),
         "不支持的预设来源"
@@ -276,7 +279,7 @@ pub fn get(host: &str, path: &str) -> Result<Value> {
             ensure!(out.len() + n as usize <= MAX, "预设超过 128 KiB");
             out.extend_from_slice(&buf[..n as usize]);
         }
-        serde_json::from_slice(&out).context("服务未返回有效的预设 JSON")
+        Ok(out)
     }
 }
 #[cfg(test)]
@@ -284,50 +287,75 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const SAMPLE:&str="https://www.steelseries.com/deeplink/gg/sonar/config/v1/import?url=aHR0cHM6Ly9jb21tdW5pdHktY29uZmlncy5zdGVlbHNlcmllc2Nkbi5jb20vdjEvNWE1YTU5MGUtMjRmYi00NWRhLTg3MDktNGJiNWMyYTM2OWIx";
+    const SAMPLE: &str = "https://www.steelseries.com/deeplink/gg/sonar/config/v1/import?url=aHR0cHM6Ly9jb21tdW5pdHktY29uZmlncy5zdGVlbHNlcmllc2Nkbi5jb20vdjEvNWE1YTU5MGUtMjRmYi00NWRhLTg3MDktNGJiNWMyYTM2OWIx";
     #[test]
     fn gg_links_resolve_only_to_supported_public_presets() {
-        let id="5a5a590e-24fb-45da-8709-4bb5c2a369b1";
-        assert_eq!(share_id(SAMPLE).unwrap(),id);
-        assert_eq!(share_id(&SAMPLE.replace("www.steelseries.com/","steelseries.com/en-us/")).unwrap(),id);
-        assert_eq!(share_id(&format!("https://{CDN}/v1/{id}")).unwrap(),id);
-        assert!(share_id(&SAMPLE.replace("www.steelseries.com","steelseries.com.example.org")).is_err());
+        let id = "5a5a590e-24fb-45da-8709-4bb5c2a369b1";
+        assert_eq!(share_id(SAMPLE).unwrap(), id);
+        assert_eq!(
+            share_id(&SAMPLE.replace("www.steelseries.com/", "steelseries.com/en-us/")).unwrap(),
+            id
+        );
+        assert_eq!(share_id(&format!("https://{CDN}/v1/{id}")).unwrap(), id);
+        assert!(
+            share_id(&SAMPLE.replace("www.steelseries.com", "steelseries.com.example.org"))
+                .is_err()
+        );
         assert!(share_id(&SAMPLE.replace("https:", "http:")).is_err());
         assert!(share_id(&format!("{SAMPLE}&url=bad")).is_err());
-        for value in ["https://example.org/other", "https://community-configs.steelseriescdn.com/v1/../../not-an-id", ""] {
-            let url=format!("{}?url={}",SAMPLE.split_once('?').unwrap().0,STANDARD_NO_PAD.encode(value));
+        for value in [
+            "https://example.org/other",
+            "https://community-configs.steelseriescdn.com/v1/../../not-an-id",
+            "",
+        ] {
+            let url = format!(
+                "{}?url={}",
+                SAMPLE.split_once('?').unwrap().0,
+                STANDARD_NO_PAD.encode(value)
+            );
             assert!(share_id(&url).is_err());
         }
     }
     #[test]
     fn eq_only_with_preserved_indices_precision_and_states() {
-        let eq=json!({"enabled":true,
+        let eq = json!({"enabled":true,
             "filter2":{"enabled":false,"type":"lowShelving","frequency":304.25,"gain":3.5,"qFactor":0.7071},
             "filter1":{"enabled":true,"type":"highPass","frequency":85,"gain":0,"qFactor":1.1}});
-        let data=json!({"generalGain":12,"parametricEQ":eq,"smartVolume":{"enabled":true}});
-        for item in [&eq,&data,&json!({"data":data}),&json!({"data":{"data":data}}),&json!({"data":data.to_string()})] {
-            let r=parse(item).unwrap();
-            assert_eq!(r.bands.len(),2);
-            assert_eq!(r.bands[0].kind,Kind::HighPass);
+        let data = json!({"generalGain":12,"parametricEQ":eq,"smartVolume":{"enabled":true}});
+        for item in [
+            &eq,
+            &data,
+            &json!({"data":data}),
+            &json!({"data":{"data":data}}),
+            &json!({"data":data.to_string()}),
+        ] {
+            let r = parse(item).unwrap();
+            assert_eq!(r.bands.len(), 2);
+            assert_eq!(r.bands[0].kind, Kind::HighPass);
             assert!(!r.bands[1].enabled);
-            assert_eq!(r.bands[1].freq,304.25);
-            assert_eq!(r.bands[1].q,0.7071);
-            assert_eq!(r.bands[1].gain,3.5);
+            assert_eq!(r.bands[1].freq, 304.25);
+            assert_eq!(r.bands[1].q, 0.7071);
+            assert_eq!(r.bands[1].gain, 3.5);
         }
-        let mut bad=data.clone();
-        bad["parametricEQ"]["filter1"]["type"]=json!("other");
+        let mut bad = data.clone();
+        bad["parametricEQ"]["filter1"]["type"] = json!("other");
         assert!(parse(&bad).is_err());
-        bad=data.clone();bad["parametricEQ"]["filter1"]["frequency"]=json!(23000);
+        bad = data.clone();
+        bad["parametricEQ"]["filter1"]["frequency"] = json!(23000);
         assert!(parse(&bad).is_err());
-        bad=data;bad["parametricEQ"].as_object_mut().unwrap().remove("filter1");
+        bad = data;
+        bad["parametricEQ"]
+            .as_object_mut()
+            .unwrap()
+            .remove("filter1");
         assert!(parse(&bad).is_err());
     }
     #[test]
     #[ignore = "opt-in public Sonar CDN read"]
     fn shared_link_live() {
-        let (name,eq)=import(SAMPLE).unwrap();
-        assert_eq!(eq.bands.len(),10);
-        assert!(eq.bands.iter().any(|x|!x.enabled));
-        println!("Sonar CDN returned {name}, {} nodes",eq.bands.len());
+        let (name, eq) = import(SAMPLE).unwrap();
+        assert_eq!(eq.bands.len(), 10);
+        assert!(eq.bands.iter().any(|x| !x.enabled));
+        println!("Sonar CDN returned {name}, {} nodes", eq.bands.len());
     }
 }

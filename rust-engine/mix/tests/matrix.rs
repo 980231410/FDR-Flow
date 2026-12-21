@@ -245,8 +245,7 @@ fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
         r.enabled = true;
         r.device = "mic".into();
         r.fx = true;
-        r.volume_boost = true;
-        r.boost_db = 6;
+        r.rack.set_step(3, 4);
         r.smart_volume = i >= 6;
         r.smart_strength = 100;
         if i >= 6 {
@@ -269,7 +268,7 @@ fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
         m.rows[7].fill(-0.87);
         m.render(&g, k * 10);
     }
-    let expected = 0.05 * 10.0_f32.powf(6. / 20.);
+    let expected = 0.05 * 10.0_f32.powf(6.6 / 20.);
     for out in &m.outputs {
         assert!(out.iter().all(|s| (*s - expected).abs() < 1e-6));
     }
@@ -286,7 +285,7 @@ fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
         m.rows[0].fill(0.95);
         m.render(&g, 100 + k * 10);
     }
-    assert!(m.rows[0].iter().all(|s| s.abs() < 0.45));
+    assert!(m.rows[0].iter().all(|s| s.abs() < 0.484));
     p.speaker_mut(0).fx = false;
     g = Graph::offline(&p);
     m.transition(&g);

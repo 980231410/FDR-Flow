@@ -47,7 +47,7 @@ fn preset_editor_replaces_selection_during_composition_and_dialog_stays_opaque()
     fx.set_active_id("game".into());
     fx.set_presets(ModelRc::new(VecModel::from(vec![
         SharedString::default();
-        8
+        10
     ])));
     eq_library::bind(&ui);
     ui.show().unwrap();
@@ -75,7 +75,7 @@ fn preset_editor_replaces_selection_during_composition_and_dialog_stays_opaque()
         }
     };
     draw(&mut pixels);
-    tap(293., 179.);
+    tap(266., 179.);
     draw(&mut pixels);
     let field = focused(window.window_item_rc().unwrap())
         .expect("preset field should be focused")
@@ -160,6 +160,45 @@ fn preset_editor_replaces_selection_during_composition_and_dialog_stays_opaque()
         lib.invoke_action("close".into(), "".into());
         draw(&mut pixels);
     }
+    // Two completed selections separated by a new request and an out-of-date response.
+    lib.invoke_action("open".into(), "".into());
+    let mut first = flow_contracts::flat();
+    first[3].gain = 10.;
+    let sample = |bs| crate::eq_file::EqFile {
+        version: 1,
+        auto_gain: false,
+        eq_on: Some(true),
+        bands: bs,
+        rack: Some(Default::default()),
+    };
+    let id = lib.get_request_id();
+    eq_library::finish(&ui, id, Ok(("第一项".into(), "内置".into(), sample(first))));
+    let old = lib.get_preview();
+    eq_library::invalidate(&lib);
+    assert!(lib.get_preview() == old && lib.get_payload().is_empty());
+    eq_library::finish(
+        &ui,
+        id,
+        Ok((
+            "过时的项目".into(),
+            "内置".into(),
+            sample(flow_contracts::flat()),
+        )),
+    );
+    assert!(
+        lib.get_preview() == old && lib.get_headline() == "第一项" && lib.get_payload().is_empty()
+    );
+    eq_library::finish(
+        &ui,
+        lib.get_request_id(),
+        Ok((
+            "最新项目".into(),
+            "内置".into(),
+            sample(flow_contracts::flat()),
+        )),
+    );
+    assert!(lib.get_preview() != old && lib.get_headline() == "最新项目");
+    lib.invoke_action("close".into(), "".into());
     // Check the same double-click gesture without involving Windows pointer capture.
     let node = flow_contracts::Band {
         freq: flow_contracts::equalizer::frequency((652. - 171.) / 939.),

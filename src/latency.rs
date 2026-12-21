@@ -32,7 +32,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     let ai = high && n(&r["strength"]) > 0.;
     let echo = enabled && mic && r["echo"] == true;
     let base = sum(input, &["capture", "queue", "frame", "model", "other"])
-        + sum(fx, &["web", "highPass", "denoise", "eq", "gate", "smartVolume", "volumeBoost"]);
+        + sum(fx, &["web", "highPass", "denoise", "eq", "gate", "smartVolume", "enhancement"]);
     let mut parts = Vec::new();
     let mut part = |key: &str, v: &Value, on: bool| {
         if !expanded || input.is_null() { return; }
@@ -58,7 +58,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
         part("噪声门", &fx["gate"], enabled && r["gate"] == true);
     } else {
         part("智能音量", &fx["smartVolume"], enabled && r["smartVolume"] == true && n(&r["smartStrength"]) > 0.);
-        part("音量增强", &fx["volumeBoost"], enabled && r["volumeBoost"] == true && n(&r["boostDb"]) > 0.);
+        part("音效增强", &fx["enhancement"], enabled && crate::effects::rack(r).effective() != [0; 5]);
     }
     part("同步与等待", &input["other"], true);
     let mut paths = vec![];
