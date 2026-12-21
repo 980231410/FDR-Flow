@@ -26,6 +26,10 @@ export global EffectsData {
     in-out property <bool> mic;
     in-out property <bool> fx-on;
     in-out property <bool> eq-on;
+    in-out property <bool> boost-on;
+    in-out property <int> boost-db: 3;
+    in-out property <bool> smart-on;
+    in-out property <int> smart-strength: 50;
     in-out property <string> mode:"performance";
     in-out property <bool> ai-on;
     in-out property <bool> gate-on;
@@ -178,6 +182,46 @@ component Hint inherits Flyout {
     height: 30px;
     width: hint-text.preferred-width + 24px;
     hint-text := Text { text: root.message; font-size: 12px; color: #eef2fd; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+component VolumeCard inherits Card {
+    in property <bool> smart;
+    property <bool> checked: root.smart ? EffectsData.smart-on : EffectsData.boost-on;
+    property <length> inset: self.width < 420px ? 17px : 23px;
+    property <int> amount: root.smart ? EffectsData.smart-strength : EffectsData.boost-db;
+    property <string> title: root.smart ? "智能音量" : "音量增强";
+    Toggle {
+        x: root.inset; y: root.height * 0.21 - self.height/2;
+        label: root.title; field: root.smart ? "smartVolume" : "volumeBoost";
+        checked: root.checked;
+    }
+    Label {
+        x: parent.width - root.inset - self.width; y: root.height * 0.21 - self.height/2;
+        width: 83px; height: 26px; font-size: 14px; font-weight: 600;
+        horizontal-alignment: right;
+        color: root.checked && EffectsData.fx-on ? #9acbff : #a9b1bf;
+        text: root.smart ? "\{root.amount}%" : (root.amount > 0 ? "+" : "") + root.amount + " dB";
+    }
+    Rectangle {
+        x: root.inset; width: parent.width - self.x * 2;
+        y: root.height * 0.53 - self.height/2; height: 28px;
+        Label { x: 0; width: 38px; text: root.smart ? "0%" : "0 dB"; }
+        Label {
+            x: parent.width - self.width; width: 52px;
+            text: root.smart ? "100%" : "+12 dB"; horizontal-alignment: right;
+        }
+        EffectSlider {
+            x: 43px; width: parent.width - self.x - (root.smart ? 51px : 62px);
+            field: root.smart ? "smartStrength" : "boostDb";
+            caption: root.title; minimum: 0; maximum: root.smart ? 100 : 12;
+            unit: root.smart ? "%" : " dB"; value: root.amount;
+        }
+    }
+    Label {
+        x: root.inset; width: parent.width - self.x * 2;
+        y: root.height * 0.80 - self.height/2; height: 21px; font-size: 12px; color: #aeb8c8;
+        text: root.smart ? "抬高轻声，压低突发响声，减小音量起伏。" : "提高整个通道的音量，并限制过高的峰值。";
+    }
 }
 
 component Effect inherits Card {
@@ -707,7 +751,7 @@ export component EffectsPage inherits Rectangle {
     property <bool> files;
     property <bool> counts;
     property <length> panel-inset: self.compact ? 17px : 23px;
-    property <length> toolbar-top: self.height - (EffectsData.mic ? self.lower-height + self.pad*2 : self.pad) - (self.compact ? 43px : 51px);
+    property <length> toolbar-top: self.height - self.lower-height - self.pad*2 - (self.compact ? 43px : 51px);
     function file-op(op:string){root.files=false;EffectsData.change("file",op);}
 
     property <bool> compact: self.height < 650px;
@@ -730,7 +774,7 @@ export component EffectsPage inherits Rectangle {
         x: 32px; y: 86px; width: 160px; label: "前往混音添加通道"; solid: true;
         action => { EffectsData.change("mix",""); }
     }
-    if EffectsData.active-index >= 0 && !EffectsData.fx-on && (EffectsData.eq-on || EffectsData.ai-on || EffectsData.gate-on || EffectsData.echo-on): Button {
+    if EffectsData.active-index >= 0 && !EffectsData.fx-on && (EffectsData.eq-on || EffectsData.ai-on || EffectsData.gate-on || EffectsData.echo-on || EffectsData.boost-on || EffectsData.smart-on): Button {
         x: parent.width - self.width - 32px; y: root.compact ? 19px : 29px;
         width: 156px; label: "已旁通 · 恢复音效"; tint: #94c5ff;
         action => { EffectsData.change("fx",""); }
@@ -740,7 +784,7 @@ export component EffectsPage inherits Rectangle {
         ChannelBar { x: 0; limit: parent.width; y: root.compact ? 71px : 86px; }
         Card {
             y: root.eq-top;
-            height: parent.height - self.y - root.pad - (EffectsData.mic ? root.lower-height + root.pad : 0px);
+            height: parent.height - self.y - root.lower-height - root.pad*2;
             property <length> inset: root.compact ? 17px : 23px;
             Rectangle {
                 y: root.compact ? 11px : 19px; x: parent.inset; width: parent.width - parent.inset*2; height: 32px;
@@ -826,6 +870,11 @@ export component EffectsPage inherits Rectangle {
                 height: 32px; compact:root.compact;
                 counts=>{root.counts=true;}
             }
+        }
+        if !EffectsData.mic : Rectangle {
+            y: parent.height - self.height - root.pad; height: root.lower-height;
+            VolumeCard { x: 0; width: (parent.width - root.pad)/2; }
+            VolumeCard { x: parent.width - self.width; width: (parent.width - root.pad)/2; smart: true; }
         }
         if EffectsData.mic : Rectangle {
             y: parent.height - self.height - root.pad; height: root.lower-height;

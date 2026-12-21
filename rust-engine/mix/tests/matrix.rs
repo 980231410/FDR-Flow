@@ -233,3 +233,104 @@ fn unassigned_solo_does_not_create_sends() {
         assert!(m.last_playback.iter().any(|v| v.abs() > 0.0001));
     }
 }
+#[test]
+fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
+    let mut p = Profile::default();
+    for b in &mut p.mixes {
+        b.enabled = true;
+    }
+    for i in 0..8 {
+        let r = p.speaker_mut(i);
+        r.sends.clear();
+        r.enabled = true;
+        r.device = "mic".into();
+        r.fx = true;
+        r.volume_boost = true;
+        r.boost_db = 6;
+        r.smart_volume = i >= 6;
+        r.smart_strength = 100;
+        if i >= 6 {
+            r.mirror = true;
+        }
+    }
+    for bus in MIXES {
+        p.speaker_mut(0)
+            .sends
+            .insert(bus.into(), SendLevel::default());
+    }
+    p.speaker_mut(0).volume = 50;
+    let mut m = Matrix::default();
+    let mut g = Graph::offline(&p);
+    m.transition(&g);
+    for k in 0..3 {
+        m.begin();
+        m.rows[0].fill(0.1);
+        m.rows[6].fill(0.96);
+        m.rows[7].fill(-0.87);
+        m.render(&g, k * 10);
+    }
+    let expected = 0.05 * 10.0_f32.powf(6. / 20.);
+    for out in &m.outputs {
+        assert!(out.iter().all(|s| (*s - expected).abs() < 1e-6));
+    }
+    assert_eq!(m.last_playback, m.outputs[0]);
+    assert_eq!(m.rows[6], [0.96; SAMPLES]);
+    assert_eq!(m.rows[7], [-0.87; SAMPLES]);
+    let s = p.speaker_mut(0);
+    s.smart_volume = true;
+    s.smart_strength = 100;
+    g = Graph::offline(&p);
+    m.transition(&g);
+    for k in 0..4 {
+        m.begin();
+        m.rows[0].fill(0.95);
+        m.render(&g, 100 + k * 10);
+    }
+    assert!(m.rows[0].iter().all(|s| s.abs() < 0.45));
+    p.speaker_mut(0).fx = false;
+    g = Graph::offline(&p);
+    m.transition(&g);
+    m.begin();
+    m.rows[0].fill(0.1);
+    m.render(&g, 200);
+    assert_eq!(m.last_playback, [0.05; SAMPLES]);
+    p.speaker_mut(0).mute = true;
+    g = Graph::offline(&p);
+    m.transition(&g);
+    m.begin();
+    m.rows[0].fill(0.9);
+    m.render(&g, 210);
+    assert_eq!(m.outputs, [[0.; SAMPLES]; 5]);
+}
+
+#[test]
+fn playback_agc_history_is_per_bus_and_survives_other_ui_edits() {
+    let mut p = Profile::default();
+    for i in 0..2 {
+        let r = p.speaker_mut(i);
+        r.fx = true;
+        r.smart_volume = true;
+        r.smart_strength = 100;
+    }
+    let mut g = Graph::offline(&p);
+    let mut m = Matrix::default();
+    m.transition(&g);
+    for i in 0..80 {
+        m.begin();
+        m.rows[0].fill(0.03);
+        m.rows[1].fill(0.95);
+        if i == 65 {
+            g.rows[1].gain = 0.5;
+            m.transition(&g);
+        }
+        m.render(&g, i * 10);
+    }
+    assert!(m.rows[0][900] > 0.045);
+    assert!((m.rows[1][900] - 0.25059).abs() < 0.0001);
+    g.rows[0].generation += 1;
+    m.transition(&g);
+    m.begin();
+    m.rows[0].fill(0.03);
+    m.render(&g, 900);
+    assert!((m.rows[0][900] - 0.03).abs() < 0.001);
+}

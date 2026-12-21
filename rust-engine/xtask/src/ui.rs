@@ -546,6 +546,57 @@ impl Ui {
         self.tap(592, 161)?;
         Ok(())
     }
+    fn volume(&mut self) -> Result<()> {
+        self.tap(33, 92)?;
+        self.shot("app-volume-default")?;
+        let row = &self.state.profile.speakers[0];
+        ensure!(
+            !row.volume_boost && !row.smart_volume && row.boost_db == 3 && row.smart_strength == 50,
+            "unexpected defaults"
+        );
+        self.edit(140, 588)?;
+        self.edit(684, 588)?;
+        let row = &self.state.profile.speakers[0];
+        ensure!(
+            row.volume_boost && row.smart_volume && row.fx && !row.eq,
+            "switches"
+        );
+        self.edit(350, 641)?;
+        self.edit(980, 641)?;
+        let row = &self.state.profile.speakers[0];
+        let (db, mix) = (row.boost_db, row.smart_strength);
+        ensure!(
+            (5..=7).contains(&db) && (65..=80).contains(&mix) && row.volume == 100,
+            "sliders {db} {mix}"
+        );
+        self.point(WM_MOUSEMOVE, 615, 700, 0)?;
+        self.shot("app-volume-enabled")?;
+        self.tap(222, 104)?;
+        self.edit(684, 588)?;
+        ensure!(
+            self.state.profile.speakers[1].smart_volume
+                && !self.state.profile.speakers[1].volume_boost,
+            "independent channel"
+        );
+        self.tap(145, 104)?;
+        self.edit(140, 588)?;
+        let row = &self.state.profile.speakers[0];
+        ensure!(
+            !row.volume_boost
+                && row.smart_volume
+                && row.boost_db == db
+                && row.smart_strength == mix,
+            "retained channel settings"
+        );
+        self.tap(520, 104)?;
+        self.shot("volume-mic")?;
+        ensure!(
+            !self.state.profile.speakers[6].volume_boost
+                && !self.state.profile.speakers[6].smart_volume,
+            "mic unaffected"
+        );
+        Ok(())
+    }
     fn voice(&mut self) -> Result<()> {
         self.tap(33, 92)?;
         self.shot("app-eq")?;
@@ -798,7 +849,7 @@ pub fn check(
     for _ in 0..runs {
         let mut ui = Ui::new(
             package,
-            matches!(mode, "voice" | "equalizer" | "eq-drag"),
+            matches!(mode, "voice" | "equalizer" | "eq-drag" | "volume"),
             mode == "display",
             shots.clone(),
         )?;
@@ -808,6 +859,7 @@ pub fn check(
             "controls" => ui.controls()?,
             "display" => ui.display()?,
             "voice" => ui.voice()?,
+            "volume" => ui.volume()?,
             "measure" => ui.measure(hold_ms)?,
             _ => bail!("unknown scenario"),
         }

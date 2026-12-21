@@ -27,6 +27,37 @@ fn compare_defaults_and_preparation() {
     assert!(!Profile::setup().device_layout().iter().any(|d| d.enabled));
 }
 #[test]
+fn playback_levels_migrate_persist_and_reject_invalid_edits() {
+    let s = Profile::read(fixture!("defaults")).unwrap();
+    for row in &s.speakers {
+        assert!(!row.volume_boost && !row.smart_volume);
+        assert_eq!((row.boost_db, row.smart_strength), (3, 50));
+    }
+    let changed = s
+        .patched(&json!([
+            ["game", "", "volumeBoost", true],
+            ["game", "", "boostDb", 12],
+            ["media", "", "smartVolume", true],
+            ["media", "", "smartStrength", 71]
+        ]))
+        .unwrap();
+    assert_eq!(
+        Profile::read(&serde_json::to_vec(&changed).unwrap()).unwrap(),
+        changed
+    );
+    assert!(changed.speakers[0].volume_boost && !changed.speakers[0].smart_volume);
+    assert!(changed.speakers[2].smart_volume && !changed.speakers[2].volume_boost);
+    assert_eq!(changed.speakers[0].volume, s.speakers[0].volume);
+    for (id, key, val) in [
+        ("mic1", "volumeBoost", json!(true)),
+        ("mic2", "smartStrength", json!(42)),
+        ("game", "boostDb", json!(13)),
+        ("media", "smartStrength", json!(-1)),
+    ] {
+        assert!(s.patched(&json!([[id, "", key, val]])).is_err());
+    }
+}
+#[test]
 fn migrate_and_edit_against_managed_reference() {
     let s = Profile::read(fixture!("v2")).unwrap();
     assert_eq!(s, Profile::read(fixture!("migrated")).unwrap());

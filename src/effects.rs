@@ -252,6 +252,10 @@ pub fn sync(
     fx.set_mic(mic(s));
     fx.set_fx_on(s["fx"] == true);
     fx.set_eq_on(s["eq"] == true);
+    fx.set_boost_on(!mic(s) && s["volumeBoost"] == true);
+    fx.set_boost_db(s["boostDb"].as_i64().unwrap_or(3).clamp(0, 12) as i32);
+    fx.set_smart_on(!mic(s) && s["smartVolume"] == true);
+    fx.set_smart_strength(s["smartStrength"].as_i64().unwrap_or(50).clamp(0, 100) as i32);
     fx.set_mode(
         (if s["denoiseMode"] == "quality" {
             "quality"
@@ -398,6 +402,14 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
     };
     let row = &mut state["speakers"][index];
     let (action, idx) = key.split_once(':').unwrap_or((key, ""));
+    if mic(row)
+        && matches!(
+            action,
+            "volumeBoost" | "boostDb" | "smartVolume" | "smartStrength"
+        )
+    {
+        return;
+    }
     if !mic(row)
         && matches!(
             action,
@@ -459,8 +471,18 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
             }
         }
         "fx" => {}
-        "eq" | "ai" | "gate" | "auto" | "echo" => {
+        "eq" | "ai" | "gate" | "auto" | "echo" | "volumeBoost" | "smartVolume" => {
             row[action] = json!(row[action] != true);
+        }
+        "boostDb" | "smartStrength" => {
+            let Ok(n) = value.parse::<i32>() else { return };
+            let (flag, max) = if action == "boostDb" {
+                ("volumeBoost", 12)
+            } else {
+                ("smartVolume", 100)
+            };
+            row[action] = json!(n.clamp(0, max));
+            row[flag] = json!(true);
         }
         "strength" | "threshold" => {
             let Ok(n) = value.parse::<i32>() else { return };
@@ -628,6 +650,33 @@ mod tests {
             apply(&mut s, "game", "reset", "");
             assert_eq!(s, baseline);
         }
+    }
+    #[test]
+    fn app_level_controls_are_independent_of_eq_mics_and_mixer_volume() {
+        let mut s = state();
+        let mic = s["speakers"][1].clone();
+        for (action, value) in [
+            ("volumeBoost", ""),
+            ("smartVolume", ""),
+            ("boostDb", "21"),
+            ("smartStrength", "65"),
+        ] {
+            apply(&mut s, "game", action, value);
+            apply(&mut s, "mic1", action, value);
+        }
+        assert_eq!(s["speakers"][1], mic);
+        apply(&mut s, "game", "reset", "");
+        let r = &s["speakers"][0];
+        assert_eq!(r["fx"], true);
+        assert_eq!(r["boostDb"], 12);
+        assert_eq!(r["smartStrength"], 65);
+        assert_eq!(r["smartVolume"], true);
+        assert_eq!(r["volumeBoost"], true);
+        assert!(r["eq"].is_null() && r["volume"].is_null());
+        apply(&mut s, "game", "smartVolume", "");
+        assert_eq!(s["speakers"][0]["smartStrength"], 65);
+        assert_eq!(s["speakers"][0]["smartVolume"], false);
+        assert_eq!(s["speakers"][0]["volumeBoost"], true);
     }
     #[test]
     fn gate_manual_value_is_preserved_and_echo_is_mic_only() {

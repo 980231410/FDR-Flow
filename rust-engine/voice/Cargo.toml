@@ -14,3 +14,5 @@ windows-sys={workspace=true,features=["Win32_Foundation","Win32_Security_Cryptog
 ort-sys={version="=2.0.0-rc.12",default-features=false,features=["std","api-24","disable-linking"]}
 libloading="0.8"
 realfft="3.5"
+# DSP only. No player, additional device backend, formats or codecs.
+rodio = { version = "=0.22.2", default-features = false, features = ["64bit"] }

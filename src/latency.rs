@@ -32,7 +32,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     let ai = high && n(&r["strength"]) > 0.;
     let echo = enabled && mic && r["echo"] == true;
     let base = sum(input, &["capture", "queue", "frame", "model", "other"])
-        + sum(fx, &["web", "highPass", "denoise", "eq", "gate"]);
+        + sum(fx, &["web", "highPass", "denoise", "eq", "gate", "smartVolume", "volumeBoost"]);
     let mut parts = Vec::new();
     let mut part = |key: &str, v: &Value, on: bool| {
         if !expanded || input.is_null() { return; }
@@ -54,7 +54,12 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     part("AI 降噪计算", &fx["denoise"], ai);
     }
     part("均衡器", &fx["eq"], enabled && r["eq"] == true);
-    if mic { part("噪声门", &fx["gate"], enabled && r["gate"] == true); }
+    if mic {
+        part("噪声门", &fx["gate"], enabled && r["gate"] == true);
+    } else {
+        part("智能音量", &fx["smartVolume"], enabled && r["smartVolume"] == true && n(&r["smartStrength"]) > 0.);
+        part("音量增强", &fx["volumeBoost"], enabled && r["volumeBoost"] == true && n(&r["boostDb"]) > 0.);
+    }
     part("同步与等待", &input["other"], true);
     let mut paths = vec![];
     let audible = r["mute"] != true && n(&r["volume"]) > 0.;

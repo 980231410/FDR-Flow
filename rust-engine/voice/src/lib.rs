@@ -3,7 +3,9 @@ use flow_contracts::{equalizer::Response, Band, Speaker, FREQUENCIES, MAX_BANDS}
 use serde::Serialize;
 use std::time::Instant;
 mod eq;
+mod volume;
 pub use eq::{Equalizer, Gate};
+pub use volume::{PlaybackVolume, SmartVolume};
 
 pub const RATE: usize = 48_000;
 pub const FRAMES: usize = 480;
@@ -24,10 +26,20 @@ pub struct EffectTimes {
     pub denoise: f64,
     pub eq: f64,
     pub gate: f64,
+    #[serde(rename = "smartVolume")]
+    pub smart_volume: f64,
+    #[serde(rename = "volumeBoost")]
+    pub volume_boost: f64,
 }
 impl EffectTimes {
     pub fn total(&self) -> f64 {
-        self.web + self.high_pass + self.denoise + self.eq + self.gate
+        self.web
+            + self.high_pass
+            + self.denoise
+            + self.eq
+            + self.gate
+            + self.smart_volume
+            + self.volume_boost
     }
     pub fn smoothed(self, last: Self) -> Self {
         let smooth = |a: f64, b: f64| {
@@ -43,6 +55,8 @@ impl EffectTimes {
             denoise: smooth(last.denoise, self.denoise),
             eq: smooth(last.eq, self.eq),
             gate: smooth(last.gate, self.gate),
+            smart_volume: smooth(last.smart_volume, self.smart_volume),
+            volume_boost: smooth(last.volume_boost, self.volume_boost),
         }
     }
 }
@@ -61,6 +75,8 @@ pub struct Fx {
     pub bands: [Band; MAX_BANDS],
     pub band_count: usize,
     pub eq_scale: f64,
+    pub boost_db: u8,
+    pub smart_strength: u8,
 }
 impl Default for Fx {
     fn default() -> Self {
@@ -78,6 +94,8 @@ impl Default for Fx {
             bands: flat_array(),
             band_count: 10,
             eq_scale: 1.,
+            boost_db: 0,
+            smart_strength: 0,
         }
     }
 }
@@ -87,6 +105,16 @@ impl From<&Speaker> for Fx {
         Self {
             on: s.fx,
             eq: s.eq,
+            boost_db: if !s.mic() && s.fx && s.volume_boost {
+                s.boost_db.clamp(0, 12) as u8
+            } else {
+                0
+            },
+            smart_strength: if !s.mic() && s.fx && s.smart_volume {
+                s.smart_strength.clamp(0, 100) as u8
+            } else {
+                0
+            },
             mic,
             ai: mic && s.ai,
             echo: mic && s.echo,
@@ -117,7 +145,10 @@ impl Fx {
         self.on && self.mic && self.ai
     }
     pub fn enabled(self) -> bool {
-        self.on && (self.eq || self.mic && (self.gate || self.echo || self.ai))
+        self.on
+            && (self.eq
+                || self.mic && (self.gate || self.echo || self.ai)
+                || !self.mic && (self.boost_db != 0 || self.smart_strength != 0))
     }
 }
 pub fn ms(s: Instant) -> f64 {

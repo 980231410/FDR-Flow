@@ -127,6 +127,10 @@ pub struct Speaker {
     pub mute: bool,
     pub fx: bool,
     pub eq: bool,
+    pub volume_boost: bool,
+    pub boost_db: i32,
+    pub smart_volume: bool,
+    pub smart_strength: i32,
     pub ai: bool,
     pub denoise_mode: String,
     pub echo: bool,
@@ -159,6 +163,10 @@ impl Default for Speaker {
             mute: false,
             fx: true,
             eq: false,
+            volume_boost: false,
+            boost_db: 3,
+            smart_volume: false,
+            smart_strength: 50,
             ai: false,
             denoise_mode: "performance".into(),
             echo: false,
@@ -421,6 +429,12 @@ impl Profile {
             ensure!(valid_echo_device(&r.echo_device), "回声参考设备标识无效");
             r.volume = r.volume.clamp(0, 100);
             r.strength = r.strength.clamp(0, 100);
+            r.boost_db = r.boost_db.clamp(0, 12);
+            r.smart_strength = r.smart_strength.clamp(0, 100);
+            if r.mic() {
+                r.volume_boost = false;
+                r.smart_volume = false;
+            }
             r.threshold = r.threshold.clamp(-60, -10);
             r.denoise_mode = mode(&r.denoise_mode).into();
             // Older profiles did not record the selected layout. Only infer once.
@@ -635,6 +649,10 @@ impl Profile {
                     "mute" => r.mute = flag()?,
                     "eq" => r.eq = flag()?,
                     "fx" => r.fx = flag()?,
+                    "volumeBoost" if !r.mic() => r.volume_boost = flag()?,
+                    "boostDb" if !r.mic() => r.boost_db = num(0, 12)?,
+                    "smartVolume" if !r.mic() => r.smart_volume = flag()?,
+                    "smartStrength" if !r.mic() => r.smart_strength = level()?,
                     "ai" => r.ai = flag()?,
                     "auto" => r.auto = flag()?,
                     "gate" => r.gate = flag()?,

@@ -54,6 +54,12 @@ impl Default for Graph {
     }
 }
 impl Graph {
+    pub(crate) fn smart_sources(&self) -> [Option<u64>; 6] {
+        std::array::from_fn(|i| {
+            let row = &self.rows[i];
+            (row.needed() && row.fx.on && row.fx.smart_strength > 0).then_some(row.generation)
+        })
+    }
     pub fn compile(
         state: &Profile,
         ready: [bool; 13],

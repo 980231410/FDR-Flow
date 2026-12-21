@@ -46,7 +46,7 @@ pub enum Swap<T> {
     Set(Option<T>),
 }
 impl<T> Swap<T> {
-    fn apply(&mut self, slot: &mut Option<T>) -> bool {
+    pub(crate) fn apply(&mut self, slot: &mut Option<T>) -> bool {
         if let Self::Set(next) = self {
             std::mem::swap(slot, next);
             true
@@ -58,6 +58,7 @@ impl<T> Swap<T> {
 #[derive(Default)]
 pub struct Patch {
     pub graph: Graph,
+    pub smart: [Swap<flow_voice::SmartVolume>; 6],
     pub output: Swap<Playback>,
     pub inputs: [Swap<Box<dyn InputPort>>; 2],
     pub mirrors: [Swap<PcmWriter>; 2],
@@ -69,6 +70,7 @@ pub struct Clock {
     worker: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     outstanding: bool,
+    smart_sources: [Option<u64>; 6],
 }
 impl Clock {
     pub fn start(io: EngineIo) -> Result<Self> {
@@ -91,6 +93,7 @@ impl Clock {
             worker: Some(worker),
             stop,
             outstanding: false,
+            smart_sources: [None; 6],
         })
     }
     pub fn ready(&mut self) -> bool {
@@ -99,11 +102,14 @@ impl Clock {
         }
         !self.outstanding
     }
-    pub fn publish(&mut self, p: Box<Patch>) -> Result<()> {
+    pub fn publish(&mut self, mut p: Box<Patch>) -> Result<()> {
         anyhow::ensure!(self.ready(), "音频图更新尚未完成");
+        let sources = p.graph.smart_sources();
+        p.smart = Matrix::prepare_smart(self.smart_sources, sources);
         self.tx
             .try_send(p)
             .map_err(|_| anyhow::anyhow!("音频时钟已停止"))?;
+        self.smart_sources = sources;
         self.outstanding = true;
         Ok(())
     }
@@ -193,7 +199,7 @@ impl Render {
                 }
             }
         }
-        self.matrix.transition(g);
+        self.matrix.transition_prepared(g, &mut patch.smart);
         self.graph = *g;
     }
     fn runway(&self) -> bool {

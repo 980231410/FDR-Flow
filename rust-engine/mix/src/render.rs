@@ -1,6 +1,6 @@
 use crate::{telemetry::Envelope, *};
 use flow_rt::PortInfo;
-use flow_voice::{ms, Simple};
+use flow_voice::{ms, PlaybackVolume, Simple, SmartVolume};
 use std::time::Instant;
 
 pub struct Matrix {
@@ -9,6 +9,7 @@ pub struct Matrix {
     pub last_playback: Block,
     pub meter: Meter,
     processors: [Simple; 8],
+    volume: [PlaybackVolume; 6],
     source: [Source; 8],
     effects: [EffectTimes; 8],
     other: [f64; 8],
@@ -32,6 +33,7 @@ impl Default for Matrix {
             last_playback: [0.; SAMPLES],
             meter: Meter::default(),
             processors: std::array::from_fn(|_| Simple::default()),
+            volume: std::array::from_fn(|_| PlaybackVolume::default()),
             source: [Source::default(); 8],
             effects: [EffectTimes::default(); 8],
             other: [0.; 8],
@@ -86,7 +88,29 @@ fn smooth(prev: Option<f64>, curr: f64) -> f64 {
     prev.map_or(curr, |v| v + 0.25 * (curr - v))
 }
 impl Matrix {
+    // The live clock receives these already allocated in its patch. Old AGCs go
+    // back to the control thread for destruction, including on a source change.
+    pub(crate) fn prepare_smart(
+        old: [Option<u64>; 6],
+        new: [Option<u64>; 6],
+    ) -> [Swap<SmartVolume>; 6] {
+        std::array::from_fn(|i| {
+            if old[i] == new[i] {
+                Swap::Keep
+            } else {
+                Swap::Set(new[i].map(|_| SmartVolume::default()))
+            }
+        })
+    }
+    /// Synchronous entry point for offline matrices and tests.
     pub fn transition(&mut self, g: &Graph) {
+        let mut smart = Self::prepare_smart(self.previous.smart_sources(), g.smart_sources());
+        self.transition_prepared(g, &mut smart);
+    }
+    pub(crate) fn transition_prepared(&mut self, g: &Graph, smart: &mut [Swap<SmartVolume>; 6]) {
+        for (change, volume) in smart.iter_mut().zip(&mut self.volume) {
+            change.apply(&mut volume.smart);
+        }
         if self.init {
             for (i, row) in g.rows.iter().enumerate() {
                 let last = &self.previous.rows[i];
@@ -95,6 +119,9 @@ impl Matrix {
                     || row.needed() != last.needed()
                 {
                     self.processors[i].reset();
+                    if let Some(volume) = self.volume.get_mut(i) {
+                        volume.reset();
+                    }
                     self.fades[i] = row.needed();
                     self.peak[i] = 0.;
                     self.other[i] = 0.;
@@ -186,6 +213,9 @@ impl Matrix {
                 let echo_ms = src.effects.web;
                 (src.effects, src.threshold) = self.processors[i].process_row(block, &row.fx);
                 src.effects.web = echo_ms;
+                if let Some(volume) = self.volume.get_mut(i) {
+                    volume.process(block, &row.fx, &mut src.effects);
+                }
                 src.other += (ms(t) - src.effects.total() + echo_ms).max(0.);
             }
             if row.fx.auto && src.threshold != 0 {
@@ -347,5 +377,35 @@ impl Matrix {
             }
         }
         self.meter.levels.details = view;
+    }
+}
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+    #[test]
+    fn prepared_level_changes_never_allocate_or_free_on_clock() {
+        let mut p = flow_contracts::Profile::default();
+        let mut m = Matrix::default();
+        let mut g = Graph::offline(&p);
+        m.transition(&g);
+        for amount in [100, 75, 0, 85, 0] {
+            let row = p.speaker_mut(0);
+            row.fx = true;
+            row.smart_volume = true;
+            row.smart_strength = amount;
+            row.volume_boost = amount > 0;
+            row.boost_db = 6;
+            let new = Graph::offline(&p);
+            let mut slots = Matrix::prepare_smart(g.smart_sources(), new.smart_sources());
+            {
+                let mut watch = flow_rt::AllocationWatch::start();
+                m.transition_prepared(&new, &mut slots);
+                m.begin();
+                m.rows[0].fill(0.08);
+                m.render(&new, 10);
+                assert_eq!(watch.sample(), (0, 0));
+            }
+            g = new;
+        }
     }
 }
