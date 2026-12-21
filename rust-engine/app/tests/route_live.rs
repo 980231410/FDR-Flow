@@ -55,6 +55,10 @@ fn preference_and_real_signal() -> Result<()> {
     let defaults = || [false, true].map(|input| [0, 1, 2].map(|r| a.default(input, r)));
     let before = defaults();
     let mut backend = WindowsPlayback::new()?;
+    ensure!(
+        backend.endpoint_removed("{0.0.0.00000000}.{8e4731b6-8eaa-4326-90c7-fa28c0393d88}"),
+        "a nonexistent playback device must not be restored"
+    );
     let original = [backend.read(&c, 0)?, backend.read(&c, 1)?];
     ensure!(
         original.iter().all(|r| r.is_empty()),
@@ -156,5 +160,13 @@ fn preference_and_real_signal() -> Result<()> {
         text.lines().nth(1) == text.lines().last(),
         "signal did not return to its original output"
     );
-    result
+    result?;
+    if folder.join("miss-first.signal").is_file() {
+        ensure!(
+            folder.join("missed.signal").exists() && folder.join("rebound.signal").exists(),
+            "test did not exercise the missed notification and real rebind"
+        );
+        println!("verified missed first switch, rebind, real signal, default roles, session volume and restoration");
+    }
+    Ok(())
 }

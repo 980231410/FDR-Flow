@@ -32,9 +32,25 @@ fn main() -> Result<()> {
     let mut volume = None;
     let begin = Instant::now();
     let mut n = 0u64;
+    // Simulate an already-playing client that missed the first device change.
+    // Keep its real WASAPI stream on the original endpoint until the second change.
+    let mut ignore_first = dir.join("miss-first.signal").is_file();
+    let mut missed = false;
     while begin.elapsed() < Duration::from_secs(55) && !dir.join("finish.signal").exists() {
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
-        let endpoint = owned(unsafe { device.GetId()? });
+        let mut endpoint = owned(unsafe { device.GetId()? });
+        if ignore_first && !id.is_empty() && sink.is_some() {
+            if endpoint != id {
+                if !missed {
+                    fs::write(dir.join("missed.signal"), endpoint.as_bytes())?;
+                    missed = true;
+                }
+                endpoint.clone_from(&id);
+            } else if missed {
+                ignore_first = false;
+                fs::write(dir.join("rebound.signal"), id.as_bytes())?;
+            }
+        }
         if id != endpoint || sink.is_none() {
             drop(sink.take());
             id = endpoint;
@@ -54,7 +70,7 @@ fn main() -> Result<()> {
             log.flush()?;
             sink = Some(output);
         }
-        let end = Instant::now() + Duration::from_millis(95);
+        let end = Instant::now() + Duration::from_millis(if ignore_first { 32 } else { 95 });
         let out = sink.as_ref().unwrap();
         while Instant::now() < end {
             if !out.client.wait(25)? {

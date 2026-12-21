@@ -20,6 +20,8 @@ struct Fake {
     ignore: bool,
     alive: bool,
     closed: usize,
+    closed_before: Vec<String>,
+    deleted: bool,
     original: Option<String>,
     offline: bool,
 }
@@ -62,7 +64,11 @@ impl Playback for Fake {
             container: None,
         }))
     }
-    fn restore_closed(&mut self, _: &Change) -> Result<()> {
+    fn endpoint_removed(&self, id: &str) -> bool {
+        self.deleted && id.ends_with(".{removed}")
+    }
+    fn restore_closed(&mut self, c: &Change) -> Result<()> {
+        self.closed_before.push(c.before.clone());
         self.closed += 1;
         Ok(())
     }
@@ -115,6 +121,189 @@ fn reads_both_skips_invalid_helper_and_avoids_churn() {
     p.switch(&ids, None, 2).unwrap();
     assert_eq!(p.backend.prefs, ["", ""]);
     assert!(!p.pending());
+}
+
+fn playback_fixture() -> (Catalog, Profile, Vec<Device>, Vec<PortStatus>, Session) {
+    let catalog =
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio/Catalog"))
+            .unwrap();
+    let mut profile = Profile::default();
+    Arc::make_mut(&mut profile.rule_edits).insert("douyin.exe".into(), "media".into());
+    let devices = vec![
+        Device {
+            id: "port".into(),
+            name: "Media".into(),
+            r#virtual: true,
+            ..Default::default()
+        },
+        Device {
+            id: "physical".into(),
+            name: "Headset".into(),
+            default: true,
+            ..Default::default()
+        },
+    ];
+    let ports = vec![PortStatus {
+        key: "speaker:media".into(),
+        id: "port".into(),
+        enabled: true,
+        ..Default::default()
+    }];
+    let app = Session {
+        device: "physical".into(),
+        audible: true,
+        ..ids()[1].session(String::new())
+    };
+    (catalog, profile, devices, ports, app)
+}
+
+#[test]
+fn startup_rebinds_once_when_both_preferences_already_match() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (c, s, dev, ports, mut app) = playback_fixture();
+    let want = [endpoint_id("port"), endpoint_id("port")];
+    p.backend.prefs = want.clone();
+    let step = |p: &mut Policy<Fake>, app: &Session, t| {
+        p.reconcile(&c, &s, &dev, &ports, std::slice::from_ref(app), t)
+            .unwrap()
+    };
+    for t in [0, 400, 799] {
+        assert!(step(&mut p, &app, t).is_empty());
+    }
+    assert!(p.backend.writes.is_empty());
+    for t in [800, 820, 959] {
+        assert!(step(&mut p, &app, t).is_empty());
+    }
+    assert_eq!(p.next_rebind(900), Some(960));
+    assert_eq!(
+        p.backend.prefs,
+        [endpoint_id("physical"), endpoint_id("physical")]
+    );
+    assert!(step(&mut p, &app, 960).is_empty());
+    assert_eq!(p.backend.prefs, want);
+    for t in (1360..=2960).step_by(400) {
+        assert!(step(&mut p, &app, t).is_empty());
+    }
+    assert_eq!(step(&mut p, &app, 3360).len(), 1);
+    assert!(p.mismatches.contains(&app.key()));
+    // A client explicitly locking the wrong device must not be bounced in a loop.
+    for t in (3760..=11000).step_by(400) {
+        assert_eq!(step(&mut p, &app, t).len(), 1);
+    }
+    assert_eq!(p.backend.writes.len(), 4);
+    app.device = "port".into();
+    assert!(step(&mut p, &app, 11010).is_empty());
+    assert!(p.mismatches.is_empty());
+    p.switch(&ids(), None, 11020).unwrap();
+    assert_eq!(p.backend.prefs, want);
+    assert!(!p.pending());
+}
+
+#[test]
+fn rebind_preserves_original_roles_across_shutdown_and_external_changes() {
+    let (c, s, dev, ports, app) = playback_fixture();
+    for state in ["exit", "manual", "normal", "crash"] {
+        let dir = Temp::new();
+        let mut p = dir.policy();
+        p.backend.alive = true;
+        p.backend.prefs = ["left".into(), "right".into()];
+        let step = |p: &mut Policy<Fake>, t| {
+            p.reconcile(&c, &s, &dev, &ports, std::slice::from_ref(&app), t)
+                .unwrap()
+        };
+        for t in [0, 400, 800] {
+            assert!(step(&mut p, t).is_empty());
+        }
+        assert_eq!(p.backend.prefs[0], endpoint_id("physical"));
+        if state == "crash" {
+            let mut restarted = dir.policy();
+            restarted.backend.alive = true;
+            restarted.backend.prefs = p.backend.prefs.clone();
+            p = restarted;
+        } else if state == "manual" {
+            p.backend.prefs[1] = "manual".into();
+            assert!(step(&mut p, 1000).is_empty());
+        } else if state == "normal" {
+            assert!(step(&mut p, 1000).is_empty());
+            assert_eq!(p.backend.prefs[0], endpoint_id("port"));
+        }
+        assert!(p.restore(1100).unwrap().is_empty());
+        assert_eq!(p.backend.prefs[0], "left");
+        assert_eq!(
+            p.backend.prefs[1],
+            if state == "manual" { "manual" } else { "right" }
+        );
+        assert!(!p.pending());
+    }
+}
+
+#[test]
+fn monitor_silence_target_signal_or_manual_output_never_trigger_rebind() {
+    for case in [
+        "monitor",
+        "silent",
+        "matched",
+        "external",
+        "offline",
+        "intermittent",
+    ] {
+        let dir = Temp::new();
+        let mut p = dir.policy();
+        let (c, mut s, dev, ports, mut app) = playback_fixture();
+        if case == "monitor" {
+            app.name = "obs64.exe".into();
+            app.path = Some(r"C:\test\obs64.exe".into());
+            Arc::make_mut(&mut s.rule_edits).insert(app.name.clone(), "media".into());
+            assert!(c.monitor(&app.name));
+        }
+        app.audible = case != "silent";
+        p.backend.offline = case == "offline";
+        let mut streams = vec![app.clone()];
+        if case == "matched" {
+            streams.push(Session {
+                device: "port".into(),
+                pid: 25,
+                ..app.clone()
+            });
+        }
+        for t in (0..=4800).step_by(400) {
+            if case == "external" && t == 400 {
+                p.backend.prefs[0] = "manual".into();
+            }
+            if case == "intermittent" {
+                streams[0].audible = t % 800 == 0;
+            }
+            p.reconcile(&c, &s, &dev, &ports, &streams, t).unwrap();
+        }
+        assert_eq!(p.backend.writes.len(), 2, "{case}");
+        if case == "external" {
+            assert_eq!(p.backend.prefs[0], "manual");
+        }
+    }
+}
+
+#[test]
+fn restore_falls_back_only_when_an_old_render_endpoint_was_deleted() {
+    let old = endpoint_id("{0.0.0.00000000}.{removed}");
+    let offline = endpoint_id("{0.0.0.00000000}.{unplugged}");
+    for closed in [false, true] {
+        let dir = Temp::new();
+        let mut p = dir.policy();
+        p.backend.prefs = [old.clone(), offline.clone()];
+        p.backend.original = Some(old.clone());
+        p.backend.alive = !closed;
+        p.switch(&ids(), Some("{0.0.0.00000000}.{media}"), 1)
+            .unwrap();
+        p.backend.offline = true;
+        p.backend.deleted = true;
+        assert!(p.restore(2).unwrap().is_empty());
+        if closed {
+            assert_eq!(p.backend.closed_before[0], "");
+        } else {
+            assert_eq!(p.backend.prefs, ["".to_string(), offline.clone()]);
+        }
+    }
 }
 #[test]
 fn retarget_and_external_control() {

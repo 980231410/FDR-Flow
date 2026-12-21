@@ -28,6 +28,7 @@ struct Session {
     selected: String,
     solo:Option<eq_session::Solo>,
     eq_undo:Option<(String,Value)>,
+    eq_plot: eq_plot::Renderer,
     section: String,
     previous: String,
     extras: Vec<Value>,
@@ -65,7 +66,7 @@ impl Session {
         }
         match ui.get_page().as_str() {
             "effects" => {
-                effects::sync(ui, &self.state, &self.scan, &self.selected);
+                effects::sync(ui, &self.state, &self.scan, &self.selected, &self.eq_plot);
                 let fx=ui.global::<EffectsData>();
                 fx.set_can_undo(self.eq_undo.as_ref().is_some_and(|(id,_)|fx.get_active_id()==*id));
             }
@@ -128,6 +129,19 @@ impl Session {
     fn edit(&mut self, id: &str, bus: &str, field: &str, value: Value) {
         if !self.patches || self.full {
             return;
+        }
+        // Whole-bank edits and individual drags may share the same 16 ms window.
+        // Preserve temporal order even though the patch map is sorted by field.
+        if field == "bands" {
+            self.edits.retain(|(r, b, _), v| r != id || b != bus || v[2] != "band");
+        } else if field == "band" {
+            if let Some(bank) = self.edits.get_mut(&(id.into(), bus.into(), "bands".into()))
+                && let Some(index) = value[0].as_u64()
+                && let Some(point) = bank[3].get_mut(index as usize)
+            {
+                *point = value[1].clone();
+                return;
+            }
         }
         let key = if field == "band" {
             format!("band{}", value[0])
@@ -721,6 +735,16 @@ fn main() {
 #[cfg(test)]
 mod patch_tests {
     use super::*;
+
+    #[test]
+    fn bank_and_drag_edits_keep_last_user_action() {
+        let mut session = Session { patches: true, ..Default::default() };
+        session.edit("game", "", "band", json!([12, {"gain":3}]));
+        session.edit("game", "", "bands", json!([{"gain":1}]));
+        session.edit("game", "", "band", json!([0, {"gain":5}]));
+        assert_eq!(session.edits.len(), 1);
+        assert_eq!(session.edits.values().next().unwrap()[3], json!([{"gain":5}]));
+    }
 
     #[test]
     fn coalesces_by_row_bus_field_and_band() {

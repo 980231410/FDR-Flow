@@ -333,6 +333,75 @@ impl Ui {
         );
         Ok(())
     }
+    fn drag_rate(&mut self) -> Result<()> {
+        // A reproducible 500 Hz pointer path, including non-flat filters and compensation.
+        self.tap(33, 92)?;
+        self.tap(515, 104)?;
+        self.tap(414, 501)?;
+        self.edit(411, 461)?;
+        self.edit(1027, 500)?;
+        ensure!(
+            self.state.profile.speakers[6].bands.len() == 31,
+            "31-band test setup"
+        );
+        self.point(WM_MOUSEMOVE, 704, 334, 0)?;
+        self.point(WM_LBUTTONDOWN, 704, 334, 1)?;
+        let dpi = self.dpi as i32;
+        let coord = |v: i32| (v * dpi + 48) / 96;
+        let pos = |x, y| (coord(x) + 65536 * coord(y)) as isize;
+        let begin = Instant::now();
+        let mut n = 0;
+        let mut ingest = |ui: &mut Ui| -> Result<bool> {
+            while !ui.rx.is_empty() {
+                ui.change()?;
+                n += 1;
+                let b = ui.state.profile.speakers[6].bands[17];
+                if b.gain > 8. && b.freq > 8000. {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        for k in 0..300 {
+            self.post(
+                WM_MOUSEMOVE,
+                1,
+                pos(236 + (k * 17) % 770, 284 + (k * 13) % 100),
+            )?;
+            ingest(self)?;
+            let at = begin + Duration::from_millis((k + 1) as u64 * 2);
+            if let Some(delay) = at.checked_duration_since(Instant::now()) {
+                thread::sleep(delay);
+            }
+        }
+        let end = Instant::now();
+        self.post(WM_MOUSEMOVE, 1, pos(1050, 253))?;
+        self.post(WM_LBUTTONUP, 0, pos(1050, 253))?;
+        while !ingest(self)? {
+            ensure!(
+                end.elapsed() < Duration::from_secs(8),
+                "final drag position lost"
+            );
+            pause(1);
+        }
+        let tail = end.elapsed();
+        println!(
+            "drag: 300 moves in {} ms, {} updates, final position received {} ms after release",
+            end.duration_since(begin).as_millis(),
+            n,
+            tail.as_millis()
+        );
+        self.shot("fast-drag")?;
+        while !self.rx.is_empty() {
+            self.change()?;
+        }
+        let b = self.state.profile.speakers[6].bands[17];
+        ensure!(
+            b.gain > 8. && b.freq > 8000.,
+            "stale frame overwrote final position"
+        );
+        Ok(())
+    }
     fn equalizer(&mut self) -> Result<()> {
         pause(230);
         self.tap(33, 92)?;
@@ -438,6 +507,40 @@ impl Ui {
             "node did not cross"
         );
         self.shot("crossing")?;
+        let old = self.state.profile.speakers[6].bands.clone();
+        let custom_center = old[17].freq;
+        self.edit(1085, 179)?;
+        let flat = &self.state.profile.speakers[6].bands;
+        ensure!(
+            flat.len() == 31 && flat[17].freq == old[17].freq && flat[17].gain == 0.,
+            "left click must preserve custom centers"
+        );
+        self.point(WM_MOUSEMOVE, 171, 334, 0)?;
+        self.point(WM_RBUTTONDOWN, 171, 334, 2)?;
+        self.point(WM_RBUTTONUP, 171, 334, 0)?;
+        self.change()?;
+        ensure!(
+            self.state.profile.speakers[6].bands.len() == 30
+                && self.state.profile.speakers[6].eq_layout == 31,
+            "deletion changed layout"
+        );
+        self.point(WM_MOUSEMOVE, 1085, 179, 0)?;
+        self.point(WM_RBUTTONDOWN, 1085, 179, 2)?;
+        self.point(WM_RBUTTONUP, 1085, 179, 0)?;
+        self.change()?;
+        let row = &self.state.profile.speakers[6];
+        ensure!(
+            row.bands.len() == 31 && row.bands[17].freq == 1000. && row.auto_gain && row.eq,
+            "reset EQ to defaults"
+        );
+        self.shot("reset")?;
+        self.edit(1005, 179)?;
+        ensure!(
+            self.state.profile.speakers[6].bands.len() == 30
+                && self.state.profile.speakers[6].bands[16].freq == custom_center
+                && self.state.profile.speakers[6].auto_gain,
+            "undo reset"
+        );
         self.tap(1044, 179)?;
         self.shot("files")?;
         self.tap(592, 161)?;
@@ -695,12 +798,13 @@ pub fn check(
     for _ in 0..runs {
         let mut ui = Ui::new(
             package,
-            matches!(mode, "voice" | "equalizer"),
+            matches!(mode, "voice" | "equalizer" | "eq-drag"),
             mode == "display",
             shots.clone(),
         )?;
         match mode {
             "equalizer" => ui.equalizer()?,
+            "eq-drag" => ui.drag_rate()?,
             "controls" => ui.controls()?,
             "display" => ui.display()?,
             "voice" => ui.voice()?,

@@ -395,6 +395,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                     } else {
                         3000
                     };
+                if let Some(deadline) = policy.next_rebind(time) {
+                    next_route = next_route.min(deadline);
+                }
             }
             if time >= next_report {
                 stats.report(log, &hub, &ports, &meter);

@@ -112,6 +112,10 @@ pub trait Playback {
     fn is_ours(&self, _app: Option<&str>) -> bool {
         false
     }
+    /// True only for a deleted endpoint. Offline, disabled and unknown are not deleted.
+    fn endpoint_removed(&self, _id: &str) -> bool {
+        false
+    }
     fn endpoint_active(&self, _id: &str) -> bool {
         true
     }
@@ -119,6 +123,8 @@ pub trait Playback {
 #[derive(Clone)]
 struct Observation {
     target: String,
+    device: String,
+    started: u64,
     since: u64,
     last: u64,
 }
@@ -145,13 +151,25 @@ impl Bypass {
             self.seen.remove(&pid);
             return false;
         }
+        let Some(source) = streams.iter().find(|s| s.pid == pid && s.audible) else {
+            self.seen.remove(&pid);
+            return false;
+        };
         let attempt = self.seen.entry(pid).or_insert_with(|| Observation {
             target: target.to_owned(),
+            device: source.device.clone(),
+            started: source.started,
             since: now,
             last: now,
         });
-        if attempt.target != target || now.saturating_sub(attempt.last) >= 1000 {
+        if attempt.target != target
+            || attempt.started != source.started
+            || attempt.device != source.device
+            || now.saturating_sub(attempt.last) >= 1000
+        {
             attempt.since = now;
+            attempt.started = source.started;
+            attempt.device = source.device.clone();
             attempt.target = target.to_owned()
         }
         attempt.last = now;
@@ -183,6 +201,15 @@ pub fn destination<'a>(
         .find(|d| !d.input && d.r#virtual && same(&d.id, &port.id))
         .map(|d| d.id.as_str())
 }
+// A single rebind per live playback process and destination. The short wait
+// between changes lets a client receive the default-device notifications.
+// Both phases use the normal journal so closing mid-rebind is recoverable.
+struct Rebind {
+    pid: u32,
+    started: u64,
+    target: String,
+    resume: u64,
+}
 pub struct Policy<B> {
     pub backend: B,
     journal: PathBuf,
@@ -195,6 +222,7 @@ pub struct Policy<B> {
     hints: HashMap<String, String>,
     deferred: HashSet<String>,
     bypass: Bypass,
+    rebinds: HashMap<String, Rebind>,
     pub mismatches: HashSet<String>,
 }
 impl<B: Playback> Policy<B> {
@@ -211,6 +239,7 @@ impl<B: Playback> Policy<B> {
             hints: HashMap::new(),
             deferred: HashSet::new(),
             bypass: Bypass::default(),
+            rebinds: HashMap::new(),
             mismatches: HashSet::new(),
         }
     }
@@ -219,6 +248,21 @@ impl<B: Playback> Policy<B> {
     }
     pub fn checking(&self) -> bool {
         !self.bypass.seen.is_empty()
+    }
+    pub fn next_rebind(&self, now: u64) -> Option<u64> {
+        self.rebinds
+            .values()
+            .map(|r| r.resume)
+            .filter(|t| *t > now)
+            .min()
+    }
+    fn holding(&self, key: &str, goal: Option<&str>, now: u64) -> bool {
+        self.rebinds
+            .get(key)
+            .is_some_and(|r| now < r.resume && goal == Some(&r.target))
+    }
+    fn deleted_output(&self, value: &str) -> bool {
+        unpack_endpoint(value).is_some_and(|id| self.backend.endpoint_removed(id))
     }
     pub fn recover_deferred(&self) -> bool {
         !self.deferred.is_empty()
@@ -277,6 +321,15 @@ impl<B: Playback> Policy<B> {
         endpoint: Option<&str>,
         now: u64,
     ) -> Result<()> {
+        self.switch_from(candidates, endpoint, now, None)
+    }
+    fn switch_from(
+        &mut self,
+        candidates: &[Client],
+        endpoint: Option<&str>,
+        now: u64,
+        expected: Option<&str>,
+    ) -> Result<()> {
         self.load()?;
         let key = candidates.first().context("应用已退出")?.key();
         ensure!(candidates.iter().all(|c| c.key() == key), "应用身份不一致");
@@ -284,7 +337,31 @@ impl<B: Playback> Policy<B> {
             return Ok(());
         }
         let next = endpoint.map(endpoint_id);
-        let (client, pair) = self.pair(candidates)?;
+        let (client, mut pair) = self.pair(candidates)?;
+        if let Some(expected) = expected {
+            let full = endpoint_id(expected);
+            ensure!(
+                pair.iter().all(|r| same(r, &full)),
+                "应用输出已被修改，取消重新分流"
+            );
+        }
+        if next.is_none() {
+            // Windows may hide a disabled virtual preference from the live getter.
+            // Only recover the persisted value if it is still one we actually wrote.
+            for e in self
+                .changes
+                .iter()
+                .filter(|c| c.key() == key && pair[c.role].is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+            {
+                if let Some(value) = self.backend.stored(&client, e.role)?.and_then(|s| s.device) {
+                    if !value.is_empty() && e.owns(&value) {
+                        pair[e.role] = value;
+                    }
+                }
+            }
+        }
         self.last_owner.insert(key.clone(), client.pid);
         if next.as_ref().is_some_and(|v| {
             pair.iter().all(|r| same(r, v))
@@ -324,8 +401,13 @@ impl<B: Playback> Policy<B> {
             }
             let Some(want) = &next else {
                 if let Some(e) = entry {
-                    if !same(&e.before, current) {
-                        writes[role] = Some(e.before)
+                    let restore = if self.deleted_output(&e.before) {
+                        String::new()
+                    } else {
+                        e.before
+                    };
+                    if !same(&restore, current) {
+                        writes[role] = Some(restore)
                     }
                 }
                 continue;
@@ -450,7 +532,14 @@ impl<B: Playback> Policy<B> {
                 if live.is_empty() {
                     for c in &entries {
                         if c.closed_recoverable() {
-                            self.backend.restore_closed(c)?
+                            if self.deleted_output(&c.before) {
+                                let mut fallback = c.clone();
+                                fallback.before.clear();
+                                fallback.original = Some(StoredOutput::default());
+                                self.backend.restore_closed(&fallback)?
+                            } else {
+                                self.backend.restore_closed(c)?
+                            }
                         }
                     }
                     // Keep inactive applications until the live Windows policy cache can be verified.
@@ -476,6 +565,39 @@ impl<B: Playback> Policy<B> {
         }
         self.restored = true;
         Ok(errors)
+    }
+    fn should_rebind(
+        &self,
+        key: &str,
+        app: &Session,
+        streams: &[&Session],
+        goal: &str,
+        devices: &[Device],
+        now: u64,
+    ) -> bool {
+        // Do not bounce a monitor app, a manually overridden role, an inaudible
+        // stream, a changing source, a direct route or a target already receiving audio.
+        if !self.bypass.seen.get(&app.pid).is_some_and(|o| {
+            o.last == now && now.saturating_sub(o.since) >= 800 && o.target == goal
+        }) || self.rebinds.get(key).is_some_and(|r| {
+            r.target == goal
+                && ((r.pid == app.pid && r.started == app.started) || now < r.resume + 5000)
+        }) || self.external.keys().any(|(owner, _)| owner == key)
+            || self.last_owner.get(key) != Some(&app.pid)
+            || streams
+                .iter()
+                .any(|s| s.audible && !same(&s.device, &app.device))
+        {
+            return false;
+        }
+        devices
+            .iter()
+            .any(|d| !d.input && d.r#virtual && same(&d.id, goal))
+            && devices
+                .iter()
+                .any(|d| !d.input && !d.r#virtual && same(&d.id, &app.device))
+            && self.backend.endpoint_active(goal)
+            && self.backend.endpoint_active(&app.device)
     }
     pub fn reconcile(
         &mut self,
@@ -554,9 +676,12 @@ impl<B: Playback> Policy<B> {
                 })
                 .collect();
             if !app.hint.is_empty() {
-                self.hints.insert(key, app.hint.clone());
+                self.hints.insert(key.clone(), app.hint.clone());
             }
             let goal = target(app);
+            if self.holding(&key, goal, now) {
+                continue;
+            }
             match self.switch(&ids, goal, now) {
                 Err(e) => {
                     self.bypass.seen.remove(&app.pid);
@@ -566,7 +691,31 @@ impl<B: Playback> Policy<B> {
                     errors.push(format!("{} · {e:#}", app.name))
                 }
                 Ok(()) => {
-                    if self.bypass.check(app.pid, &streams, goal, catalog, now) {
+                    let warning = self.bypass.check(app.pid, &streams, goal, catalog, now);
+                    if let Some(want) = goal
+                        .filter(|want| self.should_rebind(&key, app, &streams, want, devices, now))
+                    {
+                        // Replay only the device already producing the sound, never
+                        // a different mix bus. Re-check both roles before writing.
+                        let result =
+                            self.switch_from(&ids[..1], Some(&app.device), now, Some(want));
+                        self.rebinds.insert(
+                            key.clone(),
+                            Rebind {
+                                pid: app.pid,
+                                started: app.started,
+                                target: want.to_owned(),
+                                resume: if result.is_ok() { now + 160 } else { now },
+                            },
+                        );
+                        if let Err(e) = result {
+                            errors.push(format!("{} · 重新分流失败，{e:#}", app.name));
+                        } else {
+                            self.bypass.seen.remove(&app.pid);
+                        }
+                        continue;
+                    }
+                    if warning {
                         self.mismatches.insert(app.key());
                         let label = devices
                             .iter()
@@ -597,6 +746,9 @@ impl<B: Playback> Policy<B> {
             } else {
                 target(&paused)
             };
+            if self.holding(&key, goal, now) {
+                continue;
+            }
             if goal.is_some_and(|id| entries.iter().all(|e| same(&e.applied, &endpoint_id(id)))) {
                 continue;
             }
@@ -610,6 +762,8 @@ impl<B: Playback> Policy<B> {
         for e in &self.changes {
             active.insert(e.key());
         }
+        self.rebinds
+            .retain(|key, r| active.contains(key) || now < r.resume + 5000);
         self.hints.retain(|k, _| active.contains(k));
         self.last_owner.retain(|k, _| active.contains(k));
         Ok(errors)

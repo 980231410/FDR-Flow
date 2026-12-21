@@ -138,6 +138,7 @@ fn arbitrary_counts_crossed_nodes_and_favorites_round_trip() {
         }
         s = s
             .patched(&json!([
+                ["media", "", "eqLayout", 15],
                 ["media", "", "bands", v],
                 ["media", "", "autoGain", true]
             ]))
@@ -150,8 +151,26 @@ fn arbitrary_counts_crossed_nodes_and_favorites_round_trip() {
         let x = Profile::read(&serde_json::to_vec(&s).unwrap()).unwrap();
         assert_eq!(x.speakers[2].bands, v);
         assert!(x.speakers[2].auto_gain);
+        assert_eq!(x.speakers[2].eq_layout, 15);
+        assert_eq!(x.speakers[0].eq_layout, 10);
         assert_eq!(x, s);
     }
+    let mut legacy = serde_json::to_value(Profile::default()).unwrap();
+    legacy["speakers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("eqLayout");
+    legacy["speakers"][0]["bands"] = json!(vec![flat()[0]; 20]);
+    assert_eq!(
+        Profile::read(&serde_json::to_vec(&legacy).unwrap())
+            .unwrap()
+            .speakers[0]
+            .eq_layout,
+        20
+    );
+    assert!(Profile::default()
+        .patched(&json!([["game", "", "eqLayout", 12]]))
+        .is_err());
     let invalid = vec![flat()[0]; MAX_BANDS + 1];
     assert!(Profile::default()
         .patched(&json!([["game", "", "bands", invalid]]))

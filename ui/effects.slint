@@ -38,6 +38,7 @@ export global EffectsData {
     in-out property <int> saved-idx: -1;
     in-out property <int> vacancy: -1;
     in-out property <int> band-count: 10;
+    in-out property <int> eq-layout: 10;
     in-out property <bool> auto-gain: false;
     in-out property <int> selected-band: -1;
 }
@@ -447,9 +448,12 @@ component CurveEditor inherits Rectangle {
                                 root.tapped=root.drag;
                             }
                         } else {root.tapped=-1;}
+                        if root.moved-node && e.kind==PointerEventKind.up && e.button==PointerEventButton.left {
+                            EffectsData.change("drag:" + root.drag,self.coords());
+                        }
                         root.drag=-1;
                         root.pointed=self.locate();
-                        EffectsData.change("commit","");
+                        EffectsData.change("end-drag","");
                     }
                 }
             }
@@ -659,9 +663,7 @@ component EqToolbar inherits Rectangle {
     in property <bool> compact;
     callback counts();
     property <bool> narrow:self.width<813px;
-    property <int> n: EffectsData.band-count;
-    property <int> selected:EffectsData.selected-band;
-    property <bool> valid:self.selected>=0 && self.selected<self.n;
+    property <int> n: EffectsData.eq-layout;
     filters := FilterStrip {x:0;narrow:root.narrow;}
     Rectangle {x:filters.width + 12px; height:17px;width:1px;background:#ffffff1b;}
     count := Rectangle {
@@ -672,28 +674,7 @@ component EqToolbar inherits Rectangle {
         Image {x:parent.width - 22px;width:12px;height:12px;source:@image-url("../assets/icons/ChevronDown.svg");colorize:#c0cada;}
         accessible-role:AccessibleRole.button;accessible-label:"频段数量";accessible-action-default=>{root.counts();}
         choose := TouchArea {mouse-cursor:pointer;clicked=>{root.counts();}}
-        if choose.has-hover : Hint {y:-36px;message:"切换频段布局，可撤销";}
-    }
-    if root.n>0: Rectangle {
-        x:count.x + count.width + 10px; width: root.narrow ? 100px : 128px; height:30px;
-        Label {
-            x:24px;width:parent.width - 48px;horizontal-alignment:center;
-            color:root.valid ? #b9d9ff : #909bad; font-size:12px;
-            text:root.valid ? (root.narrow ? "" : EffectsData.bands[root.selected].label + "  ") + (root.selected + 1) + "/" + root.n : (root.narrow ? "节点" : "选择节点");
-        }
-        for dir[i] in [-1,1] : Rectangle {
-            width:24px;height:26px;x:i==0 ? 0px : parent.width - self.width;
-            background:h.has-hover ? #ffffff13:transparent; border-radius:5px;
-            Image {width:13px;height:13px;colorize:#b6c1d1;source:i==0 ? @image-url("../assets/icons/ChevronLeft.svg") : @image-url("../assets/icons/ChevronRight.svg");}
-            h:=TouchArea {
-                mouse-cursor:pointer;
-                clicked=>{
-                    if !root.valid {EffectsData.selected-band=i==0 ? root.n - 1 : 0;}
-                    else {EffectsData.selected-band=Math.mod(root.selected + root.n + dir,root.n);}
-                }
-            }
-            if h.has-hover: Hint {y:-37px;message:i==0 ? "上一个节点" : "下一个节点";}
-        }
+        if choose.has-hover : Hint {y:-36px;message:"当前 \{EffectsData.band-count} 个节点 · 切换布局可撤销";}
     }
     if EffectsData.auto-gain:Label {
         x:parent.width - 228px;width:78px; color:#87cfca;
@@ -793,8 +774,21 @@ export component EffectsPage inherits Rectangle {
                     x: parent.width - 76px; width: 32px; border-radius: 5px;
                     background: reset.has-hover ? #ffffff0e : transparent;
                     Image { source: @image-url("../assets/icons/ArrowReset.svg"); width: 20px; height: 20px; colorize: #c1cad9; }
-                    reset := TouchArea { mouse-cursor: pointer; clicked => { EffectsData.change("flat",""); } }
-                    if reset.has-hover : Hint { y: -35px; message: "恢复平直"; }
+                    accessible-role: AccessibleRole.button; accessible-label: "恢复平直，右键按当前段数重置节点";
+                    accessible-action-default => { EffectsData.change("flat",""); }
+                    reset := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { EffectsData.change("flat",""); }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                                EffectsData.change("reset","");
+                            }
+                        }
+                    }
+                    if reset.has-hover : Hint {
+                        x:parent.width - self.width; y: -35px;
+                        message: "左键恢复平直 · 右键重置为 \{EffectsData.eq-layout} 段";
+                    }
                 }
                 Rectangle {
                     x: parent.width - 32px; width: 32px; border-radius: 5px;
@@ -854,9 +848,9 @@ export component EffectsPage inherits Rectangle {
             height:168px;
             for n[i] in [5,10,15,20,31]:Rectangle {
                 height:30px;width:parent.width - 8px;x:4px;y:5px + i*32px;
-                background:hit.has-hover ? #ffffff16 : EffectsData.band-count==n ? #ffffff0c:transparent;
+                background:hit.has-hover ? #ffffff16 : EffectsData.eq-layout==n ? #ffffff0c:transparent;
                 border-radius:4px;
-                if EffectsData.band-count==n:Rectangle{x:0px;width:3px;height:16px;border-radius:2px;background:#85bdff;}
+                if EffectsData.eq-layout==n:Rectangle{x:0px;width:3px;height:16px;border-radius:2px;background:#85bdff;}
                 Label {x:8px;width:parent.width - 12px;text:"\{n} 段";}
                 hit:=TouchArea {mouse-cursor:pointer;clicked=>{root.counts=false;EffectsData.change("count",""+n);}}
             }

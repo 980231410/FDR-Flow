@@ -23,10 +23,56 @@ impl Solo {
     }
 }
 impl Session {
+    // Pointer motion changes just one point. Do not rebuild the entire channel,
+    // preset list, device picker and every formatted label on each mouse sample.
+    fn drag_point(&mut self, ui: &AppWindow, shared: &Shared, index: usize, value: &str) {
+        let fx = ui.global::<EffectsData>();
+        let Some(i) = effects::selected_index(&self.state, &self.selected) else {
+            return;
+        };
+        let row = &mut self.state["speakers"][i];
+        if self.solo.is_some() || fx.get_active_id() != s(&row["id"]) {
+            return;
+        }
+        let Some(item) = row["bands"].get_mut(index) else {
+            return;
+        };
+        let Ok(mut band) = <Band as serde::Deserialize>::deserialize(&*item) else {
+            return;
+        };
+        let before = band;
+        if !effects::edit(&mut band, "drag", value) || before == band {
+            return;
+        }
+        *item = json!(band);
+        let id = fx.get_active_id();
+        let enable_fx = row["fx"] != true;
+        let enable_eq = row["eq"] != true;
+        if enable_fx {
+            row["fx"] = json!(true);
+        }
+        if enable_eq {
+            row["eq"] = json!(true);
+        }
+        if enable_fx {
+            self.edit(&id, "", "fx", json!(true));
+            fx.set_fx_on(true);
+        }
+        if enable_eq {
+            self.edit(&id, "", "eq", json!(true));
+            fx.set_eq_on(true);
+        }
+        self.edit(&id, "", "band", json!([index, band]));
+        self.schedule(ui, shared);
+        fx.set_saved_idx(-1);
+        fx.get_bands()
+            .set_row_data(index, effects::band_data(&[band]).remove(0));
+        effects::replot(ui, &self.state, &self.selected, &self.eq_plot);
+    }
     pub fn stop_audition(&mut self, ui: &AppWindow) -> Option<Solo> {
         let solo = self.solo.take()?;
         ui.global::<EffectsData>().set_solo(-1);
-        effects::replot(ui, &self.state, &self.selected);
+        effects::replot(ui, &self.state, &self.selected, &self.eq_plot);
         request("audition");
         Some(solo)
     }
@@ -50,7 +96,7 @@ impl Session {
             original_q: band.q,
         });
         self.solo.as_ref().unwrap().notify(ui);
-        effects::replot(ui, &self.state, &self.selected);
+        effects::replot(ui, &self.state, &self.selected, &self.eq_plot);
     }
 }
 fn notice(ui: &AppWindow, msg: &str) {
@@ -159,7 +205,7 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
         if let Some(ui) = weak.upgrade()
             && let Ok(s) = shared.try_borrow()
         {
-            effects::replot(&ui, &s.state, &s.selected);
+            effects::replot(&ui, &s.state, &s.selected, &s.eq_plot);
         }
     });
     let weak = ui.as_weak();
@@ -169,7 +215,19 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
         let mut lock = shared.borrow_mut();
         let data = &mut *lock;
         let fx = ui.global::<EffectsData>();
+        if let Some(index) = key
+            .strip_prefix("drag:")
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            data.drag_point(&ui, &shared, index, &value);
+            return;
+        }
         match key.as_str() {
+            "end-drag" => {
+                data.save();
+                data.refresh(&ui);
+                return;
+            }
             "commit" => {
                 data.save();
                 return;
@@ -198,7 +256,7 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                     preview.band.freq = flow_contracts::equalizer::frequency(n);
                 }
                 preview.notify(&ui);
-                effects::replot(&ui, &data.state, &data.selected);
+                effects::replot(&ui, &data.state, &data.selected, &data.eq_plot);
                 return;
             }
             "release" | "cancel" => {
@@ -244,7 +302,7 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                     if let Some((channel, bank)) = data.eq_undo.take()
                         && channel == id
                     {
-                        for f in ["eq", "fx", "bands", "autoGain"] {
+                        for f in ["eq", "fx", "bands", "autoGain", "eqLayout"] {
                             data.state["speakers"][i][f] = bank[f].clone();
                         }
                     }
@@ -258,13 +316,13 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                 let action = key.split(':').next().unwrap_or("");
                 if matches!(
                     action,
-                    "count" | "flat" | "import-data" | "load" | "delete" | "create"
+                    "count" | "flat" | "reset" | "import-data" | "load" | "delete" | "create"
                 ) {
                     data.eq_undo = Some((id.to_owned(), old.clone()));
                 }
                 match action {
                     "create" => fx.set_selected_band(count as i32),
-                    "delete" | "undo" | "load" | "count" | "import-data" | "flat" => {
+                    "delete" | "undo" | "load" | "count" | "import-data" | "flat" | "reset" => {
                         fx.set_selected_band(-1)
                     }
                     _ => (),
@@ -283,6 +341,7 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                         "strength",
                         "threshold",
                         "autoGain",
+                        "eqLayout",
                         "bands",
                     ] {
                         let val = &data.state["speakers"][i][f];

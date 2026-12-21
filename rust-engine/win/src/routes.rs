@@ -2,7 +2,7 @@
 use crate::{
     audio::{ApplicationRoutes, Audio},
     process,
-    registry::{Key, CURRENT},
+    registry::{Key, CURRENT, MACHINE},
 };
 use anyhow::{ensure, Context, Result};
 use flow_control::{
@@ -192,6 +192,32 @@ impl Playback for WindowsPlayback {
             }
         }
         Ok(clients)
+    }
+    fn endpoint_removed(&self, id: &str) -> bool {
+        // A disabled or unplugged headset remains a valid user preference. Require
+        // both MMDevice not-found and absence of the registered render endpoint.
+        let Some(guid) = id.strip_prefix("{0.0.0.00000000}.") else {
+            return false;
+        };
+        if guid.len() != 38
+            || !guid.starts_with('{')
+            || !guid.ends_with('}')
+            || !guid[1..37]
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b'-')
+        {
+            return false;
+        }
+        if !self
+            .audio
+            .device(id)
+            .is_err_and(|e| matches!(e.code().0 as u32, 0x80070490 | 0x80070002))
+        {
+            return false;
+        }
+        let path =
+            format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{guid}");
+        matches!(Key::open(MACHINE, &path, false), Ok(None))
     }
     fn endpoint_active(&self, id: &str) -> bool {
         self.audio.enabled(id).ok() == Some(Some(true))

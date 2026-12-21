@@ -7,6 +7,131 @@ use flow_contracts::{
 };
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 
+use crate::{AppWindow, EffectsData};
+use slint::ComponentHandle;
+use std::{
+    cell::OnceCell,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
+
+// The UI owns Slint images. Only CPU pixels and scalar settings cross threads.
+// Keep at most one pending request and one completed frame, even on a 1 kHz mouse.
+#[derive(Default)]
+pub struct Renderer(OnceCell<Option<Worker>>);
+
+pub struct Request {
+    pub bands: Vec<Band>,
+    pub active: bool,
+    pub auto_gain: bool,
+    pub range: Option<(f32, f32)>,
+    pub scale: f32,
+    pub w: u32,
+    pub h: u32,
+    pub channel: String,
+}
+
+struct Frame {
+    pixels: SharedPixelBuffer<Rgb8Pixel>,
+    trim: f64,
+    channel: String,
+    solo: bool,
+}
+impl Frame {
+    fn present(self, ui: &AppWindow) {
+        let fx = ui.global::<EffectsData>();
+        if fx.get_active_id() != self.channel || (fx.get_solo() >= 0) != self.solo {
+            return;
+        }
+        fx.set_gain_text(format!("{:.2} dB", self.trim).into());
+        fx.set_plot_image(Image::from_rgb8(self.pixels));
+    }
+}
+impl Request {
+    fn render(self) -> Frame {
+        let trim = if self.auto_gain {
+            Response::new(&self.bands).compensation(&self.bands)
+        } else {
+            0.
+        };
+        let mut pixels = SharedPixelBuffer::new(self.w, self.h);
+        Plot {
+            bands: &self.bands,
+            active: self.active,
+            trim,
+            range: self.range,
+            scale: self.scale,
+        }
+        .paint(self.w as usize, self.h as usize, pixels.make_mut_bytes());
+        Frame {
+            pixels,
+            trim,
+            channel: self.channel,
+            solo: self.range.is_some(),
+        }
+    }
+}
+struct Worker {
+    pending: Arc<Mutex<Option<Request>>>,
+    wake: mpsc::SyncSender<()>,
+}
+impl Worker {
+    fn start(ui: &AppWindow) -> Option<Self> {
+        let (wake, rx) = mpsc::sync_channel(1);
+        let pending = Arc::new(Mutex::new(None::<Request>));
+        let jobs = pending.clone();
+        let weak = ui.as_weak();
+        std::thread::Builder::new()
+            .name("Flow EQ plot".into())
+            .spawn(move || {
+                let output = Arc::new(Mutex::new(None::<Frame>));
+                let mut next = Instant::now();
+                while rx.recv().is_ok() {
+                    // Sample the latest position *after* the frame interval, never play back a backlog.
+                    if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                    let Some(job) = jobs.lock().unwrap().take() else {
+                        continue;
+                    };
+                    next = Instant::now() + Duration::from_millis(8);
+                    let frame = job.render();
+                    if output.lock().unwrap().replace(frame).is_none() {
+                        let slot = output.clone();
+                        if weak
+                            .upgrade_in_event_loop(move |ui| {
+                                let ready = slot.lock().unwrap().take();
+                                if let Some(frame) = ready {
+                                    frame.present(&ui);
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { pending, wake })
+    }
+}
+impl Renderer {
+    pub fn submit(&self, ui: &AppWindow, request: Request) {
+        if let Some(worker) = self.0.get_or_init(|| Worker::start(ui)) {
+            *worker.pending.lock().unwrap() = Some(request);
+            if let Err(mpsc::TrySendError::Disconnected(_)) = worker.wake.try_send(()) {
+                let request = worker.pending.lock().unwrap().take();
+                if let Some(request) = request {
+                    request.render().present(ui);
+                }
+            }
+        } else {
+            request.render().present(ui);
+        }
+    }
+}
+
 type Rgb = [u8; 3];
 const BG: Rgb = [27, 32, 42];
 fn blend(a: Rgb, b: Rgb, w: f32) -> Rgb {
@@ -22,11 +147,6 @@ pub struct Plot<'a> {
     pub scale: f32,
 }
 impl Plot<'_> {
-    pub fn image(&self, w: u32, h: u32) -> Image {
-        let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
-        self.paint(w as usize, h as usize, buf.make_mut_bytes());
-        Image::from_rgb8(buf)
-    }
     fn heights(&self, w: usize, h: usize) -> Vec<f32> {
         let response = Response::new(self.bands);
         let y = |f: f64| {

@@ -9,6 +9,7 @@ pub const MIXES: [&str; 5] = ["personal", "stream", "aux1", "aux2", "aux3"];
 pub const FREQUENCIES: [u32; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 pub const SCHEMA: i32 = 5;
 pub const MAX_BANDS: usize = 31;
+pub const EQ_LAYOUTS: [usize; 5] = [5, 10, 15, 20, 31];
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
@@ -138,6 +139,9 @@ pub struct Speaker {
     pub bands: Vec<Band>,
     #[serde(default, rename = "autoGain")]
     pub auto_gain: bool,
+    /// Last layout selected in the dropdown. Adding or removing bands never changes it.
+    #[serde(default)]
+    pub eq_layout: usize,
     pub stars: Vec<Option<Arc<Preset>>>,
     pub sends: BTreeMap<String, SendLevel>,
 }
@@ -165,6 +169,7 @@ impl Default for Speaker {
             strength: 75,
             bands: flat(),
             auto_gain: false,
+            eq_layout: 10,
             stars: vec![None; 8],
             sends: BTreeMap::new(),
         }
@@ -418,6 +423,14 @@ impl Profile {
             r.strength = r.strength.clamp(0, 100);
             r.threshold = r.threshold.clamp(-60, -10);
             r.denoise_mode = mode(&r.denoise_mode).into();
+            // Older profiles did not record the selected layout. Only infer once.
+            if !EQ_LAYOUTS.contains(&r.eq_layout) {
+                r.eq_layout = if EQ_LAYOUTS.contains(&r.bands.len()) {
+                    r.bands.len()
+                } else {
+                    10
+                };
+            }
             if r.stars.len() == 5 {
                 r.stars.resize(8, None)
             }
@@ -639,6 +652,13 @@ impl Profile {
                         r.denoise_mode = mode(v.as_str().context("无效的降噪档位")?).into()
                     }
                     "autoGain" => r.auto_gain = flag()?,
+                    "eqLayout" => {
+                        r.eq_layout = v
+                            .as_u64()
+                            .map(|x| x as usize)
+                            .filter(|n| EQ_LAYOUTS.contains(n))
+                            .context("无效的均衡器布局")?;
+                    }
                     "bands" => {
                         let bands: Vec<Band> = serde_json::from_value(v.clone())?;
                         ensure!(valid_bands(&bands), "均衡器频段无效");
