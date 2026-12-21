@@ -1127,6 +1127,7 @@ dependencies = [
  "anyhow",
  "base64",
  "flow-contracts",
+ "i-slint-core",
  "raw-window-handle",
  "serde",
  "serde_json",

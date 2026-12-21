@@ -366,6 +366,20 @@ component AddButton inherits Rectangle {
     t := TouchArea { mouse-cursor:pointer; clicked => {root.click();} }
 }
 
+// Slint renders the IME preedit before it replaces the selection on commit.
+// Remove the selected UTF-8 range once, at the start of composition.
+export component ComposingInput inherits TextInput {
+    function replace-selection(a:int, b:int) {
+        self.text = MixerData.without-selection(self.text, a, b);
+        self.set-selection-offsets(min(a,b), min(a,b));
+    }
+    changed preedit-text => {
+        if self.preedit-text != "" && self.anchor-position-byte-offset != self.cursor-position-byte-offset {
+            root.replace-selection(self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+        }
+    }
+}
+
 component RenameBox inherits Rectangle {
     background:#080a1088;
     function save() {
@@ -373,10 +387,6 @@ component RenameBox inherits Rectangle {
             MixerData.action(MixerData.edit-cmd,MixerData.edit-key,field.text);
             MixerData.edit-cmd = "";
         }
-    }
-    function replace-selection(a:int, b:int) {
-        field.text = MixerData.without-selection(field.text, a, b);
-        field.set-selection-offsets(min(a, b), min(a, b));
     }
     init => { field.focus(); field.select-all(); }
     TouchArea { clicked => { MixerData.edit-cmd = ""; } }
@@ -388,14 +398,9 @@ component RenameBox inherits Rectangle {
         Rectangle {
             x:20px;y:56px;height:36px;width:parent.width - 40px;background:#161a21;border-radius:6px;
             border-color:field.preedit-text != "" || MixerData.valid-name(field.text) ? #89bbff : #ff9292;border-width:1px;
-            field := TextInput {
+            field := ComposingInput {
                 x:10px;width:parent.width - 20px;single-line:true;vertical-alignment:center;
                 text:MixerData.edit-name; color:white;font-size:14px;accessible-label:"通道名称";
-                changed preedit-text => {
-                    if self.preedit-text != "" && self.anchor-position-byte-offset != self.cursor-position-byte-offset {
-                        root.replace-selection(self.anchor-position-byte-offset, self.cursor-position-byte-offset);
-                    }
-                }
                 accepted => { if self.preedit-text == "" { root.save(); } }
                 key-pressed(e) => { if e.text == Key.Escape { MixerData.edit-cmd = ""; return accept; } return reject; }
             }

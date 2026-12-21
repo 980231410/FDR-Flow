@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Glyph, DragArea } from "mixer.slint";
+import { Glyph, DragArea, ComposingInput } from "mixer.slint";
 
 export struct SettingsItem {
     id: string, title: string, detail: string, value: string, scope: string,
@@ -390,8 +390,8 @@ component SearchBox inherits Rectangle {
     border-width: 1px;
     border-color: search.has-focus ? #87beff : #ffffff18;
     Image { x: 12px; width: 16px; height: 16px; source: @image-url("../assets/icons/Search.svg"); colorize: #b7bfcc; }
-    if SettingsData.query == "": Hint { x: 38px; text: "搜索应用名或进程名"; }
-    search := TextInput {
+    if SettingsData.query == "" && search.preedit-text == "": Hint { x: 38px; text: "搜索应用名或进程名"; }
+    search := ComposingInput {
         x: 38px; width: parent.width - 74px; height: parent.height;
         vertical-alignment: center; color: #eff2f8;
         accessible-label: "搜索应用名或进程名";

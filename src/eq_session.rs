@@ -141,12 +141,12 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
     let task = thread::Builder::new()
         .name("Flow EQ files".into())
         .spawn(move || {
-            let work = (|| -> anyhow::Result<Option<(String, Option<String>)>> {
+            let work = (|| -> anyhow::Result<Option<(String, Option<(String, String)>)>> {
                 let Some(path) = eq_file::choose(owner, &operation)? else {
                     return Ok(None);
                 };
                 if operation == "import" {
-                    let (preset, sonar) = EqFile::read_for_channel(&path, auto_gain)?;
+                    let (preset, sonar, name) = EqFile::read_for_channel(&path, auto_gain)?;
                     let is_fac = path
                         .extension()
                         .is_some_and(|s| s.eq_ignore_ascii_case("fac"));
@@ -160,7 +160,7 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
                     } else {
                         format!("已导入 {} 个频段", preset.bands.len())
                     };
-                    Ok(Some((msg, Some(serde_json::to_string(&preset)?))))
+                    Ok(Some((msg, Some((name, serde_json::to_string(&preset)?)))))
                 } else {
                     let fac = operation == "fac";
                     bank.save(&path, fac)?;
@@ -179,12 +179,13 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
                     Ok(None) => (),
                     Err(e) => notice(&ui, &format!("预设操作失败 · {e:#}")),
                     Ok(Some((message, bytes))) => {
-                        if let Some(bytes) = bytes {
+                        if let Some((name, bytes)) = bytes {
                             if fx.get_active_id() != id || ui.get_page() != "effects" {
                                 notice(&ui, "通道已切换，未导入预设");
                                 return;
                             }
-                            fx.invoke_change("import-data".into(), bytes.into());
+                            fx.invoke_import_preset(name.into(), bytes.into(), message.into());
+                            return;
                         }
                         notice(&ui, &message);
                     }
@@ -197,6 +198,47 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
     }
 }
 pub fn bind(ui: &AppWindow, session: &Shared) {
+    let weak = ui.as_weak();
+    let shared = session.clone();
+    ui.global::<EffectsData>()
+        .on_import_preset(move |name, bytes, message| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let mut data = shared.borrow_mut();
+            let fx = ui.global::<EffectsData>();
+            let Some(i) = effects::selected_index(&data.state, &data.selected) else {
+                return;
+            };
+            if data.solo.is_some()
+                || ui.get_page() != "effects"
+                || fx.get_active_id() != s(&data.state["speakers"][i]["id"])
+            {
+                notice(&ui, "通道状态已变化，未应用预设");
+                return;
+            }
+            let old = data.state["speakers"][i].clone();
+            let result = serde_json::from_str::<EqFile>(&bytes)
+                .ok()
+                .and_then(|eq| effects::import(&mut data.state["speakers"][i], &name, &eq));
+            let info = match result {
+                Some(effects::Favorite::Added(i)) => format!("已收藏到第 {} 位", i + 1),
+                Some(effects::Favorite::Existing(i)) => format!("已在第 {} 个收藏位", i + 1),
+                Some(effects::Favorite::Full) => "收藏已满，未覆盖原有预设".into(),
+                None => {
+                    notice(&ui, "预设参数无效，未导入");
+                    return;
+                }
+            };
+            if old != data.state["speakers"][i] {
+                data.eq_undo = Some((s(&old["id"]).to_owned(), old));
+                data.changed(&ui, &shared);
+                data.save();
+            }
+            fx.set_selected_band(-1);
+            data.refresh(&ui);
+            notice(&ui, &format!("{message} · {info}"));
+        });
     let weak = ui.as_weak();
     ui.global::<EffectsData>().on_hit(move |x, y, w, h| {
         weak.upgrade()
@@ -319,13 +361,13 @@ pub fn bind(ui: &AppWindow, session: &Shared) {
                 let action = key.split(':').next().unwrap_or("");
                 if matches!(
                     action,
-                    "count" | "flat" | "reset" | "import-data" | "load" | "delete" | "create"
+                    "count" | "flat" | "reset" | "load" | "delete" | "create"
                 ) {
                     data.eq_undo = Some((id.to_owned(), old.clone()));
                 }
                 match action {
                     "create" => fx.set_selected_band(count as i32),
-                    "delete" | "undo" | "load" | "count" | "import-data" | "flat" | "reset" => {
+                    "delete" | "undo" | "load" | "count" | "flat" | "reset" => {
                         fx.set_selected_band(-1)
                     }
                     _ => (),

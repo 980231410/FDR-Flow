@@ -417,6 +417,57 @@ pub(super) fn edit(b: &mut Band, action: &str, value: &str) -> bool {
     }
     b.valid()
 }
+#[derive(Debug, PartialEq)]
+pub(super) enum Favorite {
+    Added(usize),
+    Existing(usize),
+    Full,
+}
+
+// Curve and favourite are part of the same profile update. Only explicit
+// imports come here. Browsing, resetting and loading a saved slot never do.
+pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -> Option<Favorite> {
+    if eq.version != 1 || !flow_contracts::valid_bands(&eq.bands) {
+        return None;
+    }
+    let bands = json!(eq.bands);
+    row["bands"] = bands.clone();
+    row["autoGain"] = json!(eq.auto_gain);
+    row["eq"] = json!(true);
+    row["fx"] = json!(true);
+    if !row["stars"].is_array() {
+        row["stars"] = json!([]);
+    }
+    let stars = row["stars"].as_array_mut()?;
+    if stars.len() < SLOTS {
+        stars.resize(SLOTS, Value::Null);
+    }
+    if let Some(i) = stars.iter().take(SLOTS).position(|s| {
+        s.is_object()
+            && (s["autoGain"] == true) == eq.auto_gain
+            && s["bands"].is_array()
+            && load_bands(&s["bands"]) == eq.bands
+    }) {
+        return Some(Favorite::Existing(i));
+    }
+    let Some(i) = stars.iter().take(SLOTS).position(Value::is_null) else {
+        return Some(Favorite::Full);
+    };
+    let label: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(16)
+        .collect();
+    let label = if label.trim().is_empty() {
+        format!("预设 {}", i + 1)
+    } else {
+        label
+    };
+    stars[i] = json!({"name":label,"bands":bands,"autoGain":eq.auto_gain});
+    Some(Favorite::Added(i))
+}
+
 pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
     let Some(index) = selected_index(state, selected) else {
         return;
@@ -522,17 +573,6 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
         "autoGain" => {
             row["autoGain"] = json!(row["autoGain"] != true);
         }
-        "import-data" => {
-            let Ok(eq) = serde_json::from_str::<crate::eq_file::EqFile>(value) else {
-                return;
-            };
-            if eq.version != 1 || !flow_contracts::valid_bands(&eq.bands) {
-                return;
-            }
-            row["bands"] = json!(eq.bands);
-            row["autoGain"] = json!(eq.auto_gain);
-            row["eq"] = json!(true);
-        }
         "count" => {
             let Ok(n) = value.parse::<usize>() else {
                 return;
@@ -601,6 +641,41 @@ mod tests {
         json!({"speakers":[{"id":"game","enabled":true,"fx":false,"threshold":-36,"bands":flat()},
                            {"id":"mic1","enabled":true,"device":"test","bands":flat()}]})
     }
+    #[test]
+    fn imported_curve_is_saved_once_and_never_overwrites_full_slots() {
+        let mut s = state();
+        let row = &mut s["speakers"][0];
+        row["stars"] = json!([{"name":"保留","bands":flat()},null,null,null,null,null,null,null]);
+        let mut eq = crate::eq_file::EqFile {
+            version: 1,
+            bands: flow_contracts::flat(),
+            auto_gain: false,
+        };
+        eq.bands[0].gain = 3.;
+        assert_eq!(import(row, "  三角洲行动  ", &eq), Some(Favorite::Added(1)));
+        assert_eq!(row["stars"][1]["name"], "三角洲行动");
+        assert_eq!(row["stars"][1]["bands"], row["bands"]);
+        assert_eq!(import(row, "其他名称", &eq), Some(Favorite::Existing(1)));
+        assert_eq!(row["stars"][1]["name"], "三角洲行动");
+        eq.auto_gain = true;
+        assert_eq!(import(row, "三角洲 · 补偿", &eq), Some(Favorite::Added(2)));
+        assert_eq!(row["stars"][2]["autoGain"], true);
+        for n in 3..8 {
+            eq.bands[1].gain = n as f64;
+            assert_eq!(import(row, "新曲线", &eq), Some(Favorite::Added(n)));
+        }
+        let old = row["stars"].clone();
+        eq.bands[1].gain = -2.;
+        assert_eq!(import(row, "第九个", &eq), Some(Favorite::Full));
+        assert_eq!(row["stars"], old);
+        assert_eq!(row["bands"][1]["gain"], -2.0);
+        assert_eq!(row["stars"][0]["name"], "保留");
+        let before = row.clone();
+        eq.version = 99;
+        assert_eq!(import(row, "错误", &eq), None);
+        assert_eq!(*row, before);
+    }
+
     #[test]
     fn extend_legacy_presets_without_losing_names() {
         let mut s = state();

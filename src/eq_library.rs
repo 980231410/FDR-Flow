@@ -36,7 +36,7 @@ fn normalize(s: &str) -> String {
 fn entries() -> &'static [Entry] {
     static CATALOG: OnceLock<Vec<Entry>> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        include_str!("../assets/eq-library.tsv")
+        let mut entries: Vec<Entry> = include_str!("../assets/eq-library.tsv")
             .lines()
             .map(|line| {
                 let mut cols = line.split('\t');
@@ -81,46 +81,35 @@ fn entries() -> &'static [Entry] {
                     terms,
                 }
             })
-            .collect()
+            .collect();
+        // Sort once by what is displayed, using the same natural zh-CN order as app lists.
+        entries.sort_by_cached_key(|e| (crate::settings::sort_key(e.title), e.category, e.file));
+        entries
     })
 }
-fn matches(query: &str, category: usize, channel: &str) -> Vec<usize> {
+fn matches(query: &str, category: usize) -> Vec<usize> {
     let q = normalize(query);
-    let mut ids: Vec<_> = entries()
+    entries()
         .iter()
         .enumerate()
         .filter(|(_, e)| (category == 0 || e.category == category) && e.terms.contains(&q))
         .map(|(i, _)| i)
-        .collect();
-    if category == 0 {
-        let favorite = match channel {
-            "media" | "browser" => 2,
-            "chat" => 3,
-            "mic1" | "mic2" => 4,
-            _ => 1,
-        };
-        ids.sort_by_key(|i| entries()[*i].category != favorite);
-    }
-    ids
+        .collect()
 }
 fn filter(ui: &AppWindow) {
     let lib = ui.global::<PresetLibrary>();
-    let rows = matches(
-        &lib.get_query(),
-        lib.get_category() as usize,
-        &lib.get_target_id(),
-    )
-    .into_iter()
-    .map(|id| {
-        let e = &entries()[id];
-        LibraryEntry {
-            key: id as i32,
-            title: e.title.into(),
-            subtitle: e.subtitle.as_str().into(),
-            category: TITLES[e.category].into(),
-        }
-    })
-    .collect::<Vec<_>>();
+    let rows = matches(&lib.get_query(), lib.get_category() as usize)
+        .into_iter()
+        .map(|id| {
+            let e = &entries()[id];
+            LibraryEntry {
+                key: id as i32,
+                title: e.title.into(),
+                subtitle: e.subtitle.as_str().into(),
+                category: TITLES[e.category].into(),
+            }
+        })
+        .collect::<Vec<_>>();
     lib.set_rows(ModelRc::new(VecModel::from(rows)));
 }
 fn encoded(file: &str) -> String {
@@ -451,8 +440,7 @@ pub fn bind(ui: &AppWindow) {
                 let payload = lib.get_payload();
                 let name = lib.get_headline();
                 close(&ui);
-                fx.invoke_change("import-data".into(), payload);
-                notice(&ui, &format!("已应用 EQ 预设 · {name}"));
+                fx.invoke_import_preset(name, payload, "已应用 EQ 预设".into());
             }
             _ => (),
         }
@@ -463,54 +451,81 @@ mod tests {
     use super::*;
     #[test]
     fn library_entries_are_unique_searchable_and_scoped() {
-        let all=entries();
-        let mut names=std::collections::HashSet::new();
-        assert_eq!(all.len(),385);
+        let all = entries();
+        let mut names = std::collections::HashSet::new();
+        assert_eq!(all.len(), 385);
         for e in all {
             assert!(names.insert(e.file));
             assert!(e.file.ends_with(".json") && !e.file.contains(['/', '\\']));
             assert!(!e.title.is_empty() && !e.terms.is_empty());
         }
-        for q in ["三角洲行动","Delta Force","DeltaForceClient"] {
-            let ids=matches(q,1,"game");
-            assert_eq!(ids.len(),1);
-            assert_eq!(all[ids[0]].title,"三角洲行动");
+        for q in ["三角洲行动", "Delta Force", "DeltaForceClient"] {
+            let ids = matches(q, 1);
+            assert_eq!(ids.len(), 1);
+            assert_eq!(all[ids[0]].title, "三角洲行动");
         }
-        assert_eq!(matches("鸣潮",1,"game"),matches("Wuthering Waves",1,"game"));
-        assert_eq!(matches("cs2",1,"game").len(),2);
-        assert!(matches("三角洲",4,"mic1").is_empty());
-        assert_eq!(entries()[matches("",0,"mic2")[0]].category,4);
-        assert_eq!(entries()[matches("",0,"media")[0]].category,2);
-        assert_eq!(encoded("#a [Mic].json"),"%23a%20%5BMic%5D.json");
+        assert_eq!(matches("鸣潮", 1), matches("Wuthering Waves", 1));
+        assert_eq!(matches("cs2", 1).len(), 2);
+        assert!(matches("三角洲", 4).is_empty());
+        for category in 0..=4 {
+            for q in ["", "a", "2", "人声"] {
+                let rows = matches(q, category);
+                assert!(
+                    rows.windows(2)
+                        .all(|p| crate::settings::sort_key(all[p[0]].title)
+                            <= crate::settings::sort_key(all[p[1]].title))
+                );
+            }
+        }
+        assert!(crate::settings::sort_key("2") < crate::settings::sort_key("10"));
+        assert!(crate::settings::sort_key("暗黑") < crate::settings::sort_key("战地"));
+        assert_eq!(encoded("#a [Mic].json"), "%23a%20%5BMic%5D.json");
     }
     #[test]
     #[ignore = "full external Sonar catalogue checkout"]
     fn external_sonar_files() {
-        let d=PathBuf::from(std::env::var_os("FLOW_GG_SAMPLES").unwrap());
-        let mut kinds=std::collections::HashSet::new();
-        let mut count=0;
+        let d = PathBuf::from(std::env::var_os("FLOW_GG_SAMPLES").unwrap());
+        let mut kinds = std::collections::HashSet::new();
+        let mut count = 0;
         for e in entries() {
-            let path=d.join(e.file);
-            let (preset,sonar)=EqFile::read_for_channel(&path,true).unwrap_or_else(|err|panic!("{} {err:#}",e.file));
+            let path = d.join(e.file);
+            let (preset, sonar, _) = EqFile::read_for_channel(&path, true)
+                .unwrap_or_else(|err| panic!("{} {err:#}", e.file));
             assert!(sonar && preset.auto_gain);
-            assert_eq!(preset.bands.len(),10);
-            for b in &preset.bands {kinds.insert(format!("{:?}",b.kind));}
-            count+=1;
+            assert_eq!(preset.bands.len(), 10);
+            for b in &preset.bands {
+                kinds.insert(format!("{:?}", b.kind));
+            }
+            count += 1;
         }
-        assert_eq!(kinds.len(),6);
-        println!("Validated {count} external Sonar files across {} filter types",kinds.len());
+        assert_eq!(kinds.len(), 6);
+        println!(
+            "Validated {count} external Sonar files across {} filter types",
+            kinds.len()
+        );
     }
     #[test]
     #[ignore = "online GitHub preset and offline cache"]
     fn cached_library_live() {
-        let dir=std::env::temp_dir().join(format!("flow-eq-test-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        let entry=&entries()[0];
-        let (downloaded,origin)=fetch_entry(entry,Some(&dir)).unwrap();
-        assert_eq!(origin,"已缓存");
-        let (again,origin)=fetch_entry(entry,Some(&dir)).unwrap();
-        assert_eq!(origin,"本地缓存");
-        assert_eq!(downloaded,again);
-        println!("Library fetched {} and reloaded identical cached EQ",entry.title);
-        let _=std::fs::remove_file(dir.join("eq-library.json"));let _=std::fs::remove_dir(dir);
+        let dir = std::env::temp_dir().join(format!(
+            "flow-eq-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let entry = entries().iter().find(|e| e.title == "三角洲行动").unwrap();
+        let (downloaded, origin) = fetch_entry(entry, Some(&dir)).unwrap();
+        assert_eq!(origin, "已缓存");
+        let (again, origin) = fetch_entry(entry, Some(&dir)).unwrap();
+        assert_eq!(origin, "本地缓存");
+        assert_eq!(downloaded, again);
+        println!(
+            "Library fetched {} and reloaded identical cached EQ",
+            entry.title
+        );
+        let _ = std::fs::remove_file(dir.join("eq-library.json"));
+        let _ = std::fs::remove_dir(dir);
     }
 }

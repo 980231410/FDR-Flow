@@ -1,4 +1,5 @@
 import { ListView } from "std-widgets.slint";
+import { ComposingInput } from "mixer.slint";
 
 export struct LibraryEntry { key:int, title:string, subtitle:string, category:string }
 
@@ -46,18 +47,18 @@ component QueryBox inherits Rectangle {
         x:11px; width:18px; height:18px; viewbox-width:24;viewbox-height:24;stroke-width:1.5px;stroke:#acbbcf;
         commands:"M9 15L15 9 M8 10L5 13A4.25 4.25 0 0 0 11 19L14 16 M10 8L13 5A4.25 4.25 0 0 1 19 11L16 14";
     }
-    if PresetLibrary.query=="":TextLabel {
+    if PresetLibrary.query=="" && entry.preedit-text=="":TextLabel {
         x:37px; width:parent.width - 48px; color:#909eb1;
         text:root.link ? "粘贴 SteelSeries GG 中复制的 Sonar 分享链接" : "搜索游戏、应用或预设";
     }
-    entry:=TextInput {
+    entry:=ComposingInput {
         x:37px; width:parent.width - 72px; height:parent.height; font-size:13px;
         single-line:true; color:#f0f4fb; vertical-alignment:center;
         accessible-label:root.link ? "Sonar 分享链接" : "搜索预设";
         text <=> PresetLibrary.query;
         edited=>{root.filter();}
-        accepted=>{if root.link && !PresetLibrary.busy {PresetLibrary.action("fetch","");}
-                   else if !root.link && PresetLibrary.rows.length>0 {PresetLibrary.action("choose",""+PresetLibrary.rows[0].key);}}
+        accepted=>{if self.preedit-text=="" && root.link && !PresetLibrary.busy {PresetLibrary.action("fetch","");}
+                   else if self.preedit-text=="" && !root.link && PresetLibrary.rows.length>0 {PresetLibrary.action("choose",""+PresetLibrary.rows[0].key);}}
         key-pressed(e)=>{ if e.text==Key.Escape { PresetLibrary.action("close",""); return accept; } return reject; }
     }
     if PresetLibrary.query!="":Rectangle {

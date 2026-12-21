@@ -6,6 +6,8 @@ mod eq_file;
 mod eq_session;
 mod eq_library;
 mod eq_sonar;
+#[cfg(test)]
+mod eq_ui_tests;
 mod latency;
 mod mixer;
 mod settings;

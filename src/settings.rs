@@ -402,7 +402,7 @@ pub fn apply(state: &mut Value, scan: &Value, _section: &str, key: &str, value: 
 
 // NLS sort keys preserve the old zh-CN numeric ordering without an ICU data bundle.
 #[cfg(windows)]
-fn sort_key(label: &str) -> Vec<u8> {
+pub(crate) fn sort_key(label: &str) -> Vec<u8> {
     use std::ptr::null;
     use windows_sys::Win32::Globalization::{
         LCMAP_SORTKEY, LCMapStringEx, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
@@ -432,7 +432,7 @@ fn sort_key(label: &str) -> Vec<u8> {
     buffer
 }
 #[cfg(not(windows))]
-fn sort_key(label: &str) -> Vec<u8> {
+pub(crate) fn sort_key(label: &str) -> Vec<u8> {
     label.to_lowercase().into_bytes()
 }
 

@@ -171,7 +171,15 @@ impl EqFile {
     pub fn read(path: &Path) -> Result<Self> {
         Ok(Self::read_for_channel(path, false)?.0)
     }
-    pub fn read_for_channel(path: &Path, auto_gain: bool) -> Result<(Self, bool)> {
+    pub fn read_for_channel(path: &Path, auto_gain: bool) -> Result<(Self, bool, String)> {
+        let name = |embedded: Option<&str>| {
+            embedded
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| path.file_stem().and_then(|n| n.to_str()))
+                .unwrap_or("导入预设")
+                .to_owned()
+        };
         const LIMIT: u64 = 128 * 1024;
         let mut bytes = Vec::new();
         fs::File::open(path)?
@@ -202,18 +210,27 @@ impl EqFile {
             } else {
                 String::from_utf8_lossy(bytes).into_owned()
             };
-            return Ok((Self::parse_fac(&text)?, false));
+            let label = text
+                .lines()
+                .map(str::trim)
+                .nth(2)
+                .filter(|s| !s.contains("Double Params Flag") && !s.contains('�'));
+            return Ok((Self::parse_fac(&text)?, false, name(label)));
         }
         let root: serde_json::Value =
             serde_json::from_slice(bytes).context("无法读取均衡器 JSON")?;
         if root.get("bands").is_none() {
             let mut eq = crate::eq_sonar::parse(&root)?;
             eq.auto_gain = auto_gain;
-            return Ok((eq, true));
+            let title = root["metadata"]["name"]
+                .as_str()
+                .or_else(|| root["name"].as_str());
+            return Ok((eq, true, name(title)));
         }
+        let label = name(root["name"].as_str());
         let eq: Self = serde_json::from_value(root).context("无法读取 FDR Flow EQ 预设")?;
         eq.validate()?;
-        Ok((eq, false))
+        Ok((eq, false, label))
     }
     pub fn save(&self, path: &Path, fac: bool) -> Result<()> {
         let suffix = if fac { "fac" } else { "json" };

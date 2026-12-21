@@ -1,5 +1,5 @@
 import { PresetLibrary } from "eq-library.slint";
-import { DragArea } from "mixer.slint";
+import { DragArea, ComposingInput } from "mixer.slint";
 import { Selector, SettingsItem } from "settings.slint";
 // The engine owns filter state. This page holds only transient pointer and editing state.
 export struct FxTab { id: string, title: string, tint: color, icon: string }
@@ -7,6 +7,7 @@ export struct FxBand { px: float, py: float, freq: string, gain: string, q: stri
 
 export global EffectsData {
     callback change(string, string);
+    callback import-preset(string, string, string);
     in-out property <[FxTab]> tabs;
     in-out property <[FxBand]> bands;
     in-out property <[string]> presets;
@@ -604,7 +605,7 @@ component PresetEditor inherits Rectangle {
     background: #090b1180;
     TouchArea { clicked => { root.dismiss(); } }
     function save() {
-        if entry.text != "" {
+        if entry.preedit-text == "" && entry.text != "" {
             EffectsData.change((root.rename ? "rename:" : "save:") + root.index,entry.text);
             root.dismiss();
         }
@@ -618,18 +619,18 @@ component PresetEditor inherits Rectangle {
             border-radius: 5px;
             background: #21252e;
             border-color: entry.has-focus ? #87beff : #ffffff20; border-width: 1px;
-            entry := TextInput {
+            entry := ComposingInput {
                 x: 10px; width: parent.width - 20px;
                 single-line: true;
                 text: root.rename ? EffectsData.presets[root.index] : "预设 \{root.index+1}";
                 font-size: 14px; color: white; vertical-alignment: center;
                 accessible-label: "预设名称";
                 accepted => { root.save(); }
-                key-pressed(e) => { if e.text == Key.Escape { root.dismiss(); return accept; } return reject; }
+                key-pressed(e) => { if e.text == Key.Escape && self.preedit-text == "" { root.dismiss(); return accept; } return reject; }
             }
         }
         Button { x: 153px; y: 124px; width: 84px; label: "取消"; action => { root.dismiss(); } }
-        Button { x: 247px; y: 124px; width: 84px; label: "保存"; solid: true; inactive: entry.text == ""; action => { root.save(); } }
+        Button { x: 247px; y: 124px; width: 84px; label: "保存"; solid: true; inactive: entry.text == "" || entry.preedit-text != ""; action => { root.save(); } }
     }
     init => { entry.focus(); entry.select-all(); }
 }

@@ -1802,7 +1802,11 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         commands: alloc::vec::Vec<path::Command>,
         color: PremultipliedRgbaColor,
     ) {
-        path::render_filled_path(&commands, &path_geometry, &clip_geometry, color, self.buffer);
+        // A path can cross a dirty rectangle without being wholly inside it.
+        // Blend only into the pixels being repainted, just like textures and text.
+        self.foreach_region(&clip_geometry, |buffer, region, _, _| {
+            path::render_filled_path(&commands, &path_geometry, &region, color, buffer);
+        });
     }
 
     #[cfg(feature = "path")]
@@ -1814,14 +1818,16 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         color: PremultipliedRgbaColor,
         stroke_width: f32,
     ) {
-        path::render_stroked_path(
-            &commands,
-            &path_geometry,
-            &clip_geometry,
-            color,
-            stroke_width,
-            self.buffer,
-        );
+        self.foreach_region(&clip_geometry, |buffer, region, _, _| {
+            path::render_stroked_path(
+                &commands,
+                &path_geometry,
+                &region,
+                color,
+                stroke_width,
+                buffer,
+            );
+        });
     }
 }
 

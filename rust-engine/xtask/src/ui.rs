@@ -259,7 +259,13 @@ impl Ui {
     }
     fn point(&self, msg: u32, x: i32, y: i32, w: usize) -> Result<()> {
         let coord = |v: i32| (v * self.dpi as i32 + 48) / 96;
-        self.post(msg, w, (coord(x) + 65536 * coord(y)) as _)?;
+        let at = (coord(x) + 65536 * coord(y)) as isize;
+        // Winit obtains button positions from the preceding motion event. Keep
+        // it adjacent even when the real cursor moved outside our test window.
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+            self.post(WM_MOUSEMOVE, 0, at)?;
+        }
+        self.post(msg, w, at)?;
         pause(70);
         Ok(())
     }
@@ -475,10 +481,16 @@ impl Ui {
             self.state.profile.speakers[6].bands[10].q > 1.15,
             "wheel final commit"
         );
-        self.point(WM_MOUSEMOVE, 652, 287, 0)?;
+        // Keep each synthetic click together. Sleeping with capture held lets
+        // Windows insert desktop pointer movement into a click in the preview.
+        let scaled = |v: i32| (v * self.dpi as i32 + 48) / 96;
+        let at = (scaled(652) + 65536 * scaled(287)) as isize;
+        self.point(WM_MOUSEMOVE, 650, 287, 0)?;
         for _ in 0..2 {
-            self.point(WM_LBUTTONDOWN, 652, 287, 1)?;
-            self.point(WM_LBUTTONUP, 652, 287, 0)?;
+            self.post(WM_MOUSEMOVE, 0, at)?;
+            self.post(WM_LBUTTONDOWN, 1, at)?;
+            self.post(WM_LBUTTONUP, 0, at)?;
+            pause(85);
         }
         self.shot("disabled")?;
         self.change()?;
@@ -486,8 +498,11 @@ impl Ui {
             !self.state.profile.speakers[6].bands[10].enabled,
             "double click"
         );
-        self.point(WM_RBUTTONDOWN, 652, 287, 2)?;
-        self.point(WM_RBUTTONUP, 652, 287, 0)?;
+        self.point(WM_MOUSEMOVE, 650, 287, 0)?;
+        self.post(WM_MOUSEMOVE, 0, at)?;
+        self.post(WM_RBUTTONDOWN, 2, at)?;
+        self.post(WM_RBUTTONUP, 0, at)?;
+        pause(85);
         self.change()?;
         ensure!(self.state.profile.speakers[6].bands.len() == 10, "delete");
         self.tap(414, 501)?;
@@ -550,6 +565,19 @@ impl Ui {
         self.edit(1027, 500)?;
         self.tap(1005, 179)?;
         self.shot("library")?;
+        for (x, y) in [
+            (479, 206),
+            (687, 206),
+            (767, 206),
+            (605, 206),
+            (947, 206),
+            (610, 206),
+            (340, 332),
+            (821, 336),
+        ] {
+            self.point(WM_MOUSEMOVE, x, y, 0)?;
+        }
+        self.shot("repaint")?;
         self.tap(773, 207)?;
         self.shot("media")?;
         self.tap(694, 207)?;
@@ -566,6 +594,13 @@ impl Ui {
                 && !p.smart_volume
                 && !p.volume_boost,
             "library apply did not isolate EQ"
+        );
+        ensure!(
+            p.stars.iter().flatten().count() == 1
+                && p.stars[0].as_ref().is_some_and(|x| !x.name.is_empty()
+                    && x.bands == p.bands
+                    && x.auto_gain == p.auto_gain),
+            "import was not saved to first free slot"
         );
         self.shot("applied")?;
         self.tap(1044, 179)?;
