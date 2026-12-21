@@ -54,6 +54,7 @@ struct Desktop {
     asked: bool,
     closing: bool,
     quitting: bool,
+    updating: bool,
     show_after_close: bool,
     open_requested: bool,
     pending_check: Option<Receiver<driver::Status>>,
@@ -89,6 +90,7 @@ pub fn run(o: Options) -> Result<i32> {
         asked: false,
         closing: false,
         quitting: false,
+        updating: false,
         show_after_close: false,
         open_requested: !o.tray_only,
         pending_check: None,
@@ -203,6 +205,7 @@ impl Desktop {
             return self.show();
         }
         if args == ["--exit-for-update"] {
+            self.updating = true;
             self.quitting = true;
             return Ok(());
         }
@@ -564,8 +567,10 @@ impl Desktop {
         let start = Instant::now();
         while self.engine.as_ref().is_some_and(|e| !e.finished()) || !self.writer.finished() {
             self.tray.pump(20);
-            if start.elapsed() > Duration::from_secs(24) && self.result != 12 {
-                self.tray.balloon("音频恢复耗时较长，正在继续处理。");
+            if start.elapsed() > Duration::from_secs(24) && self.result == 0 {
+                if !self.updating {
+                    self.tray.balloon("音频恢复耗时较长，正在继续处理。");
+                }
                 self.result = 12;
             }
         }
@@ -576,7 +581,10 @@ impl Desktop {
         if let Some(mut engine) = self.engine.take() {
             if let Err(e) = engine.finish() {
                 self.log.event("shutdown", "failed", "", format!("{e:#}"));
-                self.result = 13
+                // Never mask an unconfirmed edit/save with a recovery warning.
+                if self.result != 11 {
+                    self.result = 13
+                }
             }
         }
     }

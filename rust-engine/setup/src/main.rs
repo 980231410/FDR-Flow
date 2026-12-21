@@ -3,7 +3,8 @@
 //! Wait for preference recovery before the installer can replace the device host.
 mod legacy;
 use flow_win::{
-    driver,
+    driver, instance,
+    pipe::Pipe,
     process::{self, Process},
     process_path_same,
     shell::{TITLE, UPDATE, WINDOW_CLASS},
@@ -97,7 +98,41 @@ fn wait(p: &Process, timeout: u64) -> bool {
     }
     true
 }
-fn exit_mixer(p: &Process, pid: u32) -> i32 {
+// Match the already verified process, not just the session-wide pipe name.
+// Never launch another copy of the old executable or send another installation
+// an exit command. The hidden tray window remains available on older builds.
+fn request_background_exit(name: &str, p: &Process, pid: u32) -> bool {
+    let Ok((mut pipe, owner)) = Pipe::connect(name, Duration::from_millis(600)) else {
+        return false;
+    };
+    owner == pid
+        && p.alive()
+        && pipe
+            .exchange(&["--exit-for-update"], 5000)
+            .is_ok_and(|reply| reply.trim_ascii() == b"ok")
+}
+fn shutdown_status(code: Option<u32>, upgrading: bool) -> i32 {
+    match code {
+        Some(0) => 0,
+        // The old core can report a slow shutdown (12) or pending recovery
+        // (13) after it has already stopped. Setup preserves the recovery
+        // journal and independently checks the UI and device host.
+        Some(12 | 13) if upgrading => 0,
+        Some(11) => 10011, // failed to flush settings
+        Some(259) => 1460, // STILL_ACTIVE
+        _ => 10005,
+    }
+}
+fn finish_mixer(p: &Process, upgrading: bool) -> i32 {
+    if !wait(p, 60) {
+        return 1460;
+    }
+    shutdown_status(p.exit_code(), upgrading)
+}
+fn exit_mixer(p: &Process, pid: u32, upgrading: bool) -> i32 {
+    if upgrading && p.alive() && request_background_exit(instance::NAME, p, pid) {
+        return finish_mixer(p, true);
+    }
     let mut req = Search {
         pid,
         window: std::ptr::null_mut(),
@@ -151,15 +186,7 @@ fn exit_mixer(p: &Process, pid: u32) -> i32 {
         return 10004;
     }
     match send(message, 0, 0, 5000) {
-        Some(1) => {
-            if !wait(p, 30) {
-                return 1460;
-            }
-            if p.exit_code() != Some(0) {
-                return 10005;
-            }
-            0
-        }
+        Some(1) => finish_mixer(p, upgrading && !req.legacy),
         Some(_) if req.legacy => {
             if !p.alive() {
                 return 0;
@@ -220,7 +247,7 @@ fn prepare(root: &Path, uninstall: bool) -> i32 {
                 }
                 continue;
             }
-            let result = exit_mixer(&p, pid);
+            let result = exit_mixer(&p, pid, !uninstall);
             if result != 0 {
                 return result;
             }
@@ -242,6 +269,55 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_can_resume_after_audio_recovery_warning_but_not_data_loss() {
+        for code in [0, 12, 13] {
+            assert_eq!(shutdown_status(Some(code), true), 0);
+        }
+        for code in [None, Some(1), Some(11), Some(259), Some(0xc0000005)] {
+            assert_ne!(shutdown_status(code, true), 0);
+        }
+        assert_ne!(shutdown_status(Some(13), false), 0);
+    }
+    #[test]
+    fn tray_protocol_checks_owner_and_waits_for_the_original_process() {
+        let prefix = format!("FDRFlow.UpdateTest.{}", std::process::id());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::simulated_tray", "--nocapture"])
+            .env("FLOW_UPDATE_TEST_PIPE", &prefix)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let p = Process::open(pid).unwrap();
+        assert!(!request_background_exit(&prefix, &p, std::process::id()));
+        assert!(request_background_exit(&prefix, &p, pid));
+        assert_eq!(finish_mixer(&p, true), 0);
+        assert_eq!(child.wait().unwrap().code(), Some(13));
+    }
+    #[test]
+    fn simulated_tray() {
+        let Ok(prefix) = std::env::var("FLOW_UPDATE_TEST_PIPE") else {
+            return;
+        };
+        assert!(prefix.starts_with("FDRFlow.UpdateTest."));
+        let server = flow_win::pipe::Server::for_session(&prefix)
+            .unwrap()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < end {
+            let mut conn = server
+                .accept(|| if Instant::now() < end { 500 } else { 0 })
+                .unwrap();
+            let Ok(line) = conn.read_line(2000) else {
+                continue;
+            };
+            assert_eq!(line, br#"["--exit-for-update"]"#);
+            conn.send("ok").unwrap();
+            thread::sleep(Duration::from_millis(100));
+            std::process::exit(13);
+        }
+        panic!("no update request");
+    }
     #[test]
     fn checks_app_id_before_update() {
         let mut data = [0u8; 192];

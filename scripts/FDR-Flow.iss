@@ -516,8 +516,12 @@ begin
       Log('FDR Flow update preparation failed: ' + IntToStr(Code));
       if Code = 10001 then
         Result := '未识别到原安装记录。选择原安装目录或新的空目录。'
+      else if Code = 10011 then
+        Result := '上次编辑未能确认保存。为保护个人配置，本次更新已暂停。'
+      else if Code = 1460 then
+        Result := '等待运行中的程序释放文件超时。安装程序未替换文件。'
       else
-        Result := '旧版 FDR Flow 未能正常退出。请从托盘选择“退出并恢复音频”后重试。';
+        Result := '更新准备失败，未替换文件。错误码 ' + IntToStr(Code) + '。';
       Exit;
     end;
     IsUpgrade := True;
