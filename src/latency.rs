@@ -58,7 +58,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
         part("噪声门", &fx["gate"], enabled && r["gate"] == true);
     } else {
         part("智能音量", &fx["smartVolume"], enabled && r["smartVolume"] == true && n(&r["smartStrength"]) > 0.);
-        part("音效增强", &fx["enhancement"], enabled && crate::effects::rack(r).effective() != [0; 5]);
+        part("音效增强", &fx["enhancement"], enabled && r["eq"] == true && crate::effects::rack(r).effective() != [0; 5]);
     }
     part("同步与等待", &input["other"], true);
     let mut paths = vec![];

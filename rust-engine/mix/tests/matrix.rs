@@ -245,6 +245,7 @@ fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
         r.enabled = true;
         r.device = "mic".into();
         r.fx = true;
+        r.eq = true;
         r.rack.set_step(3, 4);
         r.smart_volume = i >= 6;
         r.smart_strength = 100;

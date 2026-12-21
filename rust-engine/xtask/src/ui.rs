@@ -578,9 +578,34 @@ impl Ui {
             self.point(WM_MOUSEMOVE, x, y, 0)?;
         }
         self.shot("repaint")?;
-        self.tap(910, 207)?;
+        self.tap(933, 207)?;
+        self.shot("community")?;
+        self.tap(279, 265)?;
+        pause(2200);
+        self.shot("community-preview")?;
+        ensure!(self.rx.is_empty(), "preview changed audio");
+        self.edit(924, 621)?;
+        let community = self.state.profile.speakers[0].stars[0]
+            .clone()
+            .context("community preset failed to save")?;
+        ensure!(
+            community.rack.is_some() && self.state.profile.speakers[0].eq,
+            "community effects not applied"
+        );
+        self.shot("community-applied")?;
+        self.tap(1129, 179)?;
+        self.change()?;
+        ensure!(
+            self.state.profile.speakers[0]
+                .stars
+                .iter()
+                .all(Option::is_none),
+            "community favourite not removed"
+        );
+        self.tap(1005, 179)?;
+        self.tap(829, 207)?;
         self.shot("bonus")?;
-        self.tap(778, 207)?;
+        self.tap(723, 207)?;
         self.tap(278, 264)?;
         pause(1800);
         self.shot("first-curve")?;
@@ -610,6 +635,19 @@ impl Ui {
         self.shot("applied")?;
         let selected = p.stars[0].clone();
         let active = p.bands.clone();
+        self.edit(244, 588)?;
+        self.shot("strength-dim")?;
+        ensure!(
+            self.state.profile.speakers[0].rack.intensity == 5
+                && self.state.profile.speakers[0].stars[0] == selected,
+            "changing intensity modified the saved slot"
+        );
+        self.edit(314, 588)?;
+        self.shot("strength-restored")?;
+        ensure!(
+            self.state.profile.speakers[0].rack.intensity == 10,
+            "intensity restore"
+        );
         self.point(WM_MOUSEMOVE, 270, 179, 0)?;
         self.point(WM_LBUTTONDOWN, 270, 179, 1)?;
         for x in [277, 353, 460, 560, 690, 818, 916] {
@@ -627,7 +665,7 @@ impl Ui {
         let effects = p.rack;
         self.edit(684, 588)?;
         self.tap(1005, 179)?;
-        self.tap(921, 207)?;
+        self.tap(826, 207)?;
         self.tap(262, 265)?;
         pause(2000);
         self.shot("official-bonus")?;
@@ -656,6 +694,9 @@ impl Ui {
             row.rack == flow_contracts::Rack::default() && !row.smart_volume,
             "unexpected defaults"
         );
+        self.tap(519, 588)?;
+        ensure!(self.rx.is_empty(), "disabled EQ allowed enhancements");
+        self.edit(140, 179)?;
         for (x, y) in [
             (246, 588),
             (519, 588),
@@ -684,6 +725,20 @@ impl Ui {
         );
         self.point(WM_MOUSEMOVE, 615, 700, 0)?;
         self.shot("app-volume-enabled")?;
+        self.edit(140, 179)?;
+        self.shot("eq-off")?;
+        self.tap(515, 588)?;
+        self.tap(245, 638)?;
+        self.tap(245, 688)?;
+        ensure!(
+            self.rx.is_empty()
+                && !self.state.profile.speakers[0].eq
+                && self.state.profile.speakers[0].smart_volume
+                && self.state.profile.speakers[0].rack == current,
+            "bypass lost stored amounts or disabled smart volume"
+        );
+        self.edit(140, 179)?;
+        self.shot("eq-restored")?;
         self.tap(222, 104)?;
         self.edit(684, 588)?;
         ensure!(

@@ -392,6 +392,73 @@ impl Matrix {
 mod volume_tests {
     use super::*;
     #[test]
+    fn eq_switch_bypasses_all_five_effects_and_discards_reverb_without_disturbing_smart_volume() {
+        let mut p = flow_contracts::Profile::default();
+        let row = p.speaker_mut(0);
+        row.fx = true;
+        row.eq = true;
+        for i in 0..5 {
+            row.rack.set_step(i, 9);
+        }
+        let rack = row.rack;
+        let signal: Block = std::array::from_fn(|i| if i % 2 == 0 { 0.12 } else { -0.04 });
+        let mut m = Matrix::default();
+        let mut g = Graph::offline(&p);
+        m.transition(&g);
+        assert!(m.volume[0].plate.is_some());
+        for tick in 0..8 {
+            m.begin();
+            m.rows[0] = signal;
+            m.render(&g, tick * 10);
+        }
+        assert_ne!(m.rows[0], signal);
+        p.speaker_mut(0).eq = false;
+        g = Graph::offline(&p);
+        assert_eq!(g.rows[0].fx.effects, [0; 5]);
+        assert!(!g.rows[0].fx.enabled());
+        m.transition(&g);
+        assert!(m.volume[0].plate.is_none());
+        m.begin();
+        m.render(&g, 80);
+        assert_eq!(
+            m.outputs[0], [0.; SAMPLES],
+            "the old reverb must stop immediately"
+        );
+        m.begin();
+        m.rows[0] = signal;
+        m.render(&g, 90);
+        assert_eq!(m.rows[0], signal);
+        assert_eq!(m.last_playback, signal);
+        assert_eq!(m.effects[0].enhancement, 0.);
+        assert_eq!(p.speakers[0].rack, rack);
+        p.speaker_mut(0).smart_volume = true;
+        p.speaker_mut(0).smart_strength = 100;
+        g = Graph::offline(&p);
+        m.transition(&g);
+        assert!(m.volume[0].smart.is_some());
+        for tick in 10..15 {
+            m.begin();
+            m.rows[0].fill(0.95);
+            m.render(&g, tick * 10);
+        }
+        assert!(m.rows[0][700] < 0.55);
+        assert_eq!(m.effects[0].enhancement, 0.);
+        assert!(m.volume[0].plate.is_none());
+        p.speaker_mut(0).eq = true;
+        g = Graph::offline(&p);
+        m.transition(&g);
+        assert_eq!(g.rows[0].fx.effects, rack.effective());
+        assert!(m.volume[0].plate.is_some() && m.volume[0].smart.is_some());
+        for tick in 16..25 {
+            m.begin();
+            m.render(&g, tick * 10);
+            assert_eq!(
+                m.outputs[0], [0.; SAMPLES],
+                "re-enabling EQ must not resurrect a tail"
+            );
+        }
+    }
+    #[test]
     fn prepared_level_changes_never_allocate_or_free_on_clock() {
         let mut p = flow_contracts::Profile::default();
         let mut m = Matrix::default();
@@ -400,6 +467,7 @@ mod volume_tests {
         for amount in [100, 75, 0, 85, 0] {
             let row = p.speaker_mut(0);
             row.fx = true;
+            row.eq = true;
             row.smart_volume = true;
             row.smart_strength = amount;
             for i in 0..5 {

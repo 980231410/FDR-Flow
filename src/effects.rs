@@ -14,17 +14,19 @@ pub(crate) fn rack(row: &Value) -> flow_contracts::Rack {
         .filter(|r| r.valid())
         .unwrap_or_default()
 }
-fn same_effects(saved: &Value, current: &Value) -> bool {
+// Keep exact equality (the star button's action) separate from the visual
+// relationship to the last selected favourite while changing EQ strength.
+fn strength_distance(saved: &Value, current: &Value) -> Option<u8> {
     if saved["rack"].is_null() {
-        return true;
+        return Some(0);
     }
     let a = rack(saved);
     let b = rack(current);
-    a.intensity == b.intensity
-        && a.effective() == b.effective()
+    (a.effective() == b.effective()
         && saved["eqOn"]
             .as_bool()
-            .is_none_or(|on| on == (current["eq"] == true))
+            .is_none_or(|on| on == (current["eq"] == true)))
+    .then(|| a.intensity.abs_diff(b.intensity))
 }
 
 fn active(row: &Value) -> bool {
@@ -273,6 +275,8 @@ pub fn sync(
     let Some(i) = selected_index(state, selected) else {
         fx.set_active_index(-1);
         fx.set_selected_band(-1);
+        fx.set_saved_idx(-1);
+        fx.set_variant_idx(-1);
         fx.set_active_id("".into());
         return;
     };
@@ -299,7 +303,6 @@ pub fn sync(
     fx.set_fx_on(s["fx"] == true);
     fx.set_eq_on(s["eq"] == true);
     fx.set_intensity(rack.intensity as i32);
-    fx.set_enhanced(rack.effective() != [0; 5]);
     refresh(
         fx.get_effect_steps(),
         rack.steps().map(i32::from).to_vec(),
@@ -371,6 +374,12 @@ pub fn sync(
     }
     let mut vacancy = -1;
     let mut saved = -1;
+    let previous = if channel_changed {
+        -1
+    } else {
+        fx.get_saved_idx().max(fx.get_variant_idx())
+    };
+    let mut variant = (-1, 0);
     let presets = (0..SLOTS)
         .map(|j| {
             let preset = &s["stars"][j];
@@ -382,16 +391,23 @@ pub fn sync(
             }
             if saved < 0
                 && (preset["autoGain"] == true) == fx.get_auto_gain()
-                && same_effects(preset, s)
+                && let Some(distance) = strength_distance(preset, s)
+                && (distance == 0 || previous == j as i32)
                 && load_bands(&preset["bands"]) == raw
             {
-                saved = j as i32;
+                if distance == 0 {
+                    saved = j as i32;
+                } else {
+                    variant = (j as i32, i32::from(distance));
+                }
             }
             preset["name"].as_str().unwrap_or("预设").into()
         })
         .collect();
     fx.set_vacancy(vacancy);
     fx.set_saved_idx(saved);
+    fx.set_variant_idx(if saved < 0 { variant.0 } else { -1 });
+    fx.set_strength_distance(variant.1);
     refresh(fx.get_presets(), presets, |v| fx.set_presets(v));
 }
 
@@ -604,6 +620,9 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
             row[action] = json!(row[action] != true);
         }
         "enhance" => {
+            if row["eq"] != true {
+                return;
+            }
             let (Ok(i), Ok(n)) = (idx.parse::<usize>(), value.parse::<u8>()) else {
                 return;
             };
@@ -613,7 +632,6 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
             let mut r = rack(row);
             if i == 0 {
                 r.intensity = n.max(1);
-                row["eq"] = json!(true);
             } else {
                 r.set_step(i - 1, n);
             }
@@ -855,6 +873,7 @@ mod tests {
     fn app_level_controls_are_independent_of_eq_mics_and_mixer_volume() {
         let mut s = state();
         let mic = s["speakers"][1].clone();
+        apply(&mut s, "game", "eq", "");
         for (action, value) in [
             ("enhance:1", "5"),
             ("smartVolume", ""),
@@ -872,7 +891,7 @@ mod tests {
         assert_eq!(r["smartStrength"], 65);
         assert_eq!(r["smartVolume"], true);
         assert_eq!(rack(r).steps()[0], 5);
-        assert!(r["eq"].is_null() && r["volume"].is_null());
+        assert!(r["eq"] == true && r["volume"].is_null());
         apply(&mut s, "game", "smartVolume", "");
         assert_eq!(s["speakers"][0]["smartStrength"], 65);
         assert_eq!(s["speakers"][0]["smartVolume"], false);

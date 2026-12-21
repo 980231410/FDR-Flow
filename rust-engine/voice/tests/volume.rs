@@ -9,6 +9,7 @@ use rodio::{
 fn fx(db: u8, smart: u8) -> Fx {
     Fx {
         on: true,
+        eq: true,
         effects: [0, 0, 0, db, 0],
         smart_strength: smart,
         ..Default::default()
@@ -272,4 +273,26 @@ fn side_width_bass_and_harmonics_match_the_control_contract() {
         (a * a + b * b).sqrt() / FRAMES as f64
     };
     assert!(harmonic(&b) > harmonic(&tone) + 0.0001);
+}
+#[test]
+fn direct_volume_path_must_respect_eq_even_with_stale_enabled_parameters() {
+    for index in 0..5 {
+        let mut v = chain();
+        v.plate = Some(Default::default());
+        let mut enabled = fx(0, 0);
+        enabled.effects[index] = 127;
+        let dry = signal(0.10);
+        for _ in 0..12 {
+            let _ = pass(&mut v, &enabled, dry);
+        }
+        let disabled = Fx {
+            eq: false,
+            ..enabled
+        };
+        let mut x = dry;
+        let mut times = EffectTimes::default();
+        v.process(&mut x, &disabled, &mut times);
+        assert_eq!(x, dry, "unexpected effect {index} with EQ off");
+        assert_eq!(times.enhancement, 0.);
+    }
 }

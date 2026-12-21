@@ -89,8 +89,15 @@ impl PlaybackVolume {
             self.reset();
             return;
         }
+        // EQ is the master switch for the five enhancements, not Smart Volume.
+        // Drop the previous envelopes immediately instead of rendering a last
+        // enhanced block on the dry route. The graph retires the plate separately.
+        if !fx.eq && self.enhance.active() {
+            self.enhance = Enhance::default();
+        }
         let smart = fx.smart_strength > 0 && self.smart.is_some();
-        if fx.effects == [0; 5] && !self.enhance.active() && !smart && self.last_smart_gain == 1. {
+        let enhance = fx.eq && (fx.effects != [0; 5] || self.enhance.active());
+        if !enhance && !smart && self.last_smart_gain == 1. {
             return;
         }
         // Do not let long digital silence wind up an automatic gain controller.
@@ -129,7 +136,7 @@ impl PlaybackVolume {
             }
             self.last_smart_gain = 1.;
         }
-        if fx.effects != [0; 5] || self.enhance.active() {
+        if enhance {
             let start = Instant::now();
             self.enhance
                 .render(block, fx.effects, self.plate.as_mut(), silent);

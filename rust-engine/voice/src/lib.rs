@@ -114,7 +114,7 @@ impl From<&Speaker> for Fx {
             } else {
                 10
             },
-            effects: if s.fx && !s.mic() {
+            effects: if s.fx && s.eq && !s.mic() {
                 s.rack.effective()
             } else {
                 [0; 5]
@@ -161,7 +161,7 @@ impl Fx {
         self.on
             && (self.eq
                 || self.mic && (self.gate || self.echo || self.ai)
-                || !self.mic && (self.effects != [0; 5] || self.smart_strength != 0))
+                || !self.mic && self.smart_strength != 0)
     }
 }
 pub fn ms(s: Instant) -> f64 {
