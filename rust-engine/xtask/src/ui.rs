@@ -508,7 +508,6 @@ impl Ui {
         );
         self.shot("crossing")?;
         let old = self.state.profile.speakers[6].bands.clone();
-        let custom_center = old[17].freq;
         self.edit(1085, 179)?;
         let flat = &self.state.profile.speakers[6].bands;
         ensure!(
@@ -534,16 +533,47 @@ impl Ui {
             "reset EQ to defaults"
         );
         self.shot("reset")?;
-        self.edit(1005, 179)?;
+        self.tap(1005, 179)?;
+        self.shot("catalog-mic")?;
+        self.tap(55, 98)?;
         ensure!(
-            self.state.profile.speakers[6].bands.len() == 30
-                && self.state.profile.speakers[6].bands[16].freq == custom_center
-                && self.state.profile.speakers[6].auto_gain,
-            "undo reset"
+            self.rx.is_empty(),
+            "opening and dismissing the library modified EQ"
         );
         self.tap(1044, 179)?;
         self.shot("files")?;
         self.tap(592, 161)?;
+        Ok(())
+    }
+    fn library(&mut self) -> Result<()> {
+        self.tap(33, 92)?;
+        self.edit(1027, 500)?;
+        self.tap(1005, 179)?;
+        self.shot("library")?;
+        self.tap(773, 207)?;
+        self.shot("media")?;
+        self.tap(694, 207)?;
+        self.tap(278, 264)?;
+        pause(2200);
+        self.point(WM_MOUSEMOVE, 530, 220, 0)?;
+        self.shot("library-preview")?;
+        ensure!(self.rx.is_empty(), "preview altered the active audio");
+        self.edit(924, 621)?;
+        let p = &self.state.profile.speakers[0];
+        ensure!(
+            p.eq && p.auto_gain
+                && p.bands != flow_contracts::flat()
+                && !p.smart_volume
+                && !p.volume_boost,
+            "library apply did not isolate EQ"
+        );
+        self.shot("applied")?;
+        self.tap(1044, 179)?;
+        self.shot("import-menu")?;
+        self.tap(978, 280)?;
+        self.shot("gg-link")?;
+        self.tap(106, 164)?;
+        ensure!(self.rx.is_empty(), "cancelled link import changed audio");
         Ok(())
     }
     fn volume(&mut self) -> Result<()> {
@@ -590,6 +620,19 @@ impl Ui {
         );
         self.tap(520, 104)?;
         self.shot("volume-mic")?;
+        self.edit(684, 588)?;
+        self.edit(1069, 688)?;
+        for t in [-47, -24] {
+            self.write(&json!({"levels":{"thresholds":[-36,-36,-36,-36,-36,-36,t,-36]}}))?;
+            self.shot(&format!("gate{t}"))?;
+        }
+        let mic = &self.state.profile.speakers[6];
+        ensure!(
+            mic.gate && mic.auto && mic.threshold == -36,
+            "auto overwrote manual threshold"
+        );
+        self.edit(1069, 688)?;
+        self.shot("gate-manual")?;
         ensure!(
             !self.state.profile.speakers[6].volume_boost
                 && !self.state.profile.speakers[6].smart_volume,
@@ -849,7 +892,10 @@ pub fn check(
     for _ in 0..runs {
         let mut ui = Ui::new(
             package,
-            matches!(mode, "voice" | "equalizer" | "eq-drag" | "volume"),
+            matches!(
+                mode,
+                "voice" | "equalizer" | "eq-drag" | "volume" | "library"
+            ),
             mode == "display",
             shots.clone(),
         )?;
@@ -860,6 +906,7 @@ pub fn check(
             "display" => ui.display()?,
             "voice" => ui.voice()?,
             "volume" => ui.volume()?,
+            "library" => ui.library()?,
             "measure" => ui.measure(hold_ms)?,
             _ => bail!("unknown scenario"),
         }

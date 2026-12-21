@@ -99,7 +99,7 @@ impl Session {
         effects::replot(ui, &self.state, &self.selected, &self.eq_plot);
     }
 }
-fn notice(ui: &AppWindow, msg: &str) {
+pub(super) fn notice(ui: &AppWindow, msg: &str) {
     let fx = ui.global::<EffectsData>();
     let seq = fx.get_notice_sequence().wrapping_add(1);
     fx.set_notice_sequence(seq);
@@ -135,6 +135,7 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
     data.stop_audition(ui);
     data.save();
     let operation = mode.to_string();
+    let auto_gain = fx.get_auto_gain();
     let weak = ui.as_weak();
     fx.set_file_busy(true);
     let task = thread::Builder::new()
@@ -145,11 +146,13 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
                     return Ok(None);
                 };
                 if operation == "import" {
-                    let preset = EqFile::read(&path)?;
+                    let (preset, sonar) = EqFile::read_for_channel(&path, auto_gain)?;
                     let is_fac = path
                         .extension()
                         .is_some_and(|s| s.eq_ignore_ascii_case("fac"));
-                    let msg = if is_fac {
+                    let msg = if sonar {
+                        format!("已导入 Sonar 的 {} 个 EQ 频段", preset.bands.len())
+                    } else if is_fac {
                         format!(
                             "已导入 FxSound 的 {} 个频段，Q 值使用 1.0",
                             preset.bands.len()

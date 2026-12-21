@@ -1125,6 +1125,7 @@ name = "fdr-flow-ui"
 version = "1.2.2"
 dependencies = [
  "anyhow",
+ "base64",
  "flow-contracts",
  "raw-window-handle",
  "serde",

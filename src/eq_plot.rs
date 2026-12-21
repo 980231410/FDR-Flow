@@ -132,6 +132,24 @@ impl Renderer {
     }
 }
 
+pub fn preview(bands: &[Band], auto_gain: bool) -> Image {
+    let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(760, 314);
+    let trim = if auto_gain {
+        Response::new(bands).compensation(bands)
+    } else {
+        0.
+    };
+    Plot {
+        bands,
+        active: true,
+        trim,
+        range: None,
+        scale: 2.,
+    }
+    .paint(760, 314, pixels.make_mut_bytes());
+    Image::from_rgb8(pixels)
+}
+
 type Rgb = [u8; 3];
 const BG: Rgb = [27, 32, 42];
 fn blend(a: Rgb, b: Rgb, w: f32) -> Rgb {

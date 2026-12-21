@@ -1,3 +1,4 @@
+import { PresetLibrary } from "eq-library.slint";
 import { DragArea } from "mixer.slint";
 import { Selector, SettingsItem } from "settings.slint";
 // The engine owns filter state. This page holds only transient pointer and editing state.
@@ -20,7 +21,7 @@ export global EffectsData {
     in-out property <int> solo: -1;
     in-out property <FxBand> audition-band;
     in-out property <bool> file-busy;
-    in-out property <bool> can-undo;
+    in-out property <int> live-threshold: -36;
     in-out property <string> notice;
     in-out property <int> notice-sequence;
     in-out property <bool> mic;
@@ -184,58 +185,33 @@ component Hint inherits Flyout {
     hint-text := Text { text: root.message; font-size: 12px; color: #eef2fd; horizontal-alignment: center; vertical-alignment: center; }
 }
 
-component VolumeCard inherits Card {
-    in property <bool> smart;
-    property <bool> checked: root.smart ? EffectsData.smart-on : EffectsData.boost-on;
+// Both pages use the same layout, including horizontal track endpoints and all three baselines.
+component LowerEffect inherits Card {
+    in property <bool> right-card;
+    property <bool> ai: EffectsData.mic && !root.right-card;
+    property <bool> gate: EffectsData.mic && root.right-card;
+    property <bool> smart: !EffectsData.mic && root.right-card;
     property <length> inset: self.width < 420px ? 17px : 23px;
-    property <int> amount: root.smart ? EffectsData.smart-strength : EffectsData.boost-db;
-    property <string> title: root.smart ? "智能音量" : "音量增强";
+    property <length> top: root.height * 0.21;
+    property <length> center-line: root.height * 0.53;
+    property <length> bottom-line: root.height * 0.80;
+    property <string> title: root.ai ? "AI 降噪" : root.gate ? "噪声门" : root.smart ? "智能音量" : "音量增强";
+    property <bool> checked: root.ai ? EffectsData.ai-on : root.gate ? EffectsData.gate-on : root.smart ? EffectsData.smart-on : EffectsData.boost-on;
+    property <int> amount: root.ai ? EffectsData.strength : root.gate ? EffectsData.threshold : root.smart ? EffectsData.smart-strength : EffectsData.boost-db;
     Toggle {
-        x: root.inset; y: root.height * 0.21 - self.height/2;
-        label: root.title; field: root.smart ? "smartVolume" : "volumeBoost";
-        checked: root.checked;
+        x:root.inset; y:root.top - self.height/2;
+        label:root.title; checked:root.checked;
+        field:root.ai ? "ai" : root.gate ? "gate" : root.smart ? "smartVolume" : "volumeBoost";
     }
-    Label {
-        x: parent.width - root.inset - self.width; y: root.height * 0.21 - self.height/2;
-        width: 83px; height: 26px; font-size: 14px; font-weight: 600;
-        horizontal-alignment: right;
-        color: root.checked && EffectsData.fx-on ? #9acbff : #a9b1bf;
-        text: root.smart ? "\{root.amount}%" : (root.amount > 0 ? "+" : "") + root.amount + " dB";
+    if !root.ai: Label {
+        x:parent.width - root.inset - self.width; y:root.top - self.height/2;
+        width:98px; height:26px; font-size:14px; font-weight:600; horizontal-alignment:right;
+        color:root.checked && EffectsData.fx-on ? #9acbff : #a9b1bf;
+        text:root.gate ? "\{EffectsData.live-threshold} dB" : root.smart ? "\{root.amount}%" : (root.amount > 0 ? "+" : "") + root.amount + " dB";
     }
-    Rectangle {
-        x: root.inset; width: parent.width - self.x * 2;
-        y: root.height * 0.53 - self.height/2; height: 28px;
-        Label { x: 0; width: 38px; text: root.smart ? "0%" : "0 dB"; }
-        Label {
-            x: parent.width - self.width; width: 52px;
-            text: root.smart ? "100%" : "+12 dB"; horizontal-alignment: right;
-        }
-        EffectSlider {
-            x: 43px; width: parent.width - self.x - (root.smart ? 51px : 62px);
-            field: root.smart ? "smartStrength" : "boostDb";
-            caption: root.title; minimum: 0; maximum: root.smart ? 100 : 12;
-            unit: root.smart ? "%" : " dB"; value: root.amount;
-        }
-    }
-    Label {
-        x: root.inset; width: parent.width - self.x * 2;
-        y: root.height * 0.80 - self.height/2; height: 21px; font-size: 12px; color: #aeb8c8;
-        text: root.smart ? "抬高轻声，压低突发响声，减小音量起伏。" : "提高整个通道的音量，并限制过高的峰值。";
-    }
-}
-
-component Effect inherits Card {
-    in property <bool> gate: false;
-    property <length> inset: self.width < 420px ? 17px : 23px;
-    Toggle {
-        x: root.inset; y: root.height * 0.18 - self.height/2;
-        label: root.gate ? "噪声门" : "AI 降噪";
-        field: root.gate ? "gate" : "ai";
-        checked: root.gate ? EffectsData.gate-on : EffectsData.ai-on;
-    }
-    if !root.gate: Rectangle {
+    if root.ai: Rectangle {
         width: min(140px,root.width - 2*root.inset - 124px);
-        height: 32px; x:root.width - root.inset - self.width; y:root.height * 0.18 - 16px;
+        height: 32px; x:root.width - root.inset - self.width; y:root.top - 16px;
         background:#181c24; border-radius:7px;
         for name[i] in ["性能","质量"] : Rectangle {
             property <string> mode: i == 0 ? "performance" : "quality";
@@ -252,38 +228,33 @@ component Effect inherits Card {
         }
     }
     Rectangle {
-        x: root.inset; width: root.width - root.inset * 2;
-        y: (root.height - self.height) / 2; height: 28px;
-        Label { x: 0; width: 35px; text: root.gate ? "阈值" : "0%"; }
-        Label {
-            x: parent.width - self.width; width: root.gate ? 58px : 43px;
-            text: root.gate ? "\{EffectsData.threshold} dB" : "100%";
-            horizontal-alignment: right;
-        }
+        x:root.inset; width:root.width - self.x*2; height:28px; y:root.center-line - self.height/2;
+        Label { x:0; width:50px; text:root.gate ? "−60 dB" : root.ai || root.smart ? "0%" : "0 dB"; }
+        Label { x:parent.width - self.width; width:50px; horizontal-alignment:right;
+            text:root.gate ? "−10 dB" : root.ai || root.smart ? "100%" : "+12 dB"; }
         EffectSlider {
-            x: 39px; width: parent.width - self.x - (root.gate ? 62px : 51px);
-            field: root.gate ? "threshold" : "strength";
-            caption: root.gate ? "噪声门阈值" : "降噪强度";
-            minimum: root.gate ? -60 : 0; maximum: root.gate ? -10 : 100;
-            value: root.gate ? EffectsData.threshold : EffectsData.strength;
-            locked: root.gate && EffectsData.auto-on;
-            unit: root.gate ? " dB" : "%";
+            x:55px; width:parent.width - 110px; caption:root.title;
+            field:root.ai ? "strength" : root.gate ? "threshold" : root.smart ? "smartStrength" : "boostDb";
+            minimum:root.gate ? -60 : 0; maximum:root.gate ? -10 : root.ai || root.smart ? 100 : 12;
+            value:root.amount; locked:root.gate && EffectsData.auto-on; unit:root.ai || root.smart ? "%" : " dB";
         }
     }
-    if !root.gate && EffectsData.mic : Rectangle {
-        x: root.inset; width: root.width - root.inset * 2;
-        y: root.height * 0.81 - self.height/2; height: 26px;
-        Rectangle { x: 0; y: round((9px - root.height * 0.155) / 1px) * 1px; width: parent.width; height: 1px; background: #ffffff10; }
-        Toggle { x: 0; label: "回声消除"; small: true; field: "echo"; checked: EffectsData.echo-on; }
+    if root.ai: Rectangle {
+        x:root.inset; width:root.width - self.x*2; height:26px; y:root.bottom-line - self.height/2;
+        Toggle { x:0; label:"回声消除"; small:true; field:"echo"; checked:EffectsData.echo-on; }
         Selector {
-            x: 117px; width: parent.width - self.x; height: 30px; y: -2px;
-            current: EffectsData.echo-current; options: EffectsData.echo-outputs;
-            command: "echoDevice";
+            x:117px; width:parent.width - self.x; height:30px; y:-2px;
+            current:EffectsData.echo-current; options:EffectsData.echo-outputs; command:"echoDevice";
         }
+    }
+    if !root.ai: Label {
+        x:root.inset; width:parent.width - self.x*2 - (root.gate ? 96px : 0px);
+        y:root.bottom-line - self.height/2; height:22px; font-size:12px; color:#aeb8c8;
+        text:root.gate ? "声音低于阈值时，减弱背景噪声。" : root.smart ? "抬高轻声，压低突发响声，减小音量起伏。" : "提高整个通道的音量，并限制过高的峰值。";
     }
     if root.gate : Rectangle {
-        x: root.inset; width: 94px; height: 26px;
-        y: root.height * 0.81 - self.height/2;
+        x: root.width - root.inset - self.width; width: 83px; height: 26px;
+        y: root.bottom-line - self.height/2;
         accessible-role: checkbox;
         accessible-label: "自动阈值";
         accessible-checked: EffectsData.auto-on;
@@ -297,11 +268,10 @@ component Effect inherits Card {
                 width: 15px; height: 15px;
             }
         }
-        Label { x: 27px; width: parent.width - self.x; text: "自动阈值"; }
+        Label { x: 25px; width: parent.width - self.x; text: "自动阈值"; horizontal-alignment:right; font-size:13px; }
         auto-hit := TouchArea { x:0; y:4px; width:18px; height:18px; mouse-cursor: pointer; clicked => { EffectsData.change("auto",""); } }
     }
 }
-
 
 component BandEditor inherits Rectangle {
     in property <bool> locked;
@@ -795,13 +765,15 @@ export component EffectsPage inherits Rectangle {
                     create => { root.open(i,false); }
                     manage => { root.menu = i; }
                 }
-                if EffectsData.can-undo: Rectangle {
+                Rectangle {
                     x: parent.width - 156px; width:32px; height:32px; border-radius:5px;
-                    background:undo.has-hover ? #ffffff0e:transparent;
-                    Path { width:19px; height:19px; viewbox-width:24;viewbox-height:24;
-                        stroke:#bec8d8;stroke-width:1.65px;commands:"M10 4L4 10L10 16 M5 10H14C18 10 21 13 21 19"; }
-                    undo:=TouchArea {mouse-cursor:pointer; clicked=>{EffectsData.change("undo","");}}
-                    if undo.has-hover:Hint {y:-36px;message:"撤销上次节点或布局变更";}
+                    background:library.has-hover ? #ffffff0e:transparent;
+                    accessible-role:AccessibleRole.button; accessible-label:"EQ 预设库";
+                    accessible-action-default=>{PresetLibrary.action("open","");}
+                    Path { width:20px; height:20px; viewbox-width:24;viewbox-height:24;
+                        stroke:#c6d1e1;stroke-width:1.55px;commands:"M3 4H7V20H3Z M10 4H14V20H10Z M16 5L19.5 4L23 19L19.5 20Z"; }
+                    library:=TouchArea {mouse-cursor:pointer; clicked=>{PresetLibrary.action("open","");}}
+                    if library.has-hover:Hint {y:-36px;message:"EQ 预设库";}
                 }
                 Rectangle {
                     x: parent.width - 116px; width:32px; height:32px; border-radius:5px;
@@ -838,8 +810,8 @@ export component EffectsPage inherits Rectangle {
                     x: parent.width - 32px; width: 32px; border-radius: 5px;
                     background: star.has-hover ? #ffffff0e : transparent;
                     Path {
-                        width: 23px; height: 23px; viewbox-width: 24; viewbox-height: 24;
-                        stroke-width: 1.25px;
+                        width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24;
+                        stroke-width: 1.45px;
                         stroke: EffectsData.saved-idx >= 0 ? #f4c769 : #c1cad9;
                         fill: EffectsData.saved-idx >= 0 ? #f4c769 : transparent;
                         commands: "M12 2L15.2 8.6L22.4 9.6L17.2 14.7L18.4 22L12 18.5L5.6 22L6.8 14.7L1.6 9.6L8.8 8.6Z";
@@ -871,15 +843,10 @@ export component EffectsPage inherits Rectangle {
                 counts=>{root.counts=true;}
             }
         }
-        if !EffectsData.mic : Rectangle {
+        Rectangle {
             y: parent.height - self.height - root.pad; height: root.lower-height;
-            VolumeCard { x: 0; width: (parent.width - root.pad)/2; }
-            VolumeCard { x: parent.width - self.width; width: (parent.width - root.pad)/2; smart: true; }
-        }
-        if EffectsData.mic : Rectangle {
-            y: parent.height - self.height - root.pad; height: root.lower-height;
-            Effect { x: 0; width: (parent.width - root.pad)/2; }
-            Effect { x: parent.width - self.width; width: (parent.width - root.pad)/2; gate: true; }
+            LowerEffect { x:0; width:(parent.width - root.pad)/2; }
+            LowerEffect { x:parent.width - self.width; width:(parent.width - root.pad)/2; right-card:true; }
         }
     }
     if EffectsData.notice!="": Flyout {
@@ -910,15 +877,19 @@ export component EffectsPage inherits Rectangle {
         Flyout {
             x:root.width - 32px - root.panel-inset - 84px - self.width;
             y:root.eq-top + (root.compact ? 49px : 57px);
-            width:285px; height:165px;
+            width:298px; height:215px;
             EqMenuEntry {x:5px; y:5px; width:parent.width - 10px;
-                title:"导入预设";small:"FDR Flow (.json)  或  FxSound (.fac)";
+                title:"导入预设文件";small:"FDR Flow / Sonar JSON 或 FxSound FAC";
                 icon:"M12 2 V16 M6 10 L12 16 L18 10 M3 15 V21 H21 V15"; action=>{root.file-op("import");}}
-            Rectangle {x:13px;y:58px;height:1px;width:parent.width - 26px;background:#ffffff1b;}
-            EqMenuEntry {x:5px; y:61px;width:parent.width - 10px;
+            EqMenuEntry {x:5px; y:55px; width:parent.width - 10px;
+                title:"导入赛睿 GG 链接";small:"粘贴 Sonar 分享链接并预览";
+                icon:"M9 15L15 9 M8 10L5 13A4.25 4.25 0 0 0 11 19L14 16 M10 8L13 5A4.25 4.25 0 0 1 19 11L16 14";
+                action=>{root.files=false;PresetLibrary.action("link","");}}
+            Rectangle {x:13px;y:108px;height:1px;width:parent.width - 26px;background:#ffffff1b;}
+            EqMenuEntry {x:5px; y:111px;width:parent.width - 10px;
                 title:"导出 FDR Flow 预设";small:"保留滤波器、Q 值、启停和补偿";
                 icon:"M12 16V2 M6 8L12 2L18 8 M3 15V21H21V15"; action=>{root.file-op("export");}}
-            EqMenuEntry {x:5px; y:111px;width:parent.width - 10px;
+            EqMenuEntry {x:5px; y:161px;width:parent.width - 10px;
                 title:"导出 FxSound 预设";small:"仅频率和增益，特殊滤波器近似转换";
                 icon:"M4 3H15L20 8V21H4Z M14 3V9H20 M7 16Q10 9 12 14T17 13"; action=>{root.file-op("fac");}}
         }

@@ -298,6 +298,8 @@ begin
   FileName := ExpandConstant('{localappdata}\FDRFlow\mixer.json');
   if FileExists(FileName) and not DeleteFile(FileName) then
     WarnCleanup('未能删除个人配置，请检查文件是否被占用。');
+  if FileExists(ExpandConstant('{localappdata}\FDRFlow\eq-library.json')) and
+     not DeleteFile(ExpandConstant('{localappdata}\FDRFlow\eq-library.json')) then WarnCleanup('未能删除均衡器预设缓存。');
   if FileExists(FileName + '.tmp') and not DeleteFile(FileName + '.tmp') then
     WarnCleanup('未能删除临时配置。');
   if FileExists(FileName + '.bak') and not DeleteFile(FileName + '.bak') then WarnCleanup('未能删除配置备份。');

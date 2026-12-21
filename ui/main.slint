@@ -1,6 +1,8 @@
 import { AboutSlint } from "std-widgets.slint";
 import { MixerPage, MixerData } from "mixer.slint";
 import { EffectsPage } from "effects.slint";
+import { PresetDialog, PresetLibrary } from "eq-library.slint";
+export { PresetLibrary, LibraryEntry } from "eq-library.slint";
 import { SettingsPage, SettingsData, ChoicesOverlay } from "settings.slint";
 export { MixerData, InputBus, MixBus, Route, Choice, AppChip } from "mixer.slint";
 export { EffectsData, FxBand, FxTab } from "effects.slint";
@@ -162,6 +164,7 @@ export component AppWindow inherits Window {
         border-radius:5px; background:#14171e; border-width:1px; border-color:#474e5a;
         tip-label := Text {text:MixerData.tip; color:#f1f3f8; font-size:12px; horizontal-alignment:center; vertical-alignment:center;}
     }
+    if root.page == "effects" && PresetLibrary.opened: PresetDialog {}
     if root.about : Rectangle {
         background:#0709118a;
         TouchArea {clicked=>{root.about = false;}}

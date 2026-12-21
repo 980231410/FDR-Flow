@@ -214,6 +214,27 @@ fn refresh<T: 'static + Clone + PartialEq>(
     }
 }
 
+// The manual slider stays still in automatic mode. Only the header follows the engine.
+pub fn sync_live_threshold(ui: &AppWindow, levels: &Value) {
+    let fx = ui.global::<EffectsData>();
+    let index = fx.get_active_index();
+    if index < 0 || !fx.get_mic() {
+        return;
+    }
+    let value = if fx.get_fx_on() && fx.get_gate_on() && fx.get_auto_on() {
+        levels["thresholds"][index as usize]
+            .as_i64()
+            .filter(|v| (-60..=-10).contains(v))
+            .map(|v| v as i32)
+            .unwrap_or(fx.get_threshold())
+    } else {
+        fx.get_threshold()
+    };
+    if fx.get_live_threshold() != value {
+        fx.set_live_threshold(value);
+    }
+}
+
 pub fn sync(
     ui: &AppWindow,
     state: &Value,

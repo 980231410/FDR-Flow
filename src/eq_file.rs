@@ -167,7 +167,11 @@ impl EqFile {
         eq.validate()?;
         Ok(eq)
     }
+    #[cfg(test)]
     pub fn read(path: &Path) -> Result<Self> {
+        Ok(Self::read_for_channel(path, false)?.0)
+    }
+    pub fn read_for_channel(path: &Path, auto_gain: bool) -> Result<(Self, bool)> {
         const LIMIT: u64 = 128 * 1024;
         let mut bytes = Vec::new();
         fs::File::open(path)?
@@ -198,11 +202,18 @@ impl EqFile {
             } else {
                 String::from_utf8_lossy(bytes).into_owned()
             };
-            return Self::parse_fac(&text);
+            return Ok((Self::parse_fac(&text)?, false));
         }
-        let eq: Self = serde_json::from_slice(bytes).context("无法读取 FDR Flow EQ 预设")?;
+        let root: serde_json::Value =
+            serde_json::from_slice(bytes).context("无法读取均衡器 JSON")?;
+        if root.get("bands").is_none() {
+            let mut eq = crate::eq_sonar::parse(&root)?;
+            eq.auto_gain = auto_gain;
+            return Ok((eq, true));
+        }
+        let eq: Self = serde_json::from_value(root).context("无法读取 FDR Flow EQ 预设")?;
         eq.validate()?;
-        Ok(eq)
+        Ok((eq, false))
     }
     pub fn save(&self, path: &Path, fac: bool) -> Result<()> {
         let suffix = if fac { "fac" } else { "json" };
@@ -250,7 +261,7 @@ pub fn choose(owner: usize, mode: &str) -> Result<Option<PathBuf>> {
     let (title, pattern, extension) = match mode {
         "import" => (
             "导入均衡器预设",
-            "均衡器预设 (*.json, *.fac)\0*.json;*.fac\0FDR Flow (*.json)\0*.json\0FxSound (*.fac)\0*.fac\0",
+            "均衡器预设 (*.json, *.fac)\0*.json;*.fac\0FDR Flow / SteelSeries Sonar (*.json)\0*.json\0FxSound (*.fac)\0*.fac\0",
             "",
         ),
         "export" => (

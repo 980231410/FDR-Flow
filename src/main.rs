@@ -4,6 +4,8 @@ mod effects;
 mod eq_plot;
 mod eq_file;
 mod eq_session;
+mod eq_library;
+mod eq_sonar;
 mod latency;
 mod mixer;
 mod settings;
@@ -67,8 +69,7 @@ impl Session {
         match ui.get_page().as_str() {
             "effects" => {
                 effects::sync(ui, &self.state, &self.scan, &self.selected, &self.eq_plot);
-                let fx=ui.global::<EffectsData>();
-                fx.set_can_undo(self.eq_undo.as_ref().is_some_and(|(id,_)|fx.get_active_id()==*id));
+                effects::sync_live_threshold(ui, &self.levels);
             }
             "settings" => {
                 settings::sync(ui, &self.state, &self.scan, &self.section);
@@ -84,6 +85,7 @@ impl Session {
             return;
         }
         self.stop_audition(ui);
+        if ui.global::<PresetLibrary>().get_opened() { eq_library::close(ui); }
         ui.global::<MixerData>().set_opened(false);
         if page == "settings" {
             self.previous = if ui.get_page() == "settings"
@@ -329,6 +331,7 @@ impl Session {
         }
         if msg["levels"].is_object() {
             self.levels = msg["levels"].take();
+            if ui.get_page() == "effects" { effects::sync_live_threshold(ui,&self.levels); }
             latency::sync(ui, &self.state, &self.levels);
         }
         if refresh {
@@ -574,6 +577,7 @@ fn bind(ui: &AppWindow, session: &Shared) {
             }
         });
     eq_session::bind(ui,session);
+    eq_library::bind(ui);
     let weak = ui.as_weak();
     let shared = session.clone();
     ui.global::<SettingsData>().on_change(move |key, value| {
