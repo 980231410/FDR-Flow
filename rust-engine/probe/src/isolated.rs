@@ -41,6 +41,10 @@ pub fn activate(pid: u32) -> Result<(IAudioClient, Process)> {
             && owner.alive(),
         "Only a live FDR Flow candidate in this session can be measured"
     );
+    activate_verified(pid, owner)
+}
+// The caller must validate process ownership before it requests capture.
+pub(crate) fn activate_verified(pid: u32, owner: Process) -> Result<(IAudioClient, Process)> {
     let mut request = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {

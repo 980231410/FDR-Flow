@@ -54,7 +54,7 @@ fn bad() -> io::Error {
     InvalidData.into()
 }
 pub fn serve(p: &Port, l: TcpListener, cb: Callback) -> io::Result<()> {
-    let input = p.number >= 9;
+    let input = (9..=13).contains(&p.number);
     let mut ctrl = Control {
         desc: p.desc.clone(),
         config: 0,

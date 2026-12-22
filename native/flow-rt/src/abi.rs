@@ -60,7 +60,7 @@ pub unsafe extern "C" fn flow_create(init: *const Init, port: *mut u32) -> *mut 
         if port.is_null()
             || i.size != std::mem::size_of::<Init>() as u32
             || i.version != ABI
-            || !(1..=13).contains(&i.number)
+            || !(1..=14).contains(&i.number)
             || i.len < 320
             || i.len > 4096
             || i.info.is_null()

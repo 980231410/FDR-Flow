@@ -22,7 +22,7 @@ pub struct Lease {
 }
 impl Lease {
     fn valid(&self) -> bool {
-        (1..=13).contains(&self.model)
+        (1..=14).contains(&self.model)
             && self.tcp >= 1024
             && self.bus.len() == 22
             && self.bus.starts_with("7-")
@@ -279,9 +279,10 @@ impl Imports {
 fn only_owned_shape() {
     let s="Port 01: online\n product (ffff:fd0d)\n  -> usbip://127.0.0.1:54321/7-0123456789ABCDEF1234\n";
     assert_eq!(parse(s)[&1].model, 13);
+    assert_eq!(parse(&s.replace("fd0d", "fd0e"))[&1].model, 14);
     for bad in [
         s.replace("127.0.0.1", "127.0.0.2"),
-        s.replace("fd0d", "fd0e"),
+        s.replace("fd0d", "fd0f"),
         s.replace("54321", "0"),
         s.replace("234\n", "Z\n"),
     ] {

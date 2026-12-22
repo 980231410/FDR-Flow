@@ -29,7 +29,7 @@ fn descriptor(s: &str) -> Vec<u8> {
 // Immutable identities match 1.1.0, including the FD Mixer hardware serial.
 // Aliases change the endpoint property and never generate a new USB serial.
 fn identity(n: u8, bus: &str, name: &str) -> Vec<u8> {
-    let mic = n >= 9;
+    let mic = (9..=13).contains(&n);
     let mut info = vec![0u8; 320];
     info[..4].copy_from_slice(&0x01110003u32.to_be_bytes());
     let path = format!("/sys/devices/fdmixer/{bus}");
@@ -164,7 +164,7 @@ fn identity(n: u8, bus: &str, name: &str) -> Vec<u8> {
 #[derive(Default)]
 pub struct Launch {
     // Share only the endpoint IDs between COM apartments.
-    cache: Mutex<(u64, [Option<String>; 13])>,
+    cache: Mutex<(u64, [Option<String>; 14])>,
     slots: AtomicUsize,
     pub stop: AtomicBool,
 }
@@ -178,9 +178,11 @@ impl Launch {
     fn find(&self, a: &Audio, i: usize) -> Result<Option<String>> {
         let mut cache = self.cache.lock().unwrap();
         if now() >= cache.0 {
-            let mut entries: [Option<String>; 13] = Default::default();
+            let mut entries: [Option<String>; 14] = Default::default();
             for d in a.scan(true)? {
-                if let Some(index) = d.slot() {
+                if !d.input && d.model == "FD Mixer 14 FDR Flow Input" {
+                    entries[13] = Some(d.id);
+                } else if let Some(index) = d.slot() {
                     entries[index] = Some(d.id);
                 }
             }
@@ -236,6 +238,9 @@ impl Unit {
     ) -> Result<Self> {
         let a = Audio::new(false)?;
         let start = now();
+        if i >= 14 || (i == 13 && name != "FDR Flow Input") {
+            return Err("unsupported endpoint".into());
+        }
         let n = i as u8 + 1;
         let uid = unsafe { windows::Win32::System::Com::CoCreateGuid()? };
         let bus = format!("7-{}", &format!("{:032X}", uid.to_u128())[..20]);
@@ -329,7 +334,7 @@ impl Unit {
         self.port.prepare(enabled)
     }
     pub fn bind(&mut self, map: Option<&Mapping>) -> Result<()> {
-        let map = map.filter(|_| !matches!(self.lease.model, 7 | 8));
+        let map = map.filter(|_| !matches!(self.lease.model, 7 | 8 | 14));
         if self.bound == map.is_some() {
             return Ok(());
         }
@@ -401,11 +406,18 @@ impl Unit {
 }
 #[test]
 fn stable_serial() {
-    for n in 1..=13 {
+    for n in 1..=14 {
         let data = identity(n, "7-11223344556677889900", "麦克风");
         assert_eq!(data[311], n);
         assert_eq!(data[332], n);
         let serial = descriptor(&format!("FDMIXER-{n:02}"));
         assert!(data.windows(serial.len()).any(|w| w == serial));
     }
+}
+
+#[test]
+fn managed_input_is_render_only() {
+    let bytes = identity(14, "7-11223344556677889900", "FDR Flow Input");
+    assert!(bytes.windows(7).any(|p| p == [9, 5, 1, 9, 192, 0, 1]));
+    assert!(!bytes.windows(3).any(|p| p == [9, 5, 129]));
 }

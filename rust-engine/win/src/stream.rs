@@ -499,9 +499,16 @@ pub struct Mirror {
 }
 impl Mirror {
     pub fn open(id: String) -> Result<Self> {
+        Self::open_buffered(id, 30, -20)
+    }
+    /// Output-only bus. Never use the device readback as another matrix input.
+    pub fn open_bus(id: String) -> Result<Self> {
+        Self::open_buffered(id, 10, -10)
+    }
+    fn open_buffered(id: String, buffer_ms: u32, queue_ms: i32) -> Result<Self> {
         let (writer, mut reader) = pcm_pair();
-        let (worker, ()) = Worker::launch("Flow mic mirror", move |s, ready| {
-            let sink = Renderer::open(&id, 30)?;
+        let (worker, ()) = Worker::launch("Flow render mirror", move |s, ready| {
+            let sink = Renderer::open(&id, buffer_ms)?;
             let _priority = s.priority();
             sink.fill(|_| false)?;
             sink.client.start()?;
@@ -514,7 +521,7 @@ impl Mirror {
                 }
                 last = now();
                 sink.fill(|samples| {
-                    let t = reader.pull(samples, -20, last);
+                    let t = reader.pull(samples, queue_ms, last);
                     if t.ready && t.received < samples.len() {
                         s.discontinuous.fetch_add(1, Relaxed);
                     }

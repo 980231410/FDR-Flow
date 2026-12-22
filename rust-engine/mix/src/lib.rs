@@ -11,3 +11,4 @@ pub mod runtime;
 pub use runtime::{Clock, InputPort, Patch, Swap};
 pub mod lane;
 pub use lane::{Microphone, WorkerInfo, WorkerStats};
+pub mod managed;

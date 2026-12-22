@@ -3,6 +3,10 @@ name="flow-probe"
 version.workspace=true
 edition.workspace=true
 publish.workspace=true
+[dev-dependencies]
+flow-mix.workspace = true
+flow-contracts.workspace = true
+flow-rt.workspace = true
 [dependencies]
 flow-win.workspace=true
 windows-core.workspace=true

@@ -224,7 +224,7 @@ impl Binding {
 }
 #[no_mangle]
 pub unsafe extern "C" fn flow_attach(p: &Port, owner: *const Owner, epoch: u64) -> i32 {
-    if !p.direct || (!owner.is_null() && (epoch == 0 || matches!(p.number, 7 | 8))) {
+    if !p.direct || (!owner.is_null() && (epoch == 0 || matches!(p.number, 7 | 8 | 14))) {
         return 4;
     }
     let b = &p.mapping;
