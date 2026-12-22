@@ -2,7 +2,7 @@
 <h1 align="center">FDR Flow</h1>
 <p align="center"><strong>Windows 实时音频路由与混音工具</strong></p>
 <p align="center">
-  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版 · 1.2.2</strong></a>　·　
+  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版 · 1.3.0</strong></a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　<a href="https://github.com/980231410/FDR-Flow/issues">反馈问题</a>　·　
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
@@ -12,7 +12,7 @@
   <a href="docs/images/voice.png"><img src="docs/images/voice.png" width="49%" alt="FDR Flow 音效面板"></a>
 </p>
 
-**1.2.2** 新增 410 个中文场景预设、最多 31 段的参数均衡器、五项音效增强和智能音量。[查看更新日志](https://github.com/980231410/FDR-Flow/releases/tag/v1.2.2)
+**1.3.0** 新增双通道路由架构原型，OBS 可直接采集 Chat 与 Media 虚拟扬声器并跟随内部切换。[查看更新日志](https://github.com/980231410/FDR-Flow/releases/tag/v1.3.0)
 
 ## 功能
 
