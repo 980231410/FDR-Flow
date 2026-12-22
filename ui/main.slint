@@ -49,7 +49,7 @@ export component AppWindow inherits Window {
     changed engine-error => {root.dismissed="";}
     in-out property <bool> fast-start;
     private property <bool> setup-tip;
-    private property <bool> connecting: ready && !preview && !port-failed && port-count < 13;
+    private property <bool> connecting: ready && !preview && !port-failed && port-count < 14;
     Timer {interval:1500ms;running:root.connecting && !root.setup-tip;triggered=>{root.setup-tip=true;}}
     in-out property <[DelayInfo]> delays;
     callback nav(string);
@@ -87,7 +87,7 @@ export component AppWindow inherits Window {
             background:root.preview || root.connecting || !root.ready ? #8ec6ff : root.engine-error == "" && !root.port-failed ? #5bdbc5 : #f4b376;}
         Small {x:19px; width:65px; font-size:13px; text:root.preview ? "界面预览" : root.connecting ? "连接设备" : "音频引擎";}
         Rectangle {x:83px; y:14px; height:13px; width:1px; background:#383d46;}
-        Small {x:97px; width:111px; text:root.port-failed ? root.port-count + " / 13 · 异常" : root.connecting ? root.port-count + " / 13" : "48 kHz    立体声";}
+        Small {x:97px; width:111px; text:root.port-failed ? root.port-count + " / 14 · 异常" : root.connecting ? root.port-count + " / 14" : "48 kHz    立体声";}
         if root.connecting : TouchArea { x:0; width:205px; mouse-cursor:pointer; clicked=>{MixerData.action("section","system","");} }
         Image {x:217px; y:12px; width:16px; height:16px; source:@image-url("../assets/icons/Timer.svg"); colorize:#a5adbb; }
         Small {x:239px; text:"延迟"; width:32px;}
@@ -145,7 +145,7 @@ export component AppWindow inherits Window {
     if root.connecting && root.setup-tip && root.page == "mix" : Rectangle {
         x:body.x + 28px; y:body.height - 74px; width:458px; height:66px; background:#293849; border-color:#415976; border-width:1px; border-radius:8px;
         Text {x:15px; width:parent.width - 30px; font-size:13px; color:#e0edff; vertical-alignment:center;
-            text:"首次启用需等待 Windows 识别 13 个设备，可能需要几分钟。\n" + (root.fast-start ? "快速启动已开启，退出后将保留设备连接。" : "在设置中开启快速启动，可缩短下次打开时的等待。");}
+            text:"首次启用需等待 Windows 识别 14 个设备，可能需要几分钟。\n" + (root.fast-start ? "快速启动已开启，退出后将保留设备连接。" : "在设置中开启快速启动，可缩短下次打开时的等待。");}
     }
     if root.warning != "" || (root.engine-error != "" && root.dismissed != root.engine-error) : Rectangle {
         x:body.x + 32px; y:body.height - self.height - 12px; width:body.width - 64px; height:max(42px,notice.preferred-height + 22px);

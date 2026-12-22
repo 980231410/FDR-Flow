@@ -178,6 +178,8 @@ impl Session {
     fn incoming(&mut self, ui: &AppWindow, mut msg: Value, shared: &Shared) {
         if let Some(v) = msg["saved"].as_u64() {self.saved=self.saved.max(v);}
         if msg["flushClose"]==true {
+            #[cfg(windows)]
+            placement::save(ui);
             self.stop_audition(ui);
             self.save();
             request("close");
@@ -354,72 +356,7 @@ fn native_window(ui: &AppWindow) -> Option<windows_sys::Win32::Foundation::HWND>
 }
 
 #[cfg(windows)]
-fn window_position(ui: &AppWindow) -> Option<(i32, i32)> {
-    use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
-    let hwnd = native_window(ui)?;
-    let mut r = RECT::default();
-    unsafe {
-        if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 || GetWindowRect(hwnd, &mut r) == 0 {
-            return None;
-        }
-    }
-    Some((r.left, r.top))
-}
-
-#[cfg(windows)]
-fn place_window(ui: &AppWindow) {
-    use windows_sys::Win32::{
-        Foundation::{POINT, RECT},
-        Graphics::Gdi::*,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    };
-    // Keep restored positions in the running mixer only. New launches center
-    // the complete frame in physical pixels, excluding the Windows taskbar.
-    let saved = std::env::args().find_map(|arg| {
-        let (x, y) = arg.strip_prefix("--restore=")?.split_once(',')?;
-        Some(POINT {
-            x: x.parse().ok()?,
-            y: y.parse().ok()?,
-        })
-    });
-    unsafe {
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as _,
-            ..Default::default()
-        };
-        let restored = saved.filter(|p| !MonitorFromPoint(*p, MONITOR_DEFAULTTONULL).is_null());
-        let mon = restored.map_or_else(
-            || MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
-            |p| MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST),
-        );
-        if GetMonitorInfoW(mon, &mut info) == 0 {
-            return;
-        }
-        let a = info.rcWork;
-        let (mut dpi, mut dpi_y) = (96, 96);
-        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) < 0 {
-            dpi = GetDpiForSystem();
-        }
-        let mut frame = RECT::default();
-        if AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi) == 0 {
-            return;
-        }
-        let scale = |logical: i32| (logical * dpi as i32 + 48) / 96;
-        let cw = scale(1200).min(a.right - a.left - (frame.right - frame.left)).max(1);
-        let ch = scale(780).min(a.bottom - a.top - (frame.bottom - frame.top)).max(1);
-        let w = (cw + frame.right - frame.left).min(a.right - a.left);
-        let h = (ch + frame.bottom - frame.top).min(a.bottom - a.top);
-        let x = restored.map_or(a.left + (a.right - a.left - w) / 2, |p| {
-            p.x.clamp(a.left, a.right - w)
-        });
-        let y = restored.map_or(a.top + (a.bottom - a.top - h) / 2, |p| {
-            p.y.clamp(a.top, a.bottom - h)
-        });
-        // Winit caches both attributes until the native window is created.
-        ui.window().set_position(slint::PhysicalPosition::new(x, y));
-        ui.window().set_size(slint::PhysicalSize::new(cw as u32, ch as u32));
-    }
-}
+mod placement;
 
 #[cfg(windows)]
 fn style_caption(ui: &AppWindow) {
@@ -633,12 +570,7 @@ fn bind(ui: &AppWindow, session: &Shared) {
             if let Some(window)=closing.upgrade(){data.stop_audition(&window);}
             data.save();
             #[cfg(windows)]
-            if let Some((x, y)) = closing.upgrade().as_ref().and_then(window_position) {
-                send(json!({"cmd":"close","x":x,"y":y}));
-            } else {
-                request("close");
-            }
-            #[cfg(not(windows))]
+            if let Some(window)=closing.upgrade(){placement::save(&window);}
             request("close");
             data.finished = true;
         }
@@ -658,6 +590,8 @@ fn run() -> Result<(), slint::PlatformError> {
         }
         return Ok(());
     }
+    #[cfg(windows)]
+    let initial=placement::initial();
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     let session = Rc::new(RefCell::new(Session::default()));
@@ -677,13 +611,13 @@ fn run() -> Result<(), slint::PlatformError> {
         });
     });
     #[cfg(windows)]
-    place_window(&ui);
+    if let Some(plan)=&initial {plan.stage(&ui);}
     refresh_surface(&ui);
     ui.show()?;
     #[cfg(windows)]
     {
-        // Winit creates the HWND on resume. Before the event loop the
-        // provider may have no native window yet.
+        // Reconcile the real client/frame sizes before the first redraw.
+        if let Some(plan)=initial {plan.finish(&ui);}
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(16), move || {
             if let Some(ui) = weak.upgrade() {

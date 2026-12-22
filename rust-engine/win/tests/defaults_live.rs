@@ -17,7 +17,9 @@ fn snapshot(audio: &Audio) -> Roles {
     [false, true].map(|input| [0, 1, 2].map(|r| audio.default(input, r)))
 }
 fn pair(r: &Roles, flow: usize, id: &str) -> bool {
-    r[flow][..2].iter().all(|v| v.as_deref() == Some(id))
+    r[flow][..if flow == 1 { 3 } else { 2 }]
+        .iter()
+        .all(|v| v.as_deref() == Some(id))
 }
 struct Restore<'a> {
     audio: &'a Audio,
@@ -63,7 +65,7 @@ fn defaults_roles_priority_and_release() -> Result<()> {
     let play = before[0][1].clone().context("physical output required")?;
     let input = before[1][1].clone().context("physical input required")?;
     ensure!(
-        pair(&before, 0, &play) && pair(&before, 1, &input),
+        pair(&before, 0, &play) && before[1][0].as_ref() == Some(&input),
         "use identical Console and Multimedia roles for this isolated test"
     );
     let online = a.scan(false)?;
@@ -135,8 +137,8 @@ fn defaults_roles_priority_and_release() -> Result<()> {
         ensure!(
             pair(&current, 1, &personal)
                 && current[0][2] == before[0][2]
-                && current[1][2] == before[1][2],
-            "communications role changed"
+                && current[1][2].as_ref() == Some(&personal),
+            "capture communications role mismatch"
         );
         plan.priority.reverse();
         plan.windows_input = "mix:stream".into();
@@ -168,8 +170,86 @@ fn defaults_roles_priority_and_release() -> Result<()> {
         exit.error
     );
     wait_for(
-        "input restored, output follows monitor and communications unchanged",
+        "all input roles restored, playback communications unchanged",
         || snapshot(&a) == before,
     )?;
+    result
+}
+
+#[test]
+#[ignore = "opt-in capture-only hardware test and restoration"]
+fn capture_default_roles_reselect_and_recover() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("FLOW_HARDWARE_ROOT").context("opt-in required")?);
+    let _lock = Instance::claim()?.context("mixer busy")?;
+    let a = Audio::new(false)?;
+    let before = snapshot(&a);
+    let first = before[1][1].clone().context("no physical microphone")?;
+    let physical: Vec<_> = a
+        .scan(false)?
+        .into_iter()
+        .filter(|d| d.input && !d.virtual_device())
+        .collect();
+    let mut plan = Profile::setup();
+    plan.monitor.clear();
+    plan.fast_start = true;
+    plan.mixes[0].enabled = true;
+    plan.mixes[1].enabled = true;
+    let mut ours: Vec<_> = physical.iter().map(|d| d.id.clone()).collect();
+    for d in a.scan(true)? {
+        if let Some(i) = d.slot() {
+            ensure!(a.enabled(&d.id)? == Some(false), "host must be idle");
+            ours.push(d.id);
+            if i < 8 {
+                plan.speaker_mut(i).alias = d.name;
+            } else {
+                plan.mixes[i - 8].alias = d.name;
+            }
+        }
+    }
+    let _guard = Restore {
+        audio: &a,
+        original: before.clone(),
+        ours,
+    };
+    let (mut hub, _io) = Hub::start(&root, Arc::new(plan.clone()), false)?;
+    let result = (|| -> Result<()> {
+        wait_for("inputs ready", || hub.snapshot().ready())?;
+        let state = hub.snapshot();
+        let one = state.ports[8].id.clone();
+        let two = state.ports[9].id.clone();
+        let choose = |plan: &mut Profile, value: &str, id: &str, label: &str| -> Result<()> {
+            plan.windows_input = value.into();
+            plan.explicit_default = "windowsInput".into();
+            plan.default_revision += 1;
+            hub.update(Arc::new(plan.clone()));
+            wait_for(label, || pair(&snapshot(&a), 1, id))?;
+            thread::sleep(Duration::from_millis(650));
+            let s = snapshot(&a);
+            ensure!(
+                s[0] == before[0] && pair(&s, 1, id),
+                "roles did not stick: {s:?}"
+            );
+            println!("verified console, multimedia, communications: {label}");
+            Ok(())
+        };
+        choose(&mut plan, "mix:personal", &one, "Personal")?;
+        choose(&mut plan, "mix:stream", &two, "Stream")?;
+        choose(&mut plan, &first, &first, "physical")?;
+        if let Some(alt) = physical.iter().find(|d| d.id != first) {
+            choose(&mut plan, &alt.id, &alt.id, "second physical")?;
+        }
+        choose(&mut plan, "mix:personal", &one, "reapply Personal")?;
+        plan.windows_input.clear();
+        hub.update(Arc::new(plan.clone()));
+        wait_for("do not modify", || snapshot(&a) == before)?;
+        choose(&mut plan, "mix:stream", &two, "Stream before exit")?;
+        Ok(())
+    })();
+    let stopped = hub.finish()?;
+    ensure!(
+        stopped.disabled == 14 && stopped.error.is_empty(),
+        "release {stopped:?}"
+    );
+    wait_for("all six roles restored", || snapshot(&a) == before)?;
     result
 }

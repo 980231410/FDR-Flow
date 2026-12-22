@@ -23,7 +23,7 @@ pub struct Ui {
     pub events: Receiver<Vec<u8>>,
 }
 impl Ui {
-    pub fn launch(root: &Path, pos: Option<(i32, i32)>) -> Result<Self> {
+    pub fn launch(root: &Path, remember: bool) -> Result<Self> {
         let mut cmd = Command::new(root.join("UI").join("FlowUI.exe"));
         cmd.current_dir(root)
             .arg("--host")
@@ -32,8 +32,8 @@ impl Ui {
             .stderr(Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
-        if let Some((x, y)) = pos {
-            cmd.arg(format!("--restore={x},{y}"));
+        if remember {
+            cmd.arg("--remember-window");
         }
         let mut child = cmd.spawn().context("无法启动 FDR Flow 界面")?;
         let mut stdin = BufWriter::new(child.stdin.take().unwrap());

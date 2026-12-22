@@ -10,13 +10,6 @@ pub(crate) fn wide(v: impl AsRef<OsStr>) -> Vec<u16> {
 pub(crate) fn text(v: &[u16]) -> String {
     String::from_utf16_lossy(&v[..v.iter().position(|&x| x == 0).unwrap_or(v.len())])
 }
-pub(crate) fn check(success: i32) -> io::Result<()> {
-    if success != 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
 pub(crate) struct Handle(pub HANDLE);
 impl Handle {
     pub fn new(h: HANDLE) -> io::Result<Self> {

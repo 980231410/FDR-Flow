@@ -192,8 +192,8 @@ begin
   try
     Form.Caption := '卸载 FDR Flow · 清理选项';
     Form.Position := poScreenCenter;
-    Devices := OptionBox(Form, 14, '移除 14 个共享虚拟设备及其注册记录（含 FD Mixer）', True);
-    Note(Form, 41, '包括 8 个虚拟扬声器、5 个虚拟麦克风和 1 个应用入口。需要管理员授权，与 FD Mixer 共用端点，旧版也会受影响。');
+    Devices := OptionBox(Form, 14, '移除 14 个虚拟设备及其设备注册（含 FD Mixer）', True);
+    Note(Form, 41, '需要管理员授权。旧版 FD Mixer 共用的设备也会移除。Windows 可能保留已移除设备的受保护历史记录。');
     Profile := OptionBox(Form, 82, '删除个人配置及音效预设', False);
     Note(Form, 109, '删除当前用户的路由、应用规则、音效收藏及偏好设置。此操作无法撤销。');
     Driver := OptionBox(Form, 148, '卸载 USBip 驱动（其他软件可能依赖）', False);
@@ -295,6 +295,8 @@ end;
 procedure ClearSettings;
 var FileName: String;
 begin
+  FileName := ExpandConstant('{localappdata}\FDRFlow\window.json');
+  if FileExists(FileName) and not DeleteFile(FileName) then WarnCleanup('未能删除窗口位置。');
   FileName := ExpandConstant('{localappdata}\FDRFlow\mixer.json');
   if FileExists(FileName) and not DeleteFile(FileName) then
     WarnCleanup('未能删除个人配置，请检查文件是否被占用。');

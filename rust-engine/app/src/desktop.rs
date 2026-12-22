@@ -47,7 +47,6 @@ struct Desktop {
     ui: Option<Ui>,
     coordinator: Coordinator,
     writer: Writer,
-    position: Option<(i32, i32)>,
     inventory: Option<Receiver<Vec<AppInfo>>>,
     cache: Option<Vec<AppInfo>>,
     refresh_after: u64,
@@ -83,7 +82,6 @@ pub fn run(o: Options) -> Result<i32> {
         ui: None,
         coordinator: Coordinator::new(o.state, false, o.warning, active),
         writer: Writer::start(o.store)?,
-        position: None,
         inventory: None,
         cache: None,
         refresh_after: 0,
@@ -153,7 +151,7 @@ impl Desktop {
             ui.send(&json!({"show":true}))?;
             return Ok(());
         }
-        self.ui = Some(Ui::launch(&self.root, self.position)?);
+        self.ui = Some(Ui::launch(&self.root, self.scope.is_none())?);
         self.handshake_deadline = now() + 12000;
         self.coordinator.disconnected();
         self.asked = false;
@@ -315,10 +313,7 @@ impl Desktop {
                     self.send(&json!({"extra":exe}))?
                 }
             }
-            Action::Close(pos) => {
-                if pos.is_some() {
-                    self.position = pos;
-                }
+            Action::Close(_) => {
                 self.closing = true;
                 if let Some(e) = &self.engine {
                     e.visible(false)

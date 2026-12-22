@@ -1,6 +1,5 @@
 //! Uninstaller only. Paths, endpoint IDs and serials are never accepted from the command line.
 use crate::{
-    check,
     instance::Instance,
     process,
     registry::{Key, MACHINE},
@@ -41,6 +40,15 @@ impl Drop for DeviceSet {
         }
     }
 }
+fn gone(code: u32) -> bool {
+    matches!(
+        code,
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | 0xe000020b
+    )
+}
+fn removed(id: &str) -> Result<bool> {
+    Ok(Key::open(MACHINE, &format!(r"{ENUM}\{id}"), false)?.is_none())
+}
 fn remove_instance(id: &str) -> Result<bool> {
     if Key::open(MACHINE, &format!(r"{ENUM}\{id}"), false)?.is_none() {
         return Ok(false);
@@ -57,13 +65,18 @@ fn remove_instance(id: &str) -> Result<bool> {
         };
         if SetupDiOpenDeviceInfoW(set.0, wide(id).as_ptr(), null_mut(), 0, &mut data) == 0 {
             let e = GetLastError();
-            if e == 0xe000020b {
+            if gone(e) {
                 return Ok(false);
             }
             return Err(std::io::Error::from_raw_os_error(e as i32).into());
         }
         let mut reboot = 0;
-        check(DiUninstallDevice(null_mut(), set.0, &data, 0, &mut reboot))?;
+        if DiUninstallDevice(null_mut(), set.0, &data, 0, &mut reboot) == 0 {
+            let rc = GetLastError();
+            if !gone(rc) {
+                return Err(std::io::Error::from_raw_os_error(rc as i32).into());
+            }
+        }
         Ok(reboot != 0)
     }
 }
@@ -157,30 +170,122 @@ impl Plan {
         if !self.present {
             return Ok("absent");
         }
+        // Retain the verified instance list while PnP removes the parent tree.
+        // A fresh enumeration after removing the parent can no longer prove ownership.
+        let ids: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|k| format!(r"SWD\MMDEVAPI\{}{k}", self.prefix))
+            .chain(self.interface_ids.iter().cloned())
+            .chain(std::iter::once(self.root.clone()))
+            .collect();
+        let mut pending = ids.clone();
         let mut restart = false;
-        for k in &self.nodes {
-            restart |= remove_instance(&format!(r"SWD\MMDEVAPI\{}{k}", self.prefix))?;
-        }
-        for id in &self.interface_ids {
-            restart |= remove_instance(id)?;
-        }
-        restart |= remove_instance(&self.root)?;
-        if restart {
-            return Ok("restart");
-        }
-        for k in &self.nodes {
-            let path = format!(r"{MM}\{}\{k}", self.flow);
-            if let Some(props) = Key::open(MACHINE, &format!(r"{path}\Properties"), false)? {
-                ensure!(self.matches(&props)?, "设备归属已改变");
-                drop(props);
-                let rc = unsafe { RegDeleteTreeW(MACHINE, wide(&path).as_ptr()) };
-                if !matches!(rc, 0 | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) {
-                    return Err(std::io::Error::from_raw_os_error(rc as i32).into());
+        let mut failures = Vec::new();
+        for delay in [0, 80, 220, 500] {
+            if delay != 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            failures.clear();
+            for id in &pending {
+                match remove_instance(id) {
+                    Ok(reboot) => restart |= reboot,
+                    Err(e) => failures.push(format!("{id}: {e:#}")),
                 }
             }
+            pending.clear();
+            for id in &ids {
+                if !removed(id)? {
+                    pending.push(id.clone());
+                }
+            }
+            if pending.is_empty() {
+                break;
+            }
+            if restart && failures.is_empty() {
+                return Ok("restart");
+            }
         }
-        Ok("removed")
+        ensure!(
+            pending.is_empty(),
+            "设备实例仍在使用 {:?} {}",
+            pending,
+            failures.join(" / ")
+        );
+        // MMDevices is an OS-owned history. Never take ownership or rewrite its ACL.
+        // Only a confirmed disconnected cache may survive an access-denied response.
+        let mut history = false;
+        for k in &self.nodes {
+            let path = format!(r"{MM}\{}\{k}", self.flow);
+            let Some(props) = Key::open(MACHINE, &format!(r"{path}\Properties"), false)? else {
+                continue;
+            };
+            ensure!(self.matches(&props)?, "设备归属已改变");
+            drop(props);
+            let mut state = None;
+            for delay in [0, 50, 150, 300] {
+                if delay > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+                let Some(key) = Key::open(MACHINE, &path, false)? else {
+                    state = None;
+                    break;
+                };
+                state = key.dword("DeviceState")?;
+                if disconnected(state) {
+                    break;
+                }
+            }
+            if Key::open(MACHINE, &path, false)?.is_none() {
+                continue;
+            }
+            ensure!(
+                disconnected(state),
+                "音频端点仍在线或未确认移除 {k} {state:?}"
+            );
+            let Some(props) = Key::open(MACHINE, &format!(r"{path}\Properties"), false)? else {
+                continue;
+            };
+            ensure!(
+                self.matches(&props)?
+                    && removed(&self.root)?
+                    && removed(&format!(r"SWD\MMDEVAPI\{}{k}", self.prefix))?,
+                "设备已重新连接或归属已变"
+            );
+            drop(props);
+            let rc = unsafe { RegDeleteTreeW(MACHINE, wide(&path).as_ptr()) };
+            if rc == ERROR_ACCESS_DENIED {
+                if let Some(remnant) = Key::open(MACHINE, &path, false)? {
+                    ensure!(
+                        disconnected(remnant.dword("DeviceState")?) && removed(&self.root)?,
+                        "设备仍在线"
+                    );
+                    history = true;
+                }
+            } else if rc != 0 && !gone(rc) {
+                return Err(std::io::Error::from_raw_os_error(rc as i32).into());
+            }
+        }
+        Ok(if restart {
+            "restart"
+        } else if history {
+            "removed-os-cache"
+        } else {
+            "removed"
+        })
     }
+}
+fn disconnected(state: Option<u32>) -> bool {
+    // DEVICE_STATE_NOTPRESENT. Neither disabled nor unplugged is proof of removal.
+    state.is_some_and(|v| v & 0xf == 4)
+}
+#[test]
+fn retained_history_is_not_a_live_device() {
+    assert!(disconnected(Some(4)));
+    for s in [None, Some(0), Some(1), Some(2), Some(8), Some(5)] {
+        assert!(!disconnected(s));
+    }
+    assert!(!gone(ERROR_ACCESS_DENIED));
 }
 pub fn uninstall(mut log: impl FnMut(u8, &str, &str)) -> Result<i32> {
     if unsafe { IsUserAnAdmin() } == 0 {
@@ -199,7 +304,15 @@ pub fn uninstall(mut log: impl FnMut(u8, &str, &str)) -> Result<i32> {
     for n in 1..=14 {
         match Plan::new(n).and_then(|plan| plan.execute()) {
             Ok(s) => {
-                log(n, s, "");
+                log(
+                    n,
+                    s,
+                    if s == "removed-os-cache" {
+                        "设备实例已移除，Windows 保留受保护的非在场端点历史"
+                    } else {
+                        ""
+                    },
+                );
                 if s == "restart" && exit == 0 {
                     exit = 3010
                 }

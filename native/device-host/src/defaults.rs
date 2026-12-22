@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
-const ROLES: [&str; 2] = ["Console", "Multimedia"];
+const ROLES: [&str; 3] = ["Console", "Multimedia", "Communications"];
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct Entry {
@@ -57,7 +57,8 @@ pub struct Defaults {
     entries: BTreeMap<String, Entry>,
     loaded: bool,
     choice: String,
-    manual: [bool; 2],
+    manual: [bool; 3],
+    explicit: [bool; 3],
     before: [Option<String>; 3],
     pub allowed: Option<String>,
 }
@@ -74,7 +75,8 @@ impl Defaults {
             entries: BTreeMap::new(),
             loaded: false,
             choice: String::new(),
-            manual: [false; 2],
+            manual: [false; 3],
+            explicit: [false; 3],
             before: std::array::from_fn(|role| audio.default(input, role)),
             allowed: None,
         }
@@ -113,6 +115,7 @@ impl Defaults {
         };
         if choice != &self.choice || p.reapply == field {
             self.manual.fill(false);
+            self.explicit.fill(!choice.is_empty());
             self.choice = choice.clone();
         }
     }
@@ -122,7 +125,7 @@ impl Defaults {
             let Some(id) = a.default(self.input, role) else {
                 continue;
             };
-            if role != 2 && self.allowed.as_ref() == Some(&id) {
+            if self.allowed.as_ref() == Some(&id) {
                 continue;
             }
             let flow = ports.iter().any(|s| s.id == id);
@@ -199,9 +202,10 @@ impl Defaults {
         let commit = finish && !self.input && target.is_some();
         let input = self.input;
         let available = |id: &str| online.iter().any(|d| d.input == input && d.id == id);
-        let read: [Option<String>; 2] = std::array::from_fn(|r| a.default(input, r));
+        let read: [Option<String>; 3] = std::array::from_fn(|r| a.default(input, r));
+        let count = if input { 3 } else { 2 };
         let mut errors = vec![];
-        for (r, key) in ROLES.into_iter().enumerate() {
+        for (r, key) in ROLES.into_iter().take(count).enumerate() {
             if self.manual[r] {
                 continue;
             }
@@ -211,6 +215,12 @@ impl Defaults {
                     return Ok(());
                 }
                 let actual = read[r].as_deref().ok_or("默认设备暂不可读")?;
+                // An explicit choice wins over an earlier external override. Preserve
+                // the externally selected microphone as the new restore point.
+                let explicit = self.explicit[r] && target.is_some();
+                let entry = entry.filter(|e| {
+                    !explicit || actual == e.target || actual == e.prior || !available(&e.target)
+                });
                 match decide(actual, entry.as_ref(), target.as_deref(), available, commit) {
                     Action::Manual => {
                         self.record(key, None)?;
@@ -221,7 +231,7 @@ impl Defaults {
                     Action::Idle => (),
                     Action::Apply(next) => {
                         let original = entry.map_or_else(|| actual.to_string(), |e| e.original);
-                        if next != actual {
+                        if a.default(input, r).as_ref() != Some(&next) {
                             if target.is_some() {
                                 self.record(
                                     key,
@@ -236,6 +246,13 @@ impl Defaults {
                             if a.default(input, r).as_ref() != Some(&next) {
                                 return Err("系统尚未确认切换".into());
                             }
+                            crate::log(
+                                "defaults",
+                                "verified",
+                                key,
+                                if input { "capture" } else { "render" },
+                                None,
+                            );
                         }
                         if target.is_none() || commit {
                             self.record(key, None)?
@@ -258,6 +275,22 @@ impl Defaults {
                     "{} {key} · {e}",
                     if input { "录音" } else { "播放" }
                 ))
+            } else if target.is_some() {
+                self.explicit[r] = false;
+            }
+        }
+        if input && !self.choice.is_empty() {
+            if let Some(id) = &target {
+                for (r, key) in ROLES.into_iter().enumerate() {
+                    if !self.manual[r] && a.default(true, r).as_ref() != Some(id) {
+                        self.explicit[r] = true;
+                        errors.push(format!("录音 {key} · 等待系统确认"));
+                    }
+                }
+            } else if !self.choice.starts_with("mix:")
+                || ports.iter().any(|s| s.key == self.choice && !s.busy)
+            {
+                errors.push("所选默认麦克风暂不可用，正在等待设备就绪".to_owned());
             }
         }
         if !errors.is_empty() {
@@ -267,6 +300,7 @@ impl Defaults {
     }
     pub fn restore(&mut self, a: &Audio, monitor: Option<&Preferences>) -> Result<()> {
         self.choice.clear();
+        self.explicit.fill(false);
         self.manual.fill(false);
         self.allowed = None;
         self.load()?;
@@ -294,6 +328,7 @@ impl Defaults {
             monitor.is_some(),
         );
         self.choice.clear();
+        self.explicit.fill(false);
         self.manual.fill(false);
         result
     }

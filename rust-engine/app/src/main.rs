@@ -59,7 +59,7 @@ fn preview(root: &Path, stdio: bool) -> Result<i32> {
         }
         return Ok(0);
     }
-    let mut ui = ui::Ui::launch(root, None)?;
+    let mut ui = ui::Ui::launch(root, false)?;
     while let Ok(data) = ui.events.recv() {
         if preview_line(&mut c, &data, |msg| ui.send(msg))? {
             break;
