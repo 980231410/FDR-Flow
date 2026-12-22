@@ -2,35 +2,40 @@
 <h1 align="center">FDR Flow</h1>
 <p align="center"><strong>Windows 实时音频路由与混音工具</strong></p>
 <p align="center">
-  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 版 · 1.3.0</strong></a>　·　
+  <a href="https://github.com/980231410/FDR-Flow/releases/download/v1.3.0/FDR.Flow-Setup-1.3.0-x64.exe"><strong>下载 Windows x64 版 · 1.3.0</strong></a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　<a href="https://github.com/980231410/FDR-Flow/issues">反馈问题</a>　·　
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
+**1.3.0** 支持已接管应用在六个通道间实时切换，OBS 可直接按通道录制。[查看本次更新](https://github.com/980231410/FDR-Flow/releases/tag/v1.3.0)
+
 <p align="center">
-  <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="49%" alt="FDR Flow 混音矩阵"></a>
-  <a href="docs/images/voice.png"><img src="docs/images/voice.png" width="49%" alt="FDR Flow 音效面板"></a>
+  <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="100%" alt="混音矩阵，独立控制个人监听、直播输出和语音通话"></a>
 </p>
 
-**1.3.0** 新增双通道路由架构原型，OBS 可直接采集 Chat 与 Media 虚拟扬声器并跟随内部切换。[查看更新日志](https://github.com/980231410/FDR-Flow/releases/tag/v1.3.0)
+<p align="center">
+  <a href="docs/images/effects.png"><img src="docs/images/effects.png" width="48%" alt="应用音效，参数均衡器、五项音效增强和智能音量"></a>　<a href="docs/images/voice.png"><img src="docs/images/voice.png" width="48%" alt="麦克风处理，人声降噪、回声消除和噪声门"></a>
+</p>
+<p align="center"><sub>1.3.0 界面预览 · 混音矩阵、应用音效与麦克风处理 · 使用演示数据</sub></p>
 
 ## 功能
 
 | 模块 | 支持的功能 |
 | :--- | :--- |
-| **虚拟设备** | 最多 8 个虚拟扬声器（6 路应用、2 路麦克风）和 5 个虚拟麦克风，支持通道重命名 |
-| **应用分流** | 超过 1 万条内置规则、自动匹配、拖放分配、规则编辑、已安装应用筛选 |
+| **虚拟设备** | 14 个端点，包括 1 个应用入口、6 路应用虚拟扬声器、2 路麦克风镜像扬声器和 5 个虚拟麦克风 |
+| **应用分流** | 进程级音频采集、播放中拖动切换通道、超过 1 万条内置规则、规则编辑、已安装应用筛选 |
 | **混音矩阵** | 8 × 5 独立路由、逐路静音、总音量与左右声道调节、实时电平 |
 | **输出与监听** | 物理设备直出、原生 WASAPI 监听、混音监听切换、Smart Switch 设备优先级与自动切换 |
+| **OBS 录制** | 直接采集各通道虚拟扬声器，支持分轨录制，无需额外插件 |
 | **均衡器** | 最多 31 段、六种滤波器、实际频响、单频段独听与启停、自动增益补偿、10 个可拖动收藏位、中文场景预设库（游戏、音乐、影视、人声、特殊效果）、赛睿 GG Sonar 链接及 JSON 导入、FDR Flow / FxSound 预设导入导出 |
 | **应用音效** | EQ 强度、清晰度、环境、环绕声、动态增强、低音增强和独立的智能音量 |
 | **麦克风处理** | 独立镜像开关、物理麦克风切换、AI 降噪（RNNoise Little / DeepFilterNet3）、降噪强度调节、AEC3 回声消除与外放设备选择、噪声门（自动 / 手动阈值） |
 | **延迟与缓冲** | 分通道延迟估算、分段耗时、自适应缓冲与手动设置、低延迟 / 平衡 / 稳定优先三种策略 |
-| **系统集成** | Windows 默认输入输出设置、退出时恢复应用路由、Rust 原生快速启动宿主、托盘运行、开机自启动 |
+| **系统集成** | Windows 默认输入输出与通信麦克风、退出恢复路由、窗口位置记忆、快速启动、托盘运行、开机自启动 |
 
 ## 安装与升级
 
-支持 Windows x64。安装包已内置 USB/IP 离线安装程序和两档降噪模型，缺少驱动时会按需安装。首次连接时，Windows 需要一些时间识别 13 个虚拟设备。升级会短暂中断混音，建议先暂停直播或录音。
+支持 Windows x64。进程级分流需要 Windows 内部版本 20348 或更高，较早系统沿用设备分流。安装包已内置 USB/IP 离线安装程序和两档降噪模型，缺少驱动时会按需安装。首次连接时，Windows 需要一些时间识别 14 个虚拟设备。升级会短暂中断混音，建议先暂停直播或录音。
 
 [使用说明](docs/使用说明.md) · [麦克风联测记录](docs/1.2.1-麦克风调参.md) · [Rust 重构验收记录](docs/Rust重构验收.md)
 
