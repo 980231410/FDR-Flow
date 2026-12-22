@@ -158,7 +158,7 @@ fn playback_fixture() -> (Catalog, Profile, Vec<Device>, Vec<PortStatus>, Sessio
 }
 
 #[test]
-fn startup_rebinds_once_when_both_preferences_already_match() {
+fn startup_rebinds_are_bounded_even_when_both_preferences_already_match() {
     let dir = Temp::new();
     let mut p = dir.policy();
     let (c, s, dev, ports, mut app) = playback_fixture();
@@ -185,13 +185,19 @@ fn startup_rebinds_once_when_both_preferences_already_match() {
     for t in (1360..=2960).step_by(400) {
         assert!(step(&mut p, &app, t).is_empty());
     }
-    assert_eq!(step(&mut p, &app, 3360).len(), 1);
+    // Second pass holds longer for a slow message loop, then stops.
+    assert_eq!(p.next_rebind(2960), Some(3040));
+    for t in (3040..=5040).step_by(400) {
+        assert!(step(&mut p, &app, t).is_empty());
+    }
+    assert_eq!(step(&mut p, &app, 5440).len(), 1);
+    assert_eq!(p.actual[&app.key()], "unassigned");
     assert!(p.mismatches.contains(&app.key()));
     // A client explicitly locking the wrong device must not be bounced in a loop.
-    for t in (3760..=11000).step_by(400) {
+    for t in (5840..=11000).step_by(400) {
         assert_eq!(step(&mut p, &app, t).len(), 1);
     }
-    assert_eq!(p.backend.writes.len(), 4);
+    assert_eq!(p.backend.writes.len(), 8);
     app.device = "port".into();
     assert!(step(&mut p, &app, 11010).is_empty());
     assert!(p.mismatches.is_empty());
@@ -468,4 +474,91 @@ fn preference_ack_is_not_audio_confirmation() {
     reconcile(&mut p, &apps, 3300, &[]);
     assert_eq!(p.backend.prefs, ["", ""]);
     assert!(!p.pending());
+}
+
+#[test]
+fn weixin_moving_between_live_buses_rearms_for_next_stream_and_preserves_origin() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (c, mut s, mut dev, mut ports, mut app) = playback_fixture();
+    dev.push(Device {
+        id: "chat".into(),
+        name: "聊天".into(),
+        r#virtual: true,
+        ..Default::default()
+    });
+    ports.push(PortStatus {
+        key: "speaker:chat".into(),
+        id: "chat".into(),
+        enabled: true,
+        ..Default::default()
+    });
+    app.name = "Weixin.exe".into();
+    app.path = Some(r"C:\test\Weixin.exe".into());
+    app.device = "port".into();
+    app.stream = 1;
+    Arc::make_mut(&mut s.rule_edits).insert(app.key(), "chat".into());
+    p.backend.prefs = [endpoint_id("port"), endpoint_id("port")];
+    let step = |p: &mut Policy<Fake>, app: &Session, t| {
+        p.reconcile(&c, &s, &dev, &ports, std::slice::from_ref(app), t)
+            .unwrap()
+    };
+    for t in [0, 400, 800] {
+        assert!(step(&mut p, &app, t).is_empty());
+    }
+    assert_eq!(p.backend.prefs[0], endpoint_id("port"));
+    assert_eq!(p.next_rebind(800), Some(960));
+    step(&mut p, &app, 960);
+    assert_eq!(p.backend.prefs[0], endpoint_id("chat"));
+    app.device = "chat".into();
+    step(&mut p, &app, 1200);
+    assert!(p.events.iter().any(|e| e.contains("confirmed=")));
+    app.device = "port".into();
+    app.stream = 2;
+    for t in [1500, 1900, 2300] {
+        step(&mut p, &app, t);
+    }
+    assert_eq!(p.next_rebind(2300), Some(2460));
+    for t in (2460..=8060).step_by(400) {
+        step(&mut p, &app, t);
+    }
+    assert_eq!(p.actual[&app.key()], "media");
+    assert!(p.mismatches.contains(&app.key()));
+    app.stream = 3;
+    for t in [8100, 8500, 8900] {
+        step(&mut p, &app, t);
+    }
+    assert_eq!(p.next_rebind(8900), Some(9060));
+    p.switch(
+        &[Client {
+            path: app.path.unwrap(),
+            pid: app.pid,
+            started: app.started,
+            app_id: None,
+        }],
+        None,
+        9000,
+    )
+    .unwrap();
+    assert_eq!(p.backend.prefs, [endpoint_id("port"), endpoint_id("port")]);
+    assert!(!p.pending());
+}
+#[test]
+fn stale_virtual_to_direct_never_uses_an_unrelated_bus() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (c, mut s, dev, ports, mut app) = playback_fixture();
+    app.device = "port".into();
+    Arc::make_mut(&mut s.rule_edits).insert(app.key(), "smart".into());
+    for t in [0, 400, 800, 960] {
+        p.reconcile(&c, &s, &dev, &ports, std::slice::from_ref(&app), t)
+            .unwrap();
+    }
+    assert_eq!(p.backend.writes.len(), 6);
+    assert_eq!(p.backend.prefs[1], endpoint_id("physical"));
+    assert!(p
+        .backend
+        .writes
+        .iter()
+        .all(|w| w.2 == endpoint_id("physical") || w.2 == endpoint_id("port")));
 }

@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender};
-use flow_contracts::Device;
+use flow_contracts::{Device, Profile};
 use flow_control::{
     catalog::{basename, same, Catalog, History, Session},
     policy::Client,
@@ -13,7 +13,7 @@ use flow_control::{
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
-        atomic::{AtomicBool, Ordering::*},
+        atomic::{AtomicBool, AtomicU64, Ordering::*},
         Arc, Mutex,
     },
     thread,
@@ -118,6 +118,7 @@ pub(crate) fn verified_identity(c: &Client, session: u32) -> bool {
     }
     false
 }
+static NEXT_STREAM: AtomicU64 = AtomicU64::new(1);
 struct Meter {
     control: IAudioSessionControl2,
     meter: IAudioMeterInformation,
@@ -127,7 +128,7 @@ struct Meter {
 struct Sample {
     apps: Vec<Session>,
     updated: u64,
-    hits: HashMap<u32, (Session, u64)>,
+    hits: HashMap<u64, (Session, u64)>,
 }
 struct Reader {
     stop: Arc<AtomicBool>,
@@ -197,6 +198,7 @@ fn describe(
         label: id.label,
         hint: id.category,
         audible: false,
+        stream: 0,
         path,
         app_id: process.as_ref().and_then(|p| p.app_id()),
         started: process.as_ref().map_or(0, |p| p.started()),
@@ -256,18 +258,23 @@ impl Reader {
                             next = time + if watch.notice.is_some() { 2000 } else { 130 };
                         }
                         let mut active = Vec::new();
-                        for m in meters.values() {
-                            if unsafe { m.control.GetState()? } != AudioSessionStateActive {
+                        for m in meters.values_mut() {
+                            if unsafe { m.control.GetState() }.ok() != Some(AudioSessionStateActive)
+                            {
+                                m.info.stream = 0;
                                 continue;
                             }
-                            if !active.iter().any(|s: &&Session| s.pid == m.info.pid) {
-                                active.push(&m.info)
+                            if m.info.stream == 0 {
+                                m.info.stream = NEXT_STREAM.fetch_add(1, Relaxed);
                             }
-                            if unsafe { m.meter.GetPeakValue()? } > 0.00001 {
+                            // Retain separate render sessions even when they share an EXE and PID.
+                            // Only the session with a measured peak may drive a repair.
+                            active.push(&m.info);
+                            if unsafe { m.meter.GetPeakValue() }.unwrap_or_default() > 0.00001 {
                                 let mut latest = result.lock().unwrap();
                                 let hit = latest
                                     .hits
-                                    .entry(m.info.pid)
+                                    .entry(m.info.stream)
                                     .or_insert_with(|| (m.info.clone(), time));
                                 hit.1 = time;
                             }
@@ -325,15 +332,17 @@ pub struct Sampler {
     pub history: History,
     readers: BTreeMap<String, Reader>,
     audio: Audio,
-    signal: HashMap<(u32, String), u64>,
+    signal: HashMap<u64, u64>,
     next: u64,
     scope: Option<u32>,
+    next_prime: u64,
 }
 impl Sampler {
     pub fn new(catalog: Arc<Catalog>, scope: Option<u32>) -> Result<Self> {
         Ok(Self {
             catalog,
             scope,
+            next_prime: 0,
             devices: Vec::new(),
             history: History::default(),
             readers: BTreeMap::new(),
@@ -367,8 +376,6 @@ impl Sampler {
             .collect();
         self.readers
             .retain(|id, _| devices.iter().any(|d| !d.input && d.id == *id));
-        self.signal
-            .retain(|(_, id), _| self.readers.contains_key(id));
         for d in devices.iter().filter(|d| !d.input) {
             if let Some(r) = self.readers.get(&d.id) {
                 if force || changed {
@@ -398,19 +405,77 @@ impl Sampler {
         self.signal.retain(|_, t| now.saturating_sub(*t) < 350);
         for reader in self.readers.values() {
             let mut data = reader.data.lock().unwrap();
-            for (pid, (s, time)) in data.hits.drain() {
-                self.signal.insert((pid, s.device.clone()), time);
+            for (stream, (s, time)) in data.hits.drain() {
+                self.signal.insert(stream, time);
                 self.history.observe(&s, time)
             }
             if now.saturating_sub(data.updated) < 2000 {
                 for app in &data.apps {
                     let mut session = app.clone();
-                    session.audible = self.signal.contains_key(&(app.pid, app.device.clone()));
+                    session.audible = self.signal.contains_key(&app.stream);
                     apps.push(session)
                 }
             }
         }
         self.history.expire(now);
+    }
+    /// A paused player can open an endpoint before the first meter sample.
+    /// Only preselect explicit, exact desktop paths. Never infer an idle assignment
+    /// from a basename, and never expose an idle client as a playing card.
+    pub fn prime(&mut self, state: &Profile, apps: &mut Vec<Session>, time: u64) {
+        if self.scope.is_some() || time < self.next_prime {
+            return;
+        }
+        self.next_prime = time + 2000;
+        let wanted: HashSet<_> = state
+            .rule_edits
+            .iter()
+            .filter(|(path, goal)| {
+                std::path::Path::new(path).is_absolute()
+                    && state.speakers[..6]
+                        .iter()
+                        .any(|r| r.active() && r.id == **goal)
+                    && !self.catalog.monitor(basename(path))
+                    && !apps
+                        .iter()
+                        .any(|s| s.path.as_deref().is_some_and(|p| same(p, path)))
+            })
+            .map(|(p, _)| p.as_str())
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let (Ok(current), Ok(processes)) = (process::current_session(), process::list()) else {
+            return;
+        };
+        for (pid, exe) in processes {
+            if pid == 0
+                || pid == std::process::id()
+                || !wanted.iter().any(|p| same(basename(p), &exe))
+                || process::session(pid) != Some(current)
+            {
+                continue;
+            }
+            let Ok(proc) = process::Process::open(pid) else {
+                continue;
+            };
+            let Ok(path) = proc.path() else { continue };
+            if !wanted.contains(path.to_lowercase().as_str()) || proc.app_id().is_some() {
+                continue;
+            }
+            let started = proc.started();
+            if started != 0 && proc.alive() {
+                apps.push(
+                    Client {
+                        path,
+                        app_id: None,
+                        pid,
+                        started,
+                    }
+                    .session(String::new()),
+                );
+            }
+        }
     }
     pub fn readers(&self) -> usize {
         self.readers.len()

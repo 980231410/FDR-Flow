@@ -125,6 +125,7 @@ struct Observation {
     target: String,
     device: String,
     started: u64,
+    stream: u64,
     since: u64,
     last: u64,
 }
@@ -159,16 +160,19 @@ impl Bypass {
             target: target.to_owned(),
             device: source.device.clone(),
             started: source.started,
+            stream: source.stream,
             since: now,
             last: now,
         });
         if attempt.target != target
             || attempt.started != source.started
+            || attempt.stream != source.stream
             || attempt.device != source.device
             || now.saturating_sub(attempt.last) >= 1000
         {
             attempt.since = now;
             attempt.started = source.started;
+            attempt.stream = source.stream;
             attempt.device = source.device.clone();
             attempt.target = target.to_owned()
         }
@@ -201,14 +205,26 @@ pub fn destination<'a>(
         .find(|d| !d.input && d.r#virtual && same(&d.id, &port.id))
         .map(|d| d.id.as_str())
 }
-// A single rebind per live playback process and destination. The short wait
+// Bound attempts to a specific stream, source and destination. The short wait
 // between changes lets a client receive the default-device notifications.
 // Both phases use the normal journal so closing mid-rebind is recoverable.
 struct Rebind {
     pid: u32,
     started: u64,
+    stream: u64,
+    source: String,
+    attempts: u8,
     target: String,
     resume: u64,
+}
+impl Rebind {
+    fn same_flow(&self, app: &Session, goal: &str) -> bool {
+        self.pid == app.pid
+            && self.started == app.started
+            && self.stream == app.stream
+            && same(&self.source, &app.device)
+            && same(&self.target, goal)
+    }
 }
 pub struct Policy<B> {
     pub backend: B,
@@ -224,6 +240,8 @@ pub struct Policy<B> {
     bypass: Bypass,
     rebinds: HashMap<String, Rebind>,
     pub mismatches: HashSet<String>,
+    pub actual: HashMap<String, String>,
+    pub events: Vec<String>,
 }
 impl<B: Playback> Policy<B> {
     pub fn new(backend: B, journal: PathBuf) -> Self {
@@ -241,6 +259,8 @@ impl<B: Playback> Policy<B> {
             bypass: Bypass::default(),
             rebinds: HashMap::new(),
             mismatches: HashSet::new(),
+            actual: Default::default(),
+            events: Vec::new(),
         }
     }
     pub fn pending(&self) -> bool {
@@ -575,13 +595,17 @@ impl<B: Playback> Policy<B> {
         devices: &[Device],
         now: u64,
     ) -> bool {
-        // Do not bounce a monitor app, a manually overridden role, an inaudible
-        // stream, a changing source, a direct route or a target already receiving audio.
+        // Only request the endpoint which already carries the live stream.
+        // Never use a third bus or Windows' global default as a stepping stone.
         if !self.bypass.seen.get(&app.pid).is_some_and(|o| {
             o.last == now && now.saturating_sub(o.since) >= 800 && o.target == goal
         }) || self.rebinds.get(key).is_some_and(|r| {
-            r.target == goal
-                && ((r.pid == app.pid && r.started == app.started) || now < r.resume + 5000)
+            same(&r.target, goal)
+                && (if r.same_flow(app, goal) {
+                    r.attempts >= 2 || now < r.resume.saturating_add(1400)
+                } else {
+                    now < r.resume.saturating_add(600)
+                })
         }) || self.external.keys().any(|(owner, _)| owner == key)
             || self.last_owner.get(key) != Some(&app.pid)
             || streams
@@ -590,12 +614,12 @@ impl<B: Playback> Policy<B> {
         {
             return false;
         }
-        devices
-            .iter()
-            .any(|d| !d.input && d.r#virtual && same(&d.id, goal))
-            && devices
-                .iter()
-                .any(|d| !d.input && !d.r#virtual && same(&d.id, &app.device))
+        let output = |id: &str| devices.iter().find(|d| !d.input && same(&d.id, id));
+        let (Some(from), Some(to)) = (output(&app.device), output(goal)) else {
+            return false;
+        };
+        (from.r#virtual || to.r#virtual)
+            && !same(goal, &app.device)
             && self.backend.endpoint_active(goal)
             && self.backend.endpoint_active(&app.device)
     }
@@ -610,6 +634,8 @@ impl<B: Playback> Policy<B> {
     ) -> Result<Vec<String>> {
         let mut errors = Vec::new();
         self.mismatches.clear();
+        self.actual.clear();
+        self.events.clear();
         if !self.restored {
             errors.extend(self.restore(now)?)
         }
@@ -679,6 +705,11 @@ impl<B: Playback> Policy<B> {
                 self.hints.insert(key.clone(), app.hint.clone());
             }
             let goal = target(app);
+            // A candidate with no open session is best effort. Its first real
+            // session will be verified and reported normally.
+            if app.device.is_empty() && !app.audible && goal.is_none() {
+                continue;
+            }
             if self.holding(&key, goal, now) {
                 continue;
             }
@@ -688,15 +719,42 @@ impl<B: Playback> Policy<B> {
                     if streams.iter().any(|s| s.audible) {
                         self.mismatches.insert(app.key());
                     }
-                    errors.push(format!("{} · {e:#}", app.name))
+                    if !app.device.is_empty() {
+                        errors.push(format!("{} · {e:#}", app.name))
+                    }
                 }
                 Ok(()) => {
                     let warning = self.bypass.check(app.pid, &streams, goal, catalog, now);
+                    // Verified signal on the requested endpoint closes this episode even if
+                    // the player later reuses the same PID and audio-session identifier.
+                    if let Some(want) = goal {
+                        if streams.iter().any(|s| s.audible && same(&s.device, want))
+                            && !streams.iter().any(|s| s.audible && !same(&s.device, want))
+                        {
+                            if let Some(r) = self.rebinds.remove(&key) {
+                                self.events.push(format!(
+                                    "{} pid={} stream={} confirmed={} attempts={}",
+                                    app.name, app.pid, app.stream, want, r.attempts
+                                ));
+                            }
+                        } else if self
+                            .rebinds
+                            .get(&key)
+                            .is_some_and(|r| !same(&r.target, want))
+                        {
+                            self.rebinds.remove(&key);
+                        }
+                    }
                     if let Some(want) = goal
                         .filter(|want| self.should_rebind(&key, app, &streams, want, devices, now))
                     {
                         // Replay only the device already producing the sound, never
                         // a different mix bus. Re-check both roles before writing.
+                        let attempts = self
+                            .rebinds
+                            .get(&key)
+                            .filter(|r| r.same_flow(app, want))
+                            .map_or(1, |r| r.attempts + 1);
                         let result =
                             self.switch_from(&ids[..1], Some(&app.device), now, Some(want));
                         self.rebinds.insert(
@@ -705,9 +763,25 @@ impl<B: Playback> Policy<B> {
                                 pid: app.pid,
                                 started: app.started,
                                 target: want.to_owned(),
-                                resume: if result.is_ok() { now + 160 } else { now },
+                                stream: app.stream,
+                                source: app.device.clone(),
+                                attempts,
+                                resume: if result.is_ok() {
+                                    now + if attempts == 1 { 160 } else { 480 }
+                                } else {
+                                    now
+                                },
                             },
                         );
+                        self.events.push(format!(
+                            "{} pid={} stream={} actual={} target={} retry={attempts} accepted={}",
+                            app.name,
+                            app.pid,
+                            app.stream,
+                            app.device,
+                            want,
+                            result.is_ok()
+                        ));
                         if let Err(e) = result {
                             errors.push(format!("{} · 重新分流失败，{e:#}", app.name));
                         } else {
@@ -717,13 +791,38 @@ impl<B: Playback> Policy<B> {
                     }
                     if warning {
                         self.mismatches.insert(app.key());
-                        let label = devices
+                        let label = |id: &str| {
+                            devices
+                                .iter()
+                                .find(|d| !d.input && same(&d.id, id))
+                                .map_or("未知设备", |d| d.name.as_str())
+                        };
+                        let actual = devices
                             .iter()
-                            .find(|d| Some(d.id.as_str()) == goal)
-                            .map_or("目标设备", |d| d.name.as_str());
+                            .find(|d| !d.input && same(&d.id, &app.device));
+                        if streams
+                            .iter()
+                            .all(|s| !s.audible || same(&s.device, &app.device))
+                        {
+                            if let Some(d) = actual {
+                                let channel = if d.r#virtual {
+                                    ports
+                                        .iter()
+                                        .find(|p| p.enabled && same(&p.id, &d.id))
+                                        .and_then(|p| p.key.strip_prefix("speaker:"))
+                                } else {
+                                    Some("unassigned")
+                                };
+                                if let Some(channel) = channel {
+                                    self.actual.insert(app.key(), channel.to_owned());
+                                }
+                            }
+                        }
                         errors.push(format!(
-                            "{} 仍在其他设备播放，请在应用内选择“{label}”或默认设备",
-                            app.name
+                            "{} 仍从「{}」播放，未切到「{}」。请在应用内选默认输出并重新开始播放。",
+                            app.name,
+                            label(&app.device),
+                            label(goal.unwrap_or_default())
                         ))
                     }
                 }

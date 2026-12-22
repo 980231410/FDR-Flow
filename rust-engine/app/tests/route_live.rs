@@ -1,4 +1,4 @@
-//! Allow only the separately started test player. No application selected by display name.
+//! Allow only the separately started test player or isolated MPV copy. No application selected by display name.
 use anyhow::{ensure, Context, Result};
 use flow_app::{
     engine::{Engine, Launch},
@@ -30,13 +30,16 @@ fn preference_and_real_signal() -> Result<()> {
         .strip_prefix("pid=")
         .context("test player")?
         .parse()?;
+    let mpv = folder.join("mpv-test.signal").is_file();
+    let exe = if mpv {
+        "Yaoplayer.exe"
+    } else {
+        "FlowRouteSignal.exe"
+    };
     let proc = Process::open(pid)?;
     let path = proc.path()?;
     ensure!(
-        flow_win::process_path_same(
-            &folder.join("FlowRouteSignal.exe"),
-            std::path::Path::new(&path)
-        ),
+        flow_win::process_path_same(&folder.join(exe), std::path::Path::new(&path)),
         "not the isolated signal app"
     );
     let id = proc.app_id();
@@ -80,9 +83,10 @@ fn preference_and_real_signal() -> Result<()> {
     profile.mixes[0].enabled = true;
     profile.speaker_mut(0).enabled = true;
     profile.speaker_mut(2).enabled = true;
+    profile.speaker_mut(1).enabled = true;
     let session = Session {
         path: Some(c.path.clone()),
-        name: "flowroutesignal.exe".into(),
+        name: exe.to_lowercase(),
         ..Default::default()
     };
     let key = session.key();
@@ -98,7 +102,19 @@ fn preference_and_real_signal() -> Result<()> {
         scope: Some(pid),
     })?;
     let result = (|| -> Result<()> {
-        for (index, goal) in [(2, "media"), (0, "game"), (2, "media")] {
+        for (round, (index, goal)) in [(2, "media"), (1, "chat"), (0, "game"), (2, "media")]
+            .into_iter()
+            .enumerate()
+        {
+            if round > 0 && folder.join("miss-first.signal").is_file() {
+                let signal = folder.join("miss-next.signal");
+                std::fs::write(&signal, if round == 2 { "2" } else { "1" })?;
+                let start = Instant::now();
+                while signal.exists() {
+                    ensure!(start.elapsed() < Duration::from_secs(2), "player not armed");
+                    thread::sleep(Duration::from_millis(10))
+                }
+            }
             if goal != "media" || profile.profile_revision > 0 {
                 Arc::make_mut(&mut profile.rule_edits).insert(key.clone(), goal.into());
                 profile.profile_revision += 1;
@@ -154,6 +170,11 @@ fn preference_and_real_signal() -> Result<()> {
         [backend.read(&c, 0)?, backend.read(&c, 1)?] == original,
         "original pair not restored"
     );
+    if mpv {
+        result?;
+        println!("verified isolated MPV signal on all four moves, original preferences and default roles");
+        return Ok(());
+    }
     let text = std::fs::read_to_string(folder.join("player.log"))?;
     ensure!(!text.contains("volume-change"), "session volume changed");
     ensure!(
@@ -162,6 +183,10 @@ fn preference_and_real_signal() -> Result<()> {
     );
     result?;
     if folder.join("miss-first.signal").is_file() {
+        ensure!(
+            text.contains("rebind=5"),
+            "not all five missed changes were exercised"
+        );
         ensure!(
             folder.join("missed.signal").exists() && folder.join("rebound.signal").exists(),
             "test did not exercise the missed notification and real rebind"

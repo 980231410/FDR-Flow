@@ -42,6 +42,8 @@ pub struct Session {
     pub label: String,
     pub hint: String,
     pub audible: bool,
+    /// Local generation of the active WASAPI session. Never an application key.
+    pub stream: u64,
     pub path: Option<String>,
     pub app_id: Option<String>,
     /// Process creation time in 100 ns units, never persisted as an identity.
@@ -311,6 +313,7 @@ impl History {
                     source: r.source.into(),
                     playing: now.saturating_sub(*t) < 250,
                     mismatch: mis.contains(key),
+                    actual: String::new(),
                     exe: app.name.clone(),
                     prediction: c.route(p, &app.name, &app.hint, None, true).target,
                 }

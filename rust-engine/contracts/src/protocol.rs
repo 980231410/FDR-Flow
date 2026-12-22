@@ -129,6 +129,8 @@ pub struct AppCard {
     pub source: String,
     pub playing: bool,
     pub mismatch: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub actual: String,
     pub exe: String,
     pub prediction: String,
 }

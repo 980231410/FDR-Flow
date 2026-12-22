@@ -376,6 +376,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                 && snapshot.connected
                 && first_ready.is_some_and(|first| snapshot.ready() || time >= first + 700)
             {
+                let live_count = previous_apps.len();
+                sampler.prime(&state, &mut previous_apps, time);
                 notices = match policy.reconcile(
                     &init.catalog,
                     &state,
@@ -388,6 +390,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                     Err(e) => vec![format!("应用分流暂停 · {e:#}")],
                 };
                 update = true;
+                previous_apps.truncate(live_count);
                 need_route = false;
                 next_route = time
                     + if policy.checking() || !notices.is_empty() {
@@ -395,6 +398,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                     } else {
                         3000
                     };
+                for event in policy.events.drain(..) {
+                    log.event("routing", "stream", "", &event);
+                }
                 if let Some(deadline) = policy.next_rebind(time) {
                     next_route = next_route.min(deadline);
                 }
@@ -405,13 +411,18 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                 update = true;
             }
             if update || time >= next_scan {
-                let cards = if visible {
+                let mut cards = if visible {
                     sampler
                         .history
                         .cards(&init.catalog, &state, time, &policy.mismatches)
                 } else {
                     vec![]
                 };
+                for card in &mut cards {
+                    if let Some(actual) = policy.actual.get(&card.name) {
+                        card.actual.clone_from(actual);
+                    }
+                }
                 let mut problems = Vec::new();
                 if let Some(e) = &device_error {
                     problems.push(e.clone())

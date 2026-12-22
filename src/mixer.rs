@@ -90,6 +90,11 @@ fn monitor<'a>(state: &Value, scan: &'a Value) -> Option<&'a Value> {
         .or_else(|| physical(scan, false).next())
 }
 fn assignment<'a>(state: &'a Value, app: &'a Value) -> &'a str {
+    // The rule is the intended destination. If Windows retained a live stream,
+    // show it on the bus that actually controls the sound until the move succeeds.
+    let actual=s(&app["actual"]);
+    if app["mismatch"]==true && !actual.is_empty() && (actual=="unassigned" ||
+        list(&state["speakers"]).iter().take(6).any(|r|active(r)&&r["id"]==actual)) {return actual;}
     let manual = s(&state["ruleEdits"][s(&app["name"]).to_lowercase()]);
     let target = if !manual.is_empty() {
         manual
@@ -525,4 +530,16 @@ mod tests {
         apply(&mut state, &Value::Null, "assign", "obs64.exe", "");
         assert_eq!(assignment(&state, &app), "unassigned");
     }
+}
+
+#[test]
+fn actual_audio_location_wins_over_the_requested_chip_only_while_stuck() {
+    let state=serde_json::json!({"ruleEdits":{"weixin.exe":"chat"},"speakers":[
+    {"id":"media","enabled":true},{"id":"chat","enabled":true}]});
+    let mut app=serde_json::json!({"name":"weixin.exe","mismatch":true,"actual":"media"});
+    assert_eq!(assignment(&state,&app),"media");
+    app["actual"]=serde_json::json!("unassigned");
+    assert_eq!(assignment(&state,&app),"unassigned");
+    app["mismatch"]=serde_json::json!(false);
+    assert_eq!(assignment(&state,&app),"chat");
 }

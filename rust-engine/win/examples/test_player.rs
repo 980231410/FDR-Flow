@@ -36,9 +36,21 @@ fn main() -> Result<()> {
     // Keep its real WASAPI stream on the original endpoint until the second change.
     let mut ignore_first = dir.join("miss-first.signal").is_file();
     let mut missed = false;
+    let mut missed_moves = 0;
+    // The controller can arm a fresh miss for each live virtual-to-virtual move.
+    let mut skip = 0;
     while begin.elapsed() < Duration::from_secs(55) && !dir.join("finish.signal").exists() {
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
         let mut endpoint = owned(unsafe { device.GetId()? });
+        if !ignore_first && dir.join("miss-next.signal").exists() {
+            skip = fs::read_to_string(dir.join("miss-next.signal"))?
+                .trim()
+                .parse::<u8>()?
+                .clamp(1, 2);
+            fs::remove_file(dir.join("miss-next.signal"))?;
+            ignore_first = true;
+            missed = false;
+        }
         if ignore_first && !id.is_empty() && sink.is_some() {
             if endpoint != id {
                 if !missed {
@@ -47,7 +59,11 @@ fn main() -> Result<()> {
                 }
                 endpoint.clone_from(&id);
             } else if missed {
-                ignore_first = false;
+                missed_moves += 1;
+                skip = skip.saturating_sub(1);
+                ignore_first = skip > 0;
+                missed = false;
+                writeln!(log, "rebind={missed_moves}")?;
                 fs::write(dir.join("rebound.signal"), id.as_bytes())?;
             }
         }
