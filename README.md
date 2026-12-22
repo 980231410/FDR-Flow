@@ -2,12 +2,12 @@
 <h1 align="center">FDR Flow</h1>
 <p align="center"><strong>Windows 实时音频路由与混音工具</strong></p>
 <p align="center">
-  <a href="https://github.com/980231410/FDR-Flow/releases/download/v1.3.0/FDR.Flow-Setup-1.3.0-x64.exe"><strong>下载 Windows x64 版 · 1.3.0</strong></a>　·　
+  <a href="https://github.com/980231410/FDR-Flow/releases/latest"><strong>下载 Windows x64 最新发布版</strong></a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　<a href="https://github.com/980231410/FDR-Flow/issues">反馈问题</a>　·　
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.3.0** 支持已接管应用在六个通道间实时切换，OBS 可直接按通道录制。[查看本次更新](https://github.com/980231410/FDR-Flow/releases/tag/v1.3.0)
+**1.3.0** 支持已接管应用在六个通道间实时切换，OBS 可直接按通道录制。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="100%" alt="混音矩阵，独立控制个人监听、直播输出和语音通话"></a>
