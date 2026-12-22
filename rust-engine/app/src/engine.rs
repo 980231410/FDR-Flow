@@ -99,7 +99,7 @@ impl Engine {
     }
     pub fn retry(&self, key: &str) {
         let mut r = self.shared.request.lock().unwrap();
-        if r.retries.len() < 13 && !r.retries.iter().any(|k| k == key) {
+        if r.retries.len() < 14 && !r.retries.iter().any(|k| k == key) {
             r.retries.push(key.to_string());
             let _ = self.shared.wake.try_send(());
         }

@@ -1,10 +1,10 @@
 //! Test only a child we launched, using the existing line protocol. No desktop
 //! pointer motion, global keystrokes, real device access or user profile writes.
-use anyhow::{Context, Result, bail, ensure};
-use crossbeam_channel::{Receiver, bounded};
+use anyhow::{bail, ensure, Context, Result};
+use crossbeam_channel::{bounded, Receiver};
 use flow_contracts::Profile;
-use flow_control::session::{Action, Coordinator, preview_messages};
-use serde_json::{Value, json};
+use flow_control::session::{preview_messages, Action, Coordinator};
+use serde_json::{json, Value};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},

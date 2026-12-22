@@ -14,7 +14,7 @@ use std::{
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemTime, GetTickCount64};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-const N: usize = 13;
+const N: usize = 14;
 fn now() -> u64 {
     unsafe { GetTickCount64() }
 }

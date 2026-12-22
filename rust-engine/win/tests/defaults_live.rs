@@ -163,7 +163,7 @@ fn defaults_roles_priority_and_release() -> Result<()> {
     })();
     let exit = hub.finish()?;
     ensure!(
-        exit.disabled == 13 && exit.error.is_empty(),
+        exit.disabled == 14 && exit.error.is_empty(),
         "release error {}",
         exit.error
     );

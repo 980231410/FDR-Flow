@@ -60,7 +60,7 @@ var
 procedure InitializeWizard;
 begin
   IsUpgrade := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\FDRFlow.Windows.x64_is1');
-  DriverPage := CreateOutputProgressPage('正在准备 USB/IP 驱动', 'FDR Flow 需要此驱动来创建 13 个虚拟音频设备。');
+  DriverPage := CreateOutputProgressPage('正在准备 USB/IP 驱动', 'FDR Flow 需要此驱动来创建 14 个虚拟音频设备。');
   DeviceHint := TNewStaticText.Create(WizardForm);
   DeviceHint.Parent := WizardForm.InstallingPage;
   DeviceHint.Left := WizardForm.ProgressGauge.Left;
@@ -69,7 +69,7 @@ begin
   DeviceHint.Width := WizardForm.ProgressGauge.Width;
   DeviceHint.Height := ScaleY(92);
   DeviceHint.WordWrap := True;
-  DeviceHint.Caption := '首次安装或首次打开软件时，Windows 识别 13 个音频设备可能需要几分钟。请耐心等待。' + #13#10 + #13#10 +
+  DeviceHint.Caption := '首次安装或首次打开软件时，Windows 识别 14 个音频设备可能需要几分钟。请耐心等待。' + #13#10 + #13#10 +
     '快速启动默认开启。退出后会禁用设备，并保留轻量宿主以便下次快速连接。可在“设置 → 设备管理”中关闭。';
 end;
 
@@ -192,7 +192,7 @@ begin
   try
     Form.Caption := '卸载 FDR Flow · 清理选项';
     Form.Position := poScreenCenter;
-    Devices := OptionBox(Form, 14, '移除 13 个共享虚拟设备及其注册记录（含 FD Mixer）', True);
+    Devices := OptionBox(Form, 14, '移除 14 个共享虚拟设备及其注册记录（含 FD Mixer）', True);
     Note(Form, 41, '包括 8 个虚拟扬声器和 5 个虚拟麦克风。需要管理员授权，与 FD Mixer 共用端点，旧版也会受影响。');
     Profile := OptionBox(Form, 82, '删除个人配置及音效预设', False);
     Note(Form, 109, '删除当前用户的路由、应用规则、音效收藏及偏好设置。此操作无法撤销。');
@@ -389,7 +389,7 @@ begin
   if CurUninstallStep <> usUninstall then Exit;
   if not UninstallSilent then UninstallProgressForm.Show;
   if DeleteDevices then begin
-    UninstallProgressForm.StatusLabel.Caption := '正在清理 13 个共享虚拟设备…';
+    UninstallProgressForm.StatusLabel.Caption := '正在清理 14 个共享虚拟设备…';
     UninstallProgressForm.Update;
     if not RemoveDevices then Abort;
   end;
@@ -543,8 +543,8 @@ begin
   Log(S);
   if Pos('FD_PORTS=', S) <> 1 then Exit;
   Count := StrToIntDef(Copy(S, 10, 4), 0);
-  WizardForm.ProgressGauge.Position := WizardForm.ProgressGauge.Max * Count div 13;
-  WizardForm.FilenameLabel.Caption := 'Windows 已就绪 ' + IntToStr(Count) + ' / 13';
+  WizardForm.ProgressGauge.Position := WizardForm.ProgressGauge.Max * Count div 14;
+  WizardForm.FilenameLabel.Caption := 'Windows 已就绪 ' + IntToStr(Count) + ' / 14';
 end;
 
 procedure RetireAudioFile(RelativeName, Expected: String);

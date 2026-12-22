@@ -69,6 +69,12 @@ pub fn current_session() -> io::Result<u32> {
     session(std::process::id()).ok_or_else(io::Error::last_os_error)
 }
 pub fn list() -> Result<Vec<(u32, String)>> {
+    Ok(tree()?
+        .into_iter()
+        .map(|(pid, _, exe)| (pid, exe))
+        .collect())
+}
+pub fn tree() -> Result<Vec<(u32, u32, String)>> {
     unsafe {
         let h = Handle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0))?;
         let mut entry: PROCESSENTRY32W = zeroed();
@@ -76,7 +82,11 @@ pub fn list() -> Result<Vec<(u32, String)>> {
         let mut rows = Vec::new();
         let mut more = Process32FirstW(h.0, &mut entry);
         while more != 0 {
-            rows.push((entry.th32ProcessID, text(&entry.szExeFile)));
+            rows.push((
+                entry.th32ProcessID,
+                entry.th32ParentProcessID,
+                text(&entry.szExeFile),
+            ));
             more = Process32NextW(h.0, &mut entry)
         }
         Ok(rows)

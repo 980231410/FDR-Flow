@@ -30,7 +30,8 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn ready(&self) -> bool {
         self.connected
-            && self.ports.len() == 13
+            && self.ports.len() >= 13
+            && self.ports.len() <= 14
             && self.ports.iter().all(|p| {
                 !p.busy
                     && !p.id.is_empty()
@@ -271,7 +272,7 @@ fn session(
     }
     let (mut pipe, pid) = connect(root)?;
     ctl.reoffer();
-    let mut previous: Option<[DeviceRequest; 13]> = None;
+    let mut previous: Option<[DeviceRequest; 14]> = None;
     let mut last_preferences: Option<Preferences> = None;
     let mut last_request: Option<Arc<Profile>> = None;
     let mut last_generation = -1;
@@ -312,7 +313,8 @@ fn session(
             .as_ref()
             .is_some_and(|p| Arc::ptr_eq(p, &state))
         {
-            let layout = state.device_layout();
+            let mut layout = state.device_layout();
+            layout[13].enabled &= crate::managed::supported();
             if previous.as_ref() != Some(&layout) {
                 update = true;
                 previous = Some(layout)
@@ -339,7 +341,7 @@ fn session(
             ensure!(ctl.connected(), "PCM 共享内存未完成握手");
             let ports = reply.ports.unwrap_or_default();
             ensure!(
-                ports.len() <= 13
+                ports.len() <= 14
                     && ports
                         .iter()
                         .enumerate()
@@ -394,7 +396,7 @@ pub fn prepare(root: &Path, mut progress: impl FnMut(usize)) -> Result<i32> {
             progress(n);
             last = Some(n)
         }
-        if n == 13 {
+        if n == 14 {
             break true;
         }
         if start.elapsed().as_secs() >= 480
@@ -409,7 +411,7 @@ pub fn prepare(root: &Path, mut progress: impl FnMut(usize)) -> Result<i32> {
     let end = hub.finish()?;
     Ok(if !success {
         5
-    } else if end.disabled == 13 && end.error.is_empty() {
+    } else if end.disabled == 14 && end.error.is_empty() {
         0
     } else {
         6

@@ -57,8 +57,15 @@ impl Profile {
             }),
         }
     }
-    pub fn device_layout(&self) -> [DeviceRequest; 13] {
+    pub fn device_layout(&self) -> [DeviceRequest; 14] {
         std::array::from_fn(|i| {
+            if i == 13 {
+                return DeviceRequest {
+                    key: port_key(i),
+                    name: "FDR Flow Input".into(),
+                    enabled: self.speakers[..6].iter().any(|s| s.active()),
+                };
+            }
             let (alias, enabled) = if i < 8 {
                 (&self.speakers[i].alias, self.speakers[i].active())
             } else {
@@ -109,6 +116,9 @@ impl Profile {
     }
 }
 pub fn port_key(i: usize) -> String {
+    if i == 13 {
+        return "input:managed".into();
+    }
     if i < 8 {
         format!("speaker:{}", INPUTS[i])
     } else {
@@ -176,7 +186,7 @@ pub struct Preferences {
 pub struct Command<'a> {
     pub action: &'static str,
     pub buffer: Option<&'a str>,
-    pub layout: Option<&'a [DeviceRequest; 13]>,
+    pub layout: Option<&'a [DeviceRequest; 14]>,
     pub keep_alive: Option<bool>,
     pub defaults: Option<Preferences>,
     pub prepare_only: bool,

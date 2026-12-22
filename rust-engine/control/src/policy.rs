@@ -195,6 +195,24 @@ pub fn destination<'a>(
     let row = p.speakers[..6]
         .iter()
         .find(|r| r.id == target && r.active())?;
+    // On a managed host each app keeps one Windows endpoint. Logical moves
+    // between the six stems never request a new application playback device.
+    if let Some(input) = ports
+        .iter()
+        .find(|p| p.key == "input:managed" && p.wanted != Some(false))
+    {
+        return dev
+            .iter()
+            .find(|d| {
+                input.enabled
+                    && !input.busy
+                    && input.error.is_empty()
+                    && d.r#virtual
+                    && !d.input
+                    && same(&d.id, &input.id)
+            })
+            .map(|d| d.id.as_str());
+    }
     let port = ports.iter().find(|d| {
         d.enabled
             && !d.busy

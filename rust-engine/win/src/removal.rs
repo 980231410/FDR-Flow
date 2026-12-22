@@ -79,7 +79,7 @@ struct Plan {
 }
 impl Plan {
     fn new(n: u8) -> Result<Self> {
-        ensure!((1..=13).contains(&n), "设备序号越界");
+        ensure!((1..=14).contains(&n), "设备序号越界");
         let base = format!(r"USB\VID_FFFF&PID_FD{n:02X}");
         let root = format!(r"{base}\FDMIXER-{n:02}");
         let interface = format!("{base}&MI_00");
@@ -118,7 +118,7 @@ impl Plan {
                 ids.push(format!(r"{interface}\{instance}"))
             }
         }
-        let (flow, prefix) = if n <= 8 {
+        let (flow, prefix) = if n <= 8 || n == 14 {
             ("Render", "{0.0.0.00000000}.")
         } else {
             ("Capture", "{0.0.1.00000000}.")
@@ -196,7 +196,7 @@ pub fn uninstall(mut log: impl FnMut(u8, &str, &str)) -> Result<i32> {
         return Ok(3);
     }
     let mut exit = 0;
-    for n in 1..=13 {
+    for n in 1..=14 {
         match Plan::new(n).and_then(|plan| plan.execute()) {
             Ok(s) => {
                 log(n, s, "");
@@ -218,13 +218,13 @@ fn reject_unknown_instances() {
     assert!(!guid("{00000000-0000-0000-0000-000000000000}"));
     assert!(guid("{b3f8fa53-0004-438e-9003-51a46e139bfc}"));
     assert!(!guid(r"{b3f8fa53-0004-438e-9003-51a46e139bfc}\Else"));
-    assert!(Plan::new(0).is_err() && Plan::new(14).is_err())
+    assert!(Plan::new(0).is_err() && Plan::new(15).is_err())
 }
 #[test]
 #[ignore = "read-only ownership audit, does not call SetupAPI removal"]
 fn ownership_is_exact() {
     let mut owned = 0;
-    for n in 1..=13 {
+    for n in 1..=14 {
         let plan = Plan::new(n).unwrap();
         println!(
             "port {n}: present={} interfaces={} registrations={}",
@@ -237,5 +237,5 @@ fn ownership_is_exact() {
             owned += 1
         }
     }
-    assert_eq!(owned, 13)
+    assert_eq!(owned, 14)
 }

@@ -170,7 +170,7 @@ fn test(root: PathBuf) -> Result<()> {
         exit.disabled, exit.retained, exit.error
     );
     ensure!(
-        exit.disabled == 13 && exit.retained && exit.error.is_empty(),
+        exit.disabled == 14 && exit.retained && exit.error.is_empty(),
         "release failed"
     );
     ensure!(initial == roles(), "defaults changed");

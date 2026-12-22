@@ -152,7 +152,9 @@ impl Host {
             s.check = true;
             s.attempts = 0;
             s.retry = 0;
-            map.clear(i as u32);
+            if i < 13 {
+                map.clear(i as u32);
+            }
         }
         self.map = Some(map);
         self.timer = Some(Timer::begin());
@@ -273,7 +275,10 @@ impl Host {
             slot.cooling = !u.storage(false);
         }
         if enable {
-            u.bind(self.map.as_ref())?;
+            // Process-loopback mode: application speakers are write-only. Never feed
+            // their OBS mirror back into the shared mixer.
+            let bus_only = i < 6 && self.layout[13].enabled;
+            u.bind(self.map.as_ref().filter(|_| !bus_only))?;
         }
         if st.busy {
             if fresh || st.enabled != enable || std::env::var_os("FD_STARTUP_TRACE").is_some() {
@@ -509,7 +514,7 @@ impl Host {
                 }
                 let input = &mut self.defaults.as_mut().unwrap()[1];
                 if input.allowed.as_ref().is_some_and(|id| {
-                    (8..N).any(|i| &self.status[i].id == id && !self.layout[i].enabled)
+                    (8..13).any(|i| &self.status[i].id == id && !self.layout[i].enabled)
                 }) {
                     let choice = input.allowed.clone();
                     if let Err(e) = input.restore(self.audio.as_ref().unwrap(), None) {

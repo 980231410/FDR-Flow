@@ -51,7 +51,7 @@ fn exercise_layout(active: usize) {
     }
     assert!(expected.iter().all(|v| !v.is_empty()));
     let layout = plan.device_layout();
-    assert_eq!(layout.iter().filter(|d| d.enabled).count(), active);
+    assert_eq!(layout.iter().filter(|d| d.enabled).count(), active + 1);
     let mut pid = 0;
     let count = std::env::var("FLOW_CYCLES")
         .ok()
@@ -109,7 +109,7 @@ fn exercise_layout(active: usize) {
         );
         assert!(handshake);
         assert_eq!(actual, active);
-        assert_eq!(result.disabled, 13);
+        assert_eq!(result.disabled, 14);
         assert!(result.retained && result.error.is_empty());
         if pid == 0 {
             pid = result.pid;

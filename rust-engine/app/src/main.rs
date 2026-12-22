@@ -114,7 +114,7 @@ fn run() -> Result<i32> {
             println!("FD_PORTS={n}");
             let _ = std::io::stdout().flush();
             log.logger
-                .event("prepare", "progress", "", format!("{n}/13"));
+                .event("prepare", "progress", "", format!("{n}/14"));
         });
         log.finish();
         return result;

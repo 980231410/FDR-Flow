@@ -338,7 +338,7 @@ impl Desktop {
     fn refresh_tip(&mut self, view: &View) {
         let text = if view.scan.ports.iter().any(|p| !p.error.is_empty()) {
             "FDR Flow · 设备异常，打开设置查看"
-        } else if view.scan.ports.len() < 13 || view.scan.ports.iter().any(|p| p.busy) {
+        } else if view.scan.ports.len() < 14 || view.scan.ports.iter().any(|p| p.busy) {
             "FDR Flow · 正在连接设备"
         } else {
             "FDR Flow"

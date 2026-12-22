@@ -309,7 +309,7 @@ component PortGrid inherits Rectangle {
 }
 
 component SystemDevices inherits Rectangle {
-    outputs := PortGrid { y: 0px; devices: SettingsData.speakers; title: "虚拟扬声器"; }
+    outputs := PortGrid { y: 0px; devices: SettingsData.speakers; title: "虚拟扬声器与应用入口"; }
     inputs := PortGrid { y: outputs.height + 14px; devices: SettingsData.mixes; title: "虚拟麦克风"; }
     Hint {
         y: inputs.y + inputs.height + 2px; height: 26px;
@@ -319,7 +319,7 @@ component SystemDevices inherits Rectangle {
     Hint {
         y: inputs.y + inputs.height + 31px; height: 42px; width: parent.width;
         horizontal-alignment: center; wrap: word-wrap;
-        text: "[作者的话]别催了，一直等待连接不是卡住，是13个设备在USB/IP里排队，想做驱动但没钱买微软签名，先凑合用吧。";
+        text: "[作者的话]别催了，一直等待连接不是卡住，是14个设备在USB/IP里排队，想做驱动但没钱买微软签名，先凑合用吧。";
     }
 }
 

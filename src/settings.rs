@@ -705,7 +705,16 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
             update(d.get_inputs(), options, |v| d.set_inputs(v));
         }
         "system" => {
-            update(d.get_speakers(), ports(state, scan, false), |v| {
+            let mut speakers=ports(state,scan,false);
+            let entry=port(scan,"input:managed");
+            let mut input=channel("monitor");
+            input.title="FDR Flow Input".into();
+            input.value=if entry["retryable"]==true {"input:managed".into()}else{"".into()};
+            input.marked=entry["enabled"]==true && entry["busy"]!=true;
+            input.local=!input.marked && entry["busy"]!=true && !s(&entry["id"]).is_empty();
+            input.detail=if !s(&entry["error"]).is_empty() {"应用入口连接失败"}else if input.marked {"应用接收端 · 请勿录制"}else if input.local {"已停用"}else{"正在准备应用入口"}.into();
+            speakers.push(input);
+            update(d.get_speakers(), speakers, |v| {
                 d.set_speakers(v)
             });
             update(d.get_mixes(), ports(state, scan, true), |v| d.set_mixes(v));
