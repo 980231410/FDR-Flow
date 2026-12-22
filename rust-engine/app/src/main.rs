@@ -147,6 +147,28 @@ fn run() -> Result<i32> {
         state.windows_input.clear();
         state.windows_output.clear();
         state.fast_start = true;
+        // Isolated release smoke test: never route unrelated desktop applications.
+        // Only accept the fixture running from this exact Validation directory.
+        let mut scope = 0;
+        if dir.join("route-player.pid").is_file() {
+            let pid = std::fs::read_to_string(dir.join("route-player.pid"))?
+                .trim()
+                .parse::<u32>()?;
+            let owner = flow_win::process::Process::open(pid)?;
+            let path = owner.path()?;
+            anyhow::ensure!(
+                owner.alive()
+                    && owner.app_id().is_none()
+                    && flow_win::process::session(pid)
+                        == Some(flow_win::process::current_session()?)
+                    && flow_win::process_path_same(
+                        &dir.join("FlowRouteSignal.exe"),
+                        Path::new(&path)
+                    ),
+                "无效的验证进程"
+            );
+            scope = pid;
+        }
         let log = Journal::open(&dir, "error");
         let result = desktop::run(desktop::Options {
             root: root.to_owned(),
@@ -156,7 +178,7 @@ fn run() -> Result<i32> {
             store,
             log: log.logger.clone(),
             tray_only: true,
-            scope: Some(0),
+            scope: Some(scope),
         });
         log.finish();
         return result;

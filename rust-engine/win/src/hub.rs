@@ -30,8 +30,7 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn ready(&self) -> bool {
         self.connected
-            && self.ports.len() >= 13
-            && self.ports.len() <= 14
+            && self.ports.len() == 14
             && self.ports.iter().all(|p| {
                 !p.busy
                     && !p.id.is_empty()

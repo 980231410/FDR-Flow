@@ -1,6 +1,7 @@
 //! Managed process routing. Each source has exactly one target per audio block.
 //! The driver mix is drained separately and never added to these rows.
-use crate::{Block, Matrix, SAMPLES};
+use crate::{Block, Matrix, Source, SAMPLES};
+pub const CAPACITY: usize = 32;
 use flow_rt::PcmReader;
 use std::sync::{
     atomic::{AtomicU8, Ordering},
@@ -51,6 +52,15 @@ impl ManagedInput {
     pub fn mix(&mut self, matrix: &mut Matrix, scratch: &mut Block, now: u64) -> Option<usize> {
         let target = self.destination.get();
         let t = self.reader.pull(scratch, -20, now);
+        if let Some(i) = target {
+            let source = Source {
+                transfer: t,
+                port: self.reader.info(-20),
+                capture: 10,
+                ..Default::default()
+            };
+            matrix.merge_input(i, source);
+        }
         if t.ready && t.received < SAMPLES {
             self.shortages += 1;
         }

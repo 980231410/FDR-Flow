@@ -353,6 +353,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
             sampler.sample(time, &mut samples);
             if samples != previous_apps {
                 std::mem::swap(&mut previous_apps, &mut samples);
+                dirty = true;
                 need_route = true;
                 update = true;
             }
@@ -363,6 +364,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                 &snapshot.ports,
                 snapshot.pid,
                 dirty,
+                &init.catalog,
+                &previous_apps,
             )? {
                 dirty = false
             }

@@ -81,9 +81,9 @@ fn preference_and_real_signal() -> Result<()> {
         }
     }
     profile.mixes[0].enabled = true;
-    profile.speaker_mut(0).enabled = true;
-    profile.speaker_mut(2).enabled = true;
-    profile.speaker_mut(1).enabled = true;
+    for i in 0..6 {
+        profile.speaker_mut(i).enabled = true;
+    }
     let session = Session {
         path: Some(c.path.clone()),
         name: exe.to_lowercase(),
@@ -102,20 +102,19 @@ fn preference_and_real_signal() -> Result<()> {
         scope: Some(pid),
     })?;
     let result = (|| -> Result<()> {
-        for (round, (index, goal)) in [(2, "media"), (1, "chat"), (0, "game"), (2, "media")]
-            .into_iter()
-            .enumerate()
+        for (round, (index, goal)) in [
+            (2, "media"),
+            (1, "chat"),
+            (0, "game"),
+            (3, "browser"),
+            (4, "aux1"),
+            (5, "aux2"),
+            (2, "media"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            if round > 0 && folder.join("miss-first.signal").is_file() {
-                let signal = folder.join("miss-next.signal");
-                std::fs::write(&signal, if round == 2 { "2" } else { "1" })?;
-                let start = Instant::now();
-                while signal.exists() {
-                    ensure!(start.elapsed() < Duration::from_secs(2), "player not armed");
-                    thread::sleep(Duration::from_millis(10))
-                }
-            }
-            if goal != "media" || profile.profile_revision > 0 {
+            if round > 0 {
                 Arc::make_mut(&mut profile.rule_edits).insert(key.clone(), goal.into());
                 profile.profile_revision += 1;
                 engine.set(Arc::new(profile.clone()));
@@ -123,14 +122,16 @@ fn preference_and_real_signal() -> Result<()> {
             let start = Instant::now();
             loop {
                 let v = engine.view();
-                if let Some(port) = v
+                if let Some(_port) = v
                     .scan
                     .ports
                     .get(index)
                     .filter(|s| s.enabled && !s.id.is_empty())
                 {
-                    let want = endpoint_id(&port.id);
+                    let want = endpoint_id(&v.scan.ports[13].id);
                     if v.meter.peaks[index * 2] > 0.0001
+                        && v.meter.blocks[index].real > 0
+                        && (0..6).all(|i| i == index || v.meter.peaks[2 * i] < 0.0001)
                         && v.scan
                             .apps
                             .iter()
@@ -184,8 +185,8 @@ fn preference_and_real_signal() -> Result<()> {
     result?;
     if folder.join("miss-first.signal").is_file() {
         ensure!(
-            text.contains("rebind=5"),
-            "not all five missed changes were exercised"
+            text.contains("rebind=1") && !text.contains("rebind=2"),
+            "unexpected physical endpoint rebind while moving internal buses"
         );
         ensure!(
             folder.join("missed.signal").exists() && folder.join("rebound.signal").exists(),

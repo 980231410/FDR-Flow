@@ -30,7 +30,7 @@ SetupLogging=yes
 Name: "zhcn"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Messages]
-WelcomeLabel2=安装程序将为当前用户安装 FDR Flow，并准备 8 个虚拟扬声器和 5 个虚拟麦克风。%n%n首次启用时，Windows 识别设备可能需要几分钟。快速启动默认开启，关闭软件后会保留轻量设备宿主，方便下次打开。可在“设置 → 设备管理”中关闭。%n%n安装程序会自动安装缺少的 USB/IP 驱动，或尝试修复不完整的安装。请允许 Windows 管理员授权。更新时会自动退出原安装目录中的 FDR Flow 并恢复音频路由，混音将短暂中断。
+WelcomeLabel2=安装程序将为当前用户安装 FDR Flow，并准备 8 个虚拟扬声器、5 个虚拟麦克风和 1 个应用入口。%n%n首次启用时，Windows 识别设备可能需要几分钟。快速启动默认开启，关闭软件后会保留轻量设备宿主，方便下次打开。可在“设置 → 设备管理”中关闭。%n%n安装程序会自动安装缺少的 USB/IP 驱动，或尝试修复不完整的安装。请允许 Windows 管理员授权。更新时会自动退出原安装目录中的 FDR Flow 并恢复音频路由，混音将短暂中断。
 FinishedLabel=FDR Flow 已安装。打开软件后将按混音页面的通道与混音设置启用设备。
 
 [InstallDelete]
@@ -193,7 +193,7 @@ begin
     Form.Caption := '卸载 FDR Flow · 清理选项';
     Form.Position := poScreenCenter;
     Devices := OptionBox(Form, 14, '移除 14 个共享虚拟设备及其注册记录（含 FD Mixer）', True);
-    Note(Form, 41, '包括 8 个虚拟扬声器和 5 个虚拟麦克风。需要管理员授权，与 FD Mixer 共用端点，旧版也会受影响。');
+    Note(Form, 41, '包括 8 个虚拟扬声器、5 个虚拟麦克风和 1 个应用入口。需要管理员授权，与 FD Mixer 共用端点，旧版也会受影响。');
     Profile := OptionBox(Form, 82, '删除个人配置及音效预设', False);
     Note(Form, 109, '删除当前用户的路由、应用规则、音效收藏及偏好设置。此操作无法撤销。');
     Driver := OptionBox(Form, 148, '卸载 USBip 驱动（其他软件可能依赖）', False);
@@ -595,7 +595,7 @@ begin
     AddQuotes(ExpandConstant('{uninstallexe}')) + ' /FLOWOPTIONS=1 /SILENT /NORESTART') then
     Log('Could not update uninstall command');
   RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\FDRFlow.Windows.x64_is1', 'QuietUninstallString');
-  WizardForm.StatusLabel.Caption := '正在准备 8 个虚拟扬声器和 5 个虚拟麦克风…';
+  WizardForm.StatusLabel.Caption := '正在准备 8 个虚拟扬声器、5 个虚拟麦克风和 1 个应用入口…';
   WizardForm.FilenameLabel.Caption := '正在检查已有音频设备…';
   WizardForm.ProgressGauge.Position := 0;
   Prepared := ExecAndLogOutput(ExpandConstant('{app}\FDR Flow.exe'), '--prepare-devices',

@@ -63,6 +63,9 @@ pub struct Patch {
     pub output: Swap<Playback>,
     pub inputs: [Swap<Box<dyn InputPort>>; 2],
     pub mirrors: [Swap<PcmWriter>; 2],
+    pub managed: bool,
+    pub sessions: [Swap<managed::ManagedInput>; managed::CAPACITY],
+    pub buses: [Swap<PcmWriter>; 6],
 }
 pub struct Clock {
     tx: Sender<Box<Patch>>,
@@ -146,6 +149,9 @@ struct Render {
     monitor: Option<Playback>,
     inputs: [Option<Box<dyn InputPort>>; 2],
     mirrors: [Option<PcmWriter>; 2],
+    managed: bool,
+    sessions: [Option<managed::ManagedInput>; managed::CAPACITY],
+    buses: [Option<PcmWriter>; 6],
 }
 impl Render {
     fn new(io: EngineIo) -> Self {
@@ -156,11 +162,21 @@ impl Render {
             monitor: None,
             inputs: Default::default(),
             mirrors: Default::default(),
+            managed: false,
+            sessions: Default::default(),
+            buses: Default::default(),
         }
     }
     fn apply(&mut self, patch: &mut Patch) {
         let g = &patch.graph;
         let prior = &self.graph;
+        self.managed = patch.managed;
+        for (change, slot) in patch.sessions.iter_mut().zip(&mut self.sessions) {
+            change.apply(slot);
+        }
+        for (change, slot) in patch.buses.iter_mut().zip(&mut self.buses) {
+            change.apply(slot);
+        }
         let changed = patch.output.apply(&mut self.monitor);
         if let Some(output) = &mut self.monitor {
             if prior.listen != g.listen
@@ -260,8 +276,14 @@ impl Render {
     fn tick(&mut self, now: u64) {
         let g = &self.graph;
         self.matrix.begin();
+        if self.managed {
+            let mut scratch = [0.; SAMPLES];
+            for input in self.sessions.iter_mut().flatten() {
+                input.mix(&mut self.matrix, &mut scratch, now);
+            }
+        }
         for (i, r) in g.rows.iter().enumerate() {
-            if !r.active {
+            if !r.active || (self.managed && i < 6) {
                 continue;
             }
             let start = Instant::now();
@@ -288,6 +310,13 @@ impl Render {
             self.matrix.input(i, source);
         }
         self.matrix.render(g, now);
+        if self.managed {
+            for (i, sink) in self.buses.iter_mut().enumerate() {
+                if let Some(sink) = sink {
+                    sink.write(&self.matrix.rows[i]);
+                }
+            }
+        }
         if self.matrix.telemetry_due() {
             let out = std::array::from_fn(|j| self.io.control().info(8 + j));
             let stats = self.monitor.as_ref().map(Playback::stats);

@@ -39,11 +39,7 @@ pub mod hub;
 pub mod inventory;
 pub mod routes;
 pub mod sessions;
-pub mod managed {
-    pub fn supported() -> bool {
-        true
-    }
-}
+pub mod managed;
 pub fn process_path_same(a: &std::path::Path, b: &std::path::Path) -> bool {
     let equal = |a: &std::path::Path, b: &std::path::Path| {
         flow_control::catalog::same(

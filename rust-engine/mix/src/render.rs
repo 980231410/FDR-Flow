@@ -181,6 +181,13 @@ impl Matrix {
     pub fn input(&mut self, i: usize, s: Source) {
         self.source[i] = s
     }
+    pub(crate) fn merge_input(&mut self, i: usize, src: Source) {
+        if !self.source[i].transfer.ready
+            || src.transfer.received > self.source[i].transfer.received
+        {
+            self.input(i, src);
+        }
+    }
     pub fn render(&mut self, g: &Graph, now: u64) {
         let sequence = self.meter.sequence;
         self.meter.generation = g.generation;

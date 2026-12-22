@@ -64,7 +64,8 @@ impl Port {
             match index {
                 0 => patch.output = Swap::Set(None),
                 1 | 2 => patch.inputs[index - 1] = Swap::Set(None),
-                _ => patch.mirrors[index - 3] = Swap::Set(None),
+                3 | 4 => patch.mirrors[index - 3] = Swap::Set(None),
+                _ => patch.buses[index - 5] = Swap::Set(None),
             }
             self.generation = self.generation.wrapping_add(1);
         }
@@ -95,7 +96,11 @@ impl Port {
                 Live::Capture(c.worker, info)
             }
             Open::Mirror(m) => {
-                patch.mirrors[index - 3] = Swap::Set(Some(m.writer));
+                if index >= 5 {
+                    patch.buses[index - 5] = Swap::Set(Some(m.writer));
+                } else {
+                    patch.mirrors[index - 3] = Swap::Set(Some(m.writer));
+                }
                 Live::Mirror(m.worker)
             }
         });
@@ -195,7 +200,8 @@ impl Port {
                             )?;
                             Ok(Open::Capture(c, stats))
                         }),
-                        _ => Mirror::open(r.id).map(Open::Mirror),
+                        3 | 4 => Mirror::open(r.id).map(Open::Mirror),
+                        _ => Mirror::open_bus(r.id).map(Open::Mirror),
                     };
                     let _ = tx.send(v);
                 });
@@ -218,7 +224,9 @@ impl Port {
 }
 pub struct Ports {
     pub audition: Option<flow_contracts::Audition>,
-    ports: [Port; 5],
+    ports: [Port; 11],
+    sessions: crate::managed::Sessions,
+    managed: bool,
     assets: Arc<Assets>,
     next: u64,
     graph: Graph,
@@ -231,6 +239,8 @@ impl Ports {
     pub fn new(root: &Path) -> Self {
         Self {
             ports: Default::default(),
+            sessions: Default::default(),
+            managed: false,
             assets: Arc::new(Assets::new(root.to_owned())),
             next: 0,
             graph: Graph::default(),
@@ -269,6 +279,8 @@ impl Ports {
         ports: &[PortStatus],
         pid: u32,
         changed: bool,
+        catalog: &flow_control::catalog::Catalog,
+        apps: &[flow_control::catalog::Session],
     ) -> Result<bool> {
         if !clock.ready() {
             return Ok(false);
@@ -280,7 +292,7 @@ impl Ports {
         self.next = time + 400;
         let mut update = changed || !self.configured || pid != self.host_pid;
         self.errors.clear();
-        let mut wanted: [Option<Request>; 5] = Default::default();
+        let mut wanted: [Option<Request>; 11] = Default::default();
         let mut ready = Graph::ready(ports);
         for i in 0..13 {
             if !ready[i] {
@@ -343,6 +355,35 @@ impl Ports {
             }
         }
         let mut patch = Patch::default();
+        let input = ports
+            .get(13)
+            .filter(|d| d.key == "input:managed" && d.wanted != Some(false));
+        let managed = input.is_some();
+        patch.managed = managed;
+        let sink = input.filter(|d| d.enabled && !d.busy && !d.id.is_empty() && d.error.is_empty());
+        update |= managed != self.managed;
+        if managed {
+            for i in 0..6 {
+                if ready[i] && p.speakers[i].active() {
+                    wanted[i + 5] = Some(Request {
+                        id: ports[i].id.clone(),
+                        mode: 10,
+                        echo: None,
+                    });
+                }
+            }
+        }
+        let sessions_changed = self.sessions.sync(
+            &mut patch,
+            p,
+            catalog,
+            apps,
+            sink.map(|s| s.id.as_str()),
+            time,
+            &mut self.errors,
+        );
+        update |= sessions_changed;
+        let mut bindings = false;
         for (i, (slot, request)) in self.ports.iter_mut().zip(wanted).enumerate() {
             let fx = if (1..=2).contains(&i) {
                 flow_voice::Fx::from(p.speakers[5 + i].as_ref())
@@ -354,6 +395,7 @@ impl Ports {
                 slot.retry = 0
             }
             update |= ok;
+            bindings |= ok;
             if !slot.error.is_empty() {
                 self.errors.push(slot.error.clone())
             }
@@ -381,6 +423,14 @@ impl Ports {
             0
         };
         let mut g = Graph::compile(p, ready, source, output, self.graph.generation);
+        if managed {
+            for i in 0..6 {
+                if ready[i] && p.speakers[i].active() {
+                    g.rows[i].active = true;
+                    g.rows[i].mirror = true;
+                }
+            }
+        }
         g.audition(self.audition, p, ready);
         let topology = !self.configured
             || g.virtual_out != self.graph.virtual_out
@@ -392,7 +442,13 @@ impl Ports {
         if topology {
             g.generation += 1
         }
-        if !self.configured || g != self.graph {
+        if !self.configured
+            || g != self.graph
+            || bindings
+            || sessions_changed
+            || managed != self.managed
+        {
+            self.managed = managed;
             patch.graph = g;
             clock.publish(Box::new(patch))?;
             self.graph = g;
