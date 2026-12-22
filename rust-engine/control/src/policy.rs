@@ -255,6 +255,9 @@ pub struct Policy<B> {
     last_owner: HashMap<String, u32>,
     hints: HashMap<String, String>,
     deferred: HashSet<String>,
+    // A stale process can outlive its last WASAPI session. Park only the
+    // unsuccessful background operation; never discard its restore journal.
+    idle_retry: HashMap<String, u64>,
     bypass: Bypass,
     rebinds: HashMap<String, Rebind>,
     pub mismatches: HashSet<String>,
@@ -274,6 +277,7 @@ impl<B: Playback> Policy<B> {
             last_owner: HashMap::new(),
             hints: HashMap::new(),
             deferred: HashSet::new(),
+            idle_retry: HashMap::new(),
             bypass: Bypass::default(),
             rebinds: HashMap::new(),
             mismatches: HashSet::new(),
@@ -560,7 +564,26 @@ impl<B: Playback> Policy<B> {
         }
         Ok(live)
     }
+    fn idle_error(&mut self, key: &str, name: &str, now: u64, e: &anyhow::Error) -> bool {
+        // Do not swallow journal/rollback/identity failures or match error text.
+        let Some(RouteError(code)) = e.downcast_ref::<RouteError>() else {
+            return false;
+        };
+        if !matches!(*code, 0x80070057 | 0x80070002 | 0x80070490 | 0x80070005) {
+            return false;
+        }
+        if !self.idle_retry.contains_key(key) {
+            self.events
+                .push(format!("{name} · 暂无可用播放会话，稍后重试 · {e:#}"));
+        }
+        self.idle_retry
+            .insert(key.to_owned(), now.saturating_add(30_000));
+        true
+    }
     pub fn restore(&mut self, now: u64) -> Result<Vec<String>> {
+        self.restore_internal(now, false)
+    }
+    fn restore_internal(&mut self, now: u64, startup: bool) -> Result<Vec<String>> {
         self.load()?;
         let mut errors = Vec::new();
         for (key, entries) in self.groups() {
@@ -598,7 +621,11 @@ impl<B: Playback> Policy<B> {
                 self.switch(&live, None, now)
             })();
             if let Err(e) = result {
-                errors.push(format!("{} · 恢复输出失败，{e:#}", basename(&first.path)))
+                // Startup immediately reconciles live sessions using the actual
+                // audio owner rather than an arbitrary idle helper PID.
+                if !startup || !self.idle_error(&key, basename(&first.path), now, &e) {
+                    errors.push(format!("{} · 恢复输出失败，{e:#}", basename(&first.path)))
+                }
             }
         }
         self.restored = true;
@@ -655,7 +682,7 @@ impl<B: Playback> Policy<B> {
         self.actual.clear();
         self.events.clear();
         if !self.restored {
-            errors.extend(self.restore(now)?)
+            errors.extend(self.restore_internal(now, true)?)
         }
         self.settling.retain(|_, (_, until)| *until >= now);
         self.bypass
@@ -692,6 +719,12 @@ impl<B: Playback> Policy<B> {
             active.insert(key.clone());
             streams.sort_by_key(|s| !s.audible);
             let app = streams[0];
+            let audible = streams.iter().any(|s| s.audible);
+            if audible {
+                self.idle_retry.remove(&key);
+            } else if self.idle_retry.get(&key).is_some_and(|until| now < *until) {
+                continue;
+            }
             if self.deferred.contains(&key) {
                 if self.changes.iter().filter(|c| c.key() == key).any(|e| {
                     unpack_endpoint(&e.applied)
@@ -701,9 +734,18 @@ impl<B: Playback> Policy<B> {
                 }
                 let pending = self.changes.iter().find(|e| e.key() == key).cloned();
                 if let Some(c) = pending {
-                    let live = self.instances(&c, true)?;
+                    let mut live = self.instances(&c, true)?;
+                    live.sort_by_key(|c| c.pid != app.pid);
                     if !live.is_empty() {
-                        self.switch(&live, None, now)?
+                        if let Err(e) = self.switch(&live, None, now) {
+                            if audible || !self.idle_error(&key, &app.name, now, &e) {
+                                errors.push(format!("{} · 恢复输出失败，{e:#}", app.name));
+                                if audible {
+                                    self.mismatches.insert(app.key());
+                                }
+                            }
+                            continue;
+                        }
                     }
                 }
                 self.deferred.remove(&key);
@@ -734,14 +776,16 @@ impl<B: Playback> Policy<B> {
             match self.switch(&ids, goal, now) {
                 Err(e) => {
                     self.bypass.seen.remove(&app.pid);
-                    if streams.iter().any(|s| s.audible) {
+                    if !audible && self.idle_error(&key, &app.name, now, &e) {
+                        continue;
+                    }
+                    if audible {
                         self.mismatches.insert(app.key());
                     }
-                    if !app.device.is_empty() {
-                        errors.push(format!("{} · {e:#}", app.name))
-                    }
+                    errors.push(format!("{} · {e:#}", app.name))
                 }
                 Ok(()) => {
+                    self.idle_retry.remove(&key);
                     let warning = self.bypass.check(app.pid, &streams, goal, catalog, now);
                     // Verified signal on the requested endpoint closes this episode even if
                     // the player later reuses the same PID and audio-session identifier.
@@ -847,7 +891,10 @@ impl<B: Playback> Policy<B> {
             }
         }
         for (key, entries) in self.groups() {
-            if active.contains(&key) || self.deferred.contains(&key) {
+            if active.contains(&key)
+                || self.deferred.contains(&key)
+                || self.idle_retry.get(&key).is_some_and(|until| now < *until)
+            {
                 continue;
             }
             let c = &entries[0];
@@ -871,8 +918,14 @@ impl<B: Playback> Policy<B> {
             }
             let live = self.instances(c, false)?;
             if !live.is_empty() {
-                if let Err(err) = self.switch(&live, goal, now) {
-                    errors.push(format!("{} · {err:#}", paused.name))
+                match self.switch(&live, goal, now) {
+                    Err(err) if !self.idle_error(&key, &paused.name, now, &err) => {
+                        errors.push(format!("{} · {err:#}", paused.name))
+                    }
+                    Ok(()) => {
+                        self.idle_retry.remove(&key);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -881,6 +934,7 @@ impl<B: Playback> Policy<B> {
         }
         self.rebinds
             .retain(|key, r| active.contains(key) || now < r.resume + 5000);
+        self.idle_retry.retain(|k, _| active.contains(k));
         self.hints.retain(|k, _| active.contains(k));
         self.last_owner.retain(|k, _| active.contains(k));
         Ok(errors)

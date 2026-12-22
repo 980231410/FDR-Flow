@@ -16,6 +16,7 @@ struct Fake {
     reads: Vec<u32>,
     writes: Vec<(u32, usize, String)>,
     fail_read: bool,
+    stale_helper: bool,
     fail_write: Option<usize>,
     ignore: bool,
     alive: bool,
@@ -31,7 +32,7 @@ impl Playback for Fake {
         if self.fail_read {
             return Err(RouteError(0x80070005).into());
         }
-        if c.pid == 10 {
+        if c.pid == 10 || (c.pid == 70 && self.stale_helper) {
             return Err(RouteError(0x80070057).into());
         }
         Ok(self.prefs[role].clone())
@@ -561,4 +562,78 @@ fn stale_virtual_to_direct_never_uses_an_unrelated_bus() {
         .writes
         .iter()
         .all(|w| w.2 == endpoint_id("physical") || w.2 == endpoint_id("port")));
+}
+
+#[test]
+fn stale_background_helper_is_quiet_until_audible_and_preserves_restore() {
+    let dir = Temp::new();
+    let (cat, mut profile, devices, ports, mut app) = playback_fixture();
+    app.name = "steamwebhelper.exe".into();
+    app.path = Some(r"C:\Steam\steamwebhelper.exe".into());
+    Arc::make_mut(&mut profile.rule_edits).insert(app.key(), "media".into());
+    let player = Client {
+        pid: 20,
+        started: app.started,
+        path: app.path.clone().unwrap(),
+        app_id: None,
+    };
+    let mut old = dir.policy();
+    old.backend.prefs = ["first".into(), "second".into()];
+    old.switch(std::slice::from_ref(&player), Some("old-game"), 0)
+        .unwrap();
+    let before = fs::read(dir.path()).unwrap();
+    let mut p = dir.policy();
+    p.backend.prefs = old.backend.prefs;
+    p.backend.alive = true;
+    p.backend.stale_helper = true;
+    assert!(p
+        .reconcile(&cat, &profile, &devices, &ports, &[], 1)
+        .unwrap()
+        .is_empty());
+    assert_eq!(p.events.len(), 1);
+    assert!(p.events[0].contains("0x80070057"));
+    for t in [400, 800, 3000, 12000] {
+        assert!(p
+            .reconcile(&cat, &profile, &devices, &ports, &[], t)
+            .unwrap()
+            .is_empty());
+        assert!(p.events.is_empty());
+    }
+    assert_eq!(p.backend.reads, vec![70]);
+    assert_eq!(fs::read(dir.path()).unwrap(), before);
+    assert!(p.pending());
+    assert!(p
+        .reconcile(&cat, &profile, &devices, &ports, &[app], 12001)
+        .unwrap()
+        .is_empty());
+    assert_eq!(p.backend.prefs, [endpoint_id("port"), endpoint_id("port")]);
+    p.switch(&[player], None, 12002).unwrap();
+    assert_eq!(p.backend.prefs, ["first", "second"]);
+}
+#[test]
+fn silent_session_does_not_mask_audible_route_failure_or_corrupt_store() {
+    let dir = Temp::new();
+    let (cat, profile, devices, ports, mut app) = playback_fixture();
+    let mut p = dir.policy();
+    app.pid = 10;
+    app.audible = false;
+    let step = |p: &mut Policy<Fake>, a: &Session, t| {
+        p.reconcile(&cat, &profile, &devices, &ports, std::slice::from_ref(a), t)
+            .unwrap()
+    };
+    assert!(step(&mut p, &app, 0).is_empty());
+    assert!(p.mismatches.is_empty());
+    assert!(step(&mut p, &app, 30001).is_empty());
+    assert_eq!(p.backend.reads.len(), 2);
+    app.audible = true;
+    assert_eq!(step(&mut p, &app, 30002).len(), 1);
+    assert!(p.mismatches.contains(&app.key()));
+    app.pid = 20;
+    assert!(step(&mut p, &app, 30003).is_empty());
+    assert!(p.mismatches.is_empty());
+    fs::write(dir.path(), b"broken").unwrap();
+    assert!(dir
+        .policy()
+        .reconcile(&cat, &profile, &devices, &ports, &[], 0)
+        .is_err());
 }
