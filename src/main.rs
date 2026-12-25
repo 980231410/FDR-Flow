@@ -226,6 +226,11 @@ impl Session {
         }
         if msg["show"] == true {
             self.main_open=true;
+            // A tray double click may arrive while the panel is still activating.
+            // Windows can deny a foreground change, so retire an unpinned panel explicitly.
+            if self.panel.as_ref().is_some_and(|p| !p.get_pinned()) {
+                compact::leave(self);
+            }
             foreground(ui);
         }
         if let Some(enabled) = msg["autoStart"].as_bool() {
@@ -500,6 +505,15 @@ fn bind(ui: &AppWindow, session: &Shared) {
                 };
                 model.set_mic_choices(ModelRc::new(VecModel::from(inputs)));
                 model.set_choices(ModelRc::new(VecModel::from(choices)));
+            }
+            "preset" => {
+                if effects::selected_index(&data.state, &key)
+                    .is_some_and(|i| data.state["speakers"][i]["id"] == key.as_str()) {
+                    data.stop_audition(&ui);
+                    effects::apply(&mut data.state, &key, &format!("load:{extra}"), "");
+                    data.changed(&ui, &shared);
+                    data.refresh(&ui);
+                }
             }
             "commit" => data.save(),
             "noop" => (),

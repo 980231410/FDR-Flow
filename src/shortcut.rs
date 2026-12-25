@@ -16,7 +16,6 @@ const ID: usize = 0x4664;
 #[derive(Clone, Copy)]
 enum Outcome {
     Cancel,
-    Clear,
     Invalid,
     Save(Hotkey),
 }
@@ -93,16 +92,15 @@ unsafe extern "system" fn editor(
             let pressed = |key: u16| unsafe { GetKeyState(key as i32) < 0 };
             let modifiers = (pressed(VK_MENU) as u32)
                 | ((pressed(VK_CONTROL) as u32) << 1)
-                | ((pressed(VK_SHIFT) as u32) << 2);
+                | ((pressed(VK_SHIFT) as u32) << 2)
+                | (((pressed(VK_LWIN) || pressed(VK_RWIN)) as u32) << 3);
             let key = Hotkey {
                 modifiers,
                 key: w as u32,
             };
-            let action = if k == VK_ESCAPE {
+            let action = if k == VK_ESCAPE && modifiers == 0 {
                 Outcome::Cancel
-            } else if k == VK_BACK || k == VK_DELETE {
-                Outcome::Clear
-            } else if !pressed(VK_LWIN) && !pressed(VK_RWIN) && key.valid() {
+            } else if key.valid() {
                 Outcome::Save(key)
             } else {
                 Outcome::Invalid
@@ -131,13 +129,10 @@ pub fn poll(ui: &AppWindow) {
             cancel(ui);
             d.set_shortcut_message("".into());
         }
-        Some(Outcome::Clear) => d.invoke_change("clearShortcut".into(), "".into()),
         Some(Outcome::Save(v)) => d.invoke_change(
             "setShortcut".into(),
             serde_json::json!(v).to_string().into(),
         ),
-        Some(Outcome::Invalid) => {
-            d.set_shortcut_message("请使用 Ctrl、Alt 组合或功能键，避开系统保留键。".into())
-        }
+        Some(Outcome::Invalid) => d.set_shortcut_message("未识别此按键，请重新录入。".into()),
     }
 }

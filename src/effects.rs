@@ -22,6 +22,34 @@ fn favorite_matches(saved: &Value, current: &Value) -> bool {
             .is_none_or(|on| on == (current["eq"] == true))
 }
 
+pub(crate) fn quick_banks(state: &Value) -> slint::ModelRc<crate::QuickEq> {
+    let mut banks = Vec::new();
+    for row in state["speakers"].as_array().into_iter().flatten().filter(|r| active(r)) {
+        let mut options = Vec::new();
+        let mut current = None;
+        let mut bands = None;
+        for (i, p) in row["stars"].as_array().into_iter().flatten().take(SLOTS).enumerate() {
+            if !p["bands"].is_array() {continue;}
+            let item = crate::SettingsItem {
+                id: i.to_string().into(), title: p["name"].as_str().unwrap_or("预设").into(), ..Default::default()
+            };
+            if current.is_none() && (p["autoGain"] == true) == (row["autoGain"] == true)
+                && favorite_matches(p, row)
+                && &load_bands(&p["bands"]) == bands.get_or_insert_with(|| load_bands(&row["bands"])) {
+                current = Some(item.clone());
+            }
+            options.push(item);
+        }
+        banks.push(crate::QuickEq {
+            current: current.unwrap_or_else(|| crate::SettingsItem {
+                title: if options.is_empty() {"暂无收藏"} else {"EQ 预设"}.into(), ..Default::default()
+            }),
+            options: slint::ModelRc::new(slint::VecModel::from(options))
+        });
+    }
+    slint::ModelRc::new(slint::VecModel::from(banks))
+}
+
 fn active(row: &Value) -> bool {
     row["enabled"] == true && (!mic(row) || !row["device"].as_str().unwrap_or("").is_empty())
 }

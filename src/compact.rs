@@ -22,9 +22,10 @@ pub(super) fn refresh(panel: &CompactWindow, state: &Session) {
     }
     mixer::sync_model(panel.global::<MixerData>(), &state.state, &state.scan);
     settings::sync_devices(panel.global::<SettingsData>(), &state.state, &state.scan);
+    panel.set_banks(crate::effects::quick_banks(&state.state));
     panel.set_ready(true);
 }
-fn leave(data: &mut Session) {
+pub(super) fn leave(data: &mut Session) {
     let Some(panel) = data.panel.take() else {
         return;
     };
@@ -35,6 +36,40 @@ fn leave(data: &mut Session) {
         super::send(serde_json::json!({"cmd":"close","panelOnly":true}));
         data.finished = true;
         let _ = slint::quit_event_loop();
+    }
+}
+// winit may reapply its cached style after a focus or z-order change.
+unsafe extern "system" fn borderless(
+    h: HWND,
+    msg: u32,
+    w: usize,
+    l: isize,
+    id: usize,
+    _: usize,
+) -> isize {
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    unsafe {
+        // No non-client pixels belong to this window, even on classic themes.
+        match msg {
+            WM_NCCALCSIZE | WM_NCPAINT | 0x00AE | 0x00AF => return 0,
+            WM_NCACTIVATE => return 1,
+            WM_SETTEXT if GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE != 0 => return 1,
+            _ => {}
+        }
+        if msg == WM_NCDESTROY {
+            RemoveWindowSubclass(h, Some(borderless), id);
+        }
+        let result = DefSubclassProc(h, msg, w, l);
+        if msg == WM_STYLECHANGING && l != 0 {
+            let style = &mut (*(l as *mut STYLESTRUCT)).styleNew;
+            if w as i32 == GWL_STYLE {
+                *style = (*style
+                    & !(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU))
+                    | WS_POPUP;
+
+            }
+        }
+        result
     }
 }
 fn pin(hwnd: HWND, on: bool) {
@@ -93,6 +128,7 @@ fn bounds() -> Option<Placement> {
 // The frameless outer window follows the same cubic corner as the Slint cards.
 fn frame(hwnd: HWND, p: Placement) {
     unsafe {
+        windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(borderless), 0x4643, 0);
         // The native decoration bits can survive a deferred winit show on Windows.
         let normal = GetWindowLongW(hwnd, GWL_STYLE) as u32;
         SetWindowLongW(
@@ -198,7 +234,12 @@ pub(super) fn open(
     let host = main.as_weak();
     panel.global::<SettingsData>().on_change(move |key, value| {
         if let Some(ui) = host.upgrade() {
-            ui.global::<SettingsData>().invoke_change(key, value);
+            if let Some(id) = key.strip_prefix("preset:") {
+                ui.global::<MixerData>()
+                    .invoke_action("preset".into(), id.into(), value);
+            } else {
+                ui.global::<SettingsData>().invoke_change(key, value);
+            }
         }
     });
     let state = Rc::downgrade(shared);

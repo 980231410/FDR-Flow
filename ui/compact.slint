@@ -1,5 +1,5 @@
 import { MixerData, Fader, Glyph, SymbolButton, InputBus, AddButton, ChannelMenu } from "mixer.slint";
-import { SettingsData, Selector, ChoicesOverlay } from "settings.slint";
+import { SettingsItem, SettingsData, Selector, ChoicesOverlay } from "settings.slint";
 import { DelayInfo } from "delays.slint";
 
 component Caption inherits Text {
@@ -8,7 +8,9 @@ component Caption inherits Text {
 component Card inherits Rectangle {
     background:#282c35; border-color:#3a404c; border-width:1px; border-radius:10px;
 }
+export struct QuickEq { current:SettingsItem, options:[SettingsItem] }
 component SourceCard inherits Card {
+    in property <QuickEq> eq;
     in property <InputBus> channel-data;
     border-radius:8px;
     Rectangle {
@@ -16,7 +18,12 @@ component SourceCard inherits Card {
         background:root.channel-data.tint.with-alpha(0.14);
         Glyph {key:root.channel-data.key; tint:root.channel-data.tint; width:14px; height:14px;}
     }
-    Caption {x:37px; y:8px; height:22px; width:parent.width - 47px; font-weight:600; font-size:12px; text:root.channel-data.label;}
+    Caption {x:37px; y:8px; height:22px; width:picker.x - 42px; font-weight:600; font-size:12px; text:root.channel-data.label;}
+    picker:=Selector {
+        x:parent.width - self.width - 9px; y:8px; width:86px; height:22px; dense:true;
+        current:root.eq.current; options:root.eq.options; allowed:root.eq.options.length>0;
+        command:"preset:"+root.channel-data.key;
+    }
     Fader {
         x:5px; y:parent.height - 36px; width:parent.width - 39px; channel:root.channel-data.key; compact:true;
         peak:max(MixerData.peaks[root.channel-data.meter],MixerData.peaks[root.channel-data.meter+1]);
@@ -34,6 +41,7 @@ component SectionTitle inherits Caption {
     x:1px; height:20px; font-size:13px; font-weight:600;
 }
 component VolumePage inherits Rectangle {
+    in property <[QuickEq]> banks;
     SectionTitle {y:0px; text:"设备";}
     Card {
         x:0; y:25px; width:parent.width; height:83px;border-radius:8px;
@@ -60,7 +68,7 @@ component VolumePage inherits Rectangle {
         x:0; y:141px; width:parent.width - (root.travel>0px ? 12px : 0px); height:parent.height - self.y;
         viewport-height:max(root.content-h,self.height); viewport-width:self.width;
         for row[i] in MixerData.rows : SourceCard {
-            x:0;y:i*root.stride; width:list.width; height:root.card-height; channel-data:row;
+            x:0;y:i*root.stride; width:list.width; height:root.card-height; channel-data:row; eq:root.banks[i];
         }
     }
     if root.travel>0px: Rectangle {
@@ -170,9 +178,10 @@ component RoutePage inherits Card {
 
 export component CompactWindow inherits Window {
     title:"FDR Flow · 快捷控制";
-    no-frame:true; always-on-top:root.pinned; background:#1c2028; icon:@image-url("../assets/fd.png");
+    no-frame:true; background:#1c2028; icon:@image-url("../assets/fd.png");
     default-font-family:"Microsoft YaHei UI";default-font-size:14px;
     preferred-width:272px;preferred-height:492px;
+    in property <[QuickEq]> banks;
     in-out property <bool> pinned;
     in-out property <bool> routes;
     in-out property <bool> ready;
@@ -216,7 +225,7 @@ export component CompactWindow inherits Window {
         }
     }
     if !root.ready:Caption {y:110px;height:60px;text:"正在连接音频引擎…";horizontal-alignment:center;}
-    if root.ready && !root.routes : VolumePage { x:root.margin;y:77px;width:parent.width - 2*root.margin;height:parent.height - self.y - root.foot - 8px; }
+    if root.ready && !root.routes : VolumePage { banks:root.banks; x:root.margin;y:77px;width:parent.width - 2*root.margin;height:parent.height - self.y - root.foot - 8px; }
     if root.ready && root.routes : RoutePage { x:root.margin;y:77px;width:parent.width - 2*root.margin;height:parent.height - self.y - root.foot - 8px; }
     Rectangle {
         y:parent.height - root.foot; height:root.foot;background:#181a20;

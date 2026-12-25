@@ -22,7 +22,6 @@ const OPEN: u32 = 1;
 const EXIT: u32 = 2;
 const REDRAW: u32 = 4;
 const COMPACT: u32 = 8;
-const CLICK_TIMER: usize = 0x4644;
 const HOTKEY_A: i32 = 0x4631;
 const HOTKEY_B: i32 = 0x4632;
 thread_local! {
@@ -66,24 +65,13 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRE
             match l as u32 {
                 WM_LBUTTONDOWN => DOUBLE.set(false),
                 WM_LBUTTONDBLCLK => {
-                    KillTimer(h, CLICK_TIMER);
                     DOUBLE.set(true);
                     wake(OPEN);
                 }
                 WM_LBUTTONUP => {
-                    if !DOUBLE.replace(false)
-                        && SetTimer(
-                            h,
-                            CLICK_TIMER,
-                            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime(),
-                            None,
-                        ) == 0
-                    {
-                        wake(COMPACT);
-                    }
+                    if !DOUBLE.replace(false) { wake(COMPACT); }
                 }
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    KillTimer(h, CLICK_TIMER);
                     DOUBLE.set(false);
                     show_menu()
                 }
@@ -92,12 +80,6 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRE
             0
         }
         WM_HOTKEY if ACTIVE_KEY.get() != 0 && w as i32 == ACTIVE_KEY.get() => {
-            KillTimer(h, CLICK_TIMER);
-            wake(COMPACT);
-            0
-        }
-        WM_TIMER if w == CLICK_TIMER => {
-            KillTimer(h, CLICK_TIMER);
             wake(COMPACT);
             0
         }
@@ -509,7 +491,7 @@ impl Drop for Tray {
 mod tests {
     use super::*;
     use flow_contracts::shortcut::Hotkey;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime,RegisterHotKey,UnregisterHotKey,MOD_NOREPEAT};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey,UnregisterHotKey,MOD_NOREPEAT};
     #[test]
     #[ignore="isolated Windows notification window; reserves two unused chords for this test only"]
     fn tray_single_double_and_shortcut(){
@@ -517,13 +499,11 @@ mod tests {
         assert_eq!(ACTIVE_KEY.get(),0);
         let click=|kind:u32|unsafe{SendMessageW(tray.h,CALLBACK,1,kind as LPARAM);};
         click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);
-        std::thread::sleep(std::time::Duration::from_millis(unsafe{GetDoubleClickTime()} as u64+55));
         let e=tray.pump(0);
         assert!(e.compact && !e.show && !e.exit);
         click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);click(WM_LBUTTONDBLCLK);click(WM_LBUTTONUP);
         let e=tray.pump(0);
         assert!(e.show&&!e.compact&&!e.exit);
-        std::thread::sleep(std::time::Duration::from_millis(unsafe{GetDoubleClickTime()} as u64+55));
         assert!(!tray.pump(0).compact);
         let first=Hotkey{modifiers:7,key:0x84};
         let other=Hotkey{modifiers:7,key:0x85};

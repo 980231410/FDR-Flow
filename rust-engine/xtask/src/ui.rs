@@ -125,6 +125,11 @@ fn screenshot(h: HWND, file: &Path) -> Result<()> {
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.write_header()?.write_image_data(&data)?;
+    // A classic title strip can be painted even when WS_CAPTION reads zero.
+    if file.file_stem().and_then(|s|s.to_str()).is_some_and(|s|s.starts_with("small-")) {
+        let center = ((height / 44 * w + w / 2) * 4) as usize;
+        ensure!(data[center..center+3].iter().all(|c| *c < 85), "native caption painted over panel: {}",file.display());
+    }
     Ok(())
 }
 struct Ui {
@@ -194,6 +199,14 @@ impl Ui {
                 if i >= 6 {
                     row.device = format!("usb-{i}");
                     row.device_name = "USB Microphone".into();
+                }
+                if i == 0 {
+                    row.stars.resize(10,None);
+                    for (slot,name) in [(1,"游戏"),(7,"听声辨位")] {
+                        let mut bands=row.bands.clone();
+                        bands[0].gain=slot as _;
+                        row.stars[slot]=Some(std::sync::Arc::new(serde_json::from_value(json!({"name":name,"bands":bands})).unwrap()));
+                    }
                 }
                 row.volume = [82, 95, 64, 77, 55, 72, 86, 100][i];
                 row.fx = i % 2 == 0;
@@ -832,10 +845,10 @@ impl Ui {
         ensure!(self.state.profile.compact_hotkey.is_none(),"unexpected default hotkey");
         self.tap(981,690)?;
         self.shot("shortcut-record")?;
-        self.post(WM_KEYDOWN,0x78,1)?;
-        self.post(WM_KEYUP,0x78,0xc0000001u32 as i32 as isize)?;
+        self.post(WM_KEYDOWN,0x4a,1)?;
+        self.post(WM_KEYUP,0x4a,0xc0000001u32 as i32 as isize)?;
         self.change()?;
-        ensure!(self.state.profile.compact_hotkey.is_some_and(|v|v.key==0x78 && v.modifiers==0),"F9 not set");
+        ensure!(self.state.profile.compact_hotkey.is_some_and(|v|v.key==0x4a && v.modifiers==0),"single key not set");
         self.shot("shortcut-saved")?;
         self.tap(981,690)?;
         self.post(WM_KEYDOWN,27,1)?;
@@ -878,6 +891,15 @@ impl Ui {
             unsafe { GetWindowLongW(panel, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0,
             "pin was not applied"
         );
+        pause(180);
+        ensure!(unsafe {GetWindowLongW(panel,GWL_STYLE)} as u32 & (WS_CAPTION|WS_THICKFRAME|WS_SYSMENU) == 0,"native frame after pin");
+        self.tap(208,237)?;
+        self.shot("small-presets")?;
+        self.tap(181,306)?;
+        self.shot("small-choice")?;
+        self.change()?;
+        ensure!(self.state.profile.speakers[0].bands[0].gain==7.0,"wrong EQ slot");
+        self.shot("small-preset-loaded")?;
         self.drag(258, 241, 258, &[280, 330, 375, 425])?;
         self.point(WM_MOUSEMOVE, 60, 65, 0)?;
         self.shot("small-scrolled")?;
@@ -966,20 +988,17 @@ impl Ui {
         self.h = panel;
         self.point(WM_MOUSEMOVE, 9, 9, 0)?;
         self.shot("small-sync")?;
-        unsafe {
-            SetForegroundWindow(panel);
-        }
-        pause(100);
+        self.write(&json!({"compact":true}))?;
+        pause(180);
         self.tap(220, 18)?;
         ensure!(
             unsafe { GetWindowLongW(panel, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST == 0,
             "unpin was not applied"
         );
+        self.shot("small-unpinned")?;
         self.h = main.hwnd;
-        unsafe {
-            SetForegroundWindow(self.h);
-        }
-        pause(240);
+        self.write(&json!({"show":true}))?;
+        pause(360);
         ensure!(
             unsafe { IsWindowVisible(panel) } == 0,
             "panel stayed open after focus loss"

@@ -10,7 +10,7 @@ impl Hotkey {
         let k = self.key;
         Some(match k {
             0x30..=0x39 | 0x41..=0x5a => char::from_u32(k)?.to_string(),
-            0x70..=0x87 if k != 0x7b => format!("F{}", k - 0x70 + 1),
+            0x70..=0x87 => format!("F{}", k - 0x70 + 1),
             0x60..=0x69 => format!("Num {}", k - 0x60),
             0x20 => "Space".into(),
             0x21 => "Page Up".into(),
@@ -38,18 +38,32 @@ impl Hotkey {
             0xdc => "\\".into(),
             0xdd => "]".into(),
             0xde => "'".into(),
-            _ => return None,
+            8 => "Backspace".into(),
+            9 => "Tab".into(),
+            13 => "Enter".into(),
+            19 => "Pause".into(),
+            20 => "Caps Lock".into(),
+            27 => "Esc".into(),
+            44 => "Print Screen".into(),
+            46 => "Delete".into(),
+            144 => "Num Lock".into(),
+            145 => "Scroll Lock".into(),
+            173 => "静音".into(),
+            174 => "音量 −".into(),
+            175 => "音量 +".into(),
+            176 => "下一曲".into(),
+            177 => "上一曲".into(),
+            179 => "播放/暂停".into(),
+            0..=7 | 16..=18 | 91..=92 | 160..=165 | 255.. => return None,
+            _ => format!("VK {k:02X}"),
         })
     }
     pub fn valid(self) -> bool {
-        self.modifiers & !7 == 0
-            && self.cap().is_some()
-            && (self.modifiers & 3 != 0 || (0x70..=0x87).contains(&self.key))
-            && !(self.key == 0x73 && self.modifiers & 1 != 0)
+        self.modifiers & !15 == 0 && self.cap().is_some()
     }
     pub fn label(self) -> String {
         let mut label = String::new();
-        for (mask, key) in [(2, "Ctrl"), (1, "Alt"), (4, "Shift")] {
+        for (mask, key) in [(2, "Ctrl"), (1, "Alt"), (4, "Shift"), (8, "Win")] {
             if self.modifiers & mask != 0 {
                 label.push_str(key);
                 label.push_str(" + ");
@@ -75,9 +89,13 @@ fn keys_and_reservations() {
         (8, 88),
         (1, 0x73),
         (3, 0x7b),
-        (7, 0x11),
-        (0, 0),
+        (0, 0x20),
+        (0, 9),
+        (1, 0x2e),
     ] {
+        assert!(Hotkey { modifiers, key }.valid());
+    }
+    for (modifiers, key) in [(16, 65), (7, 0x11), (0, 0)] {
         assert!(!Hotkey { modifiers, key }.valid());
     }
     assert!(Hotkey {

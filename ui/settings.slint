@@ -264,7 +264,7 @@ component Devices inherits Rectangle {
                 x:20px; y:33px; height:20px; width:parent.width - 360px;
                 color: SettingsData.shortcut-message!="" ? #ffbf85 : #b2b9c6;
                 text: SettingsData.shortcut-message!="" ? SettingsData.shortcut-message :
-                    SettingsData.recording ? "按下组合键，Esc 取消，退格键清除。" :
+                    SettingsData.recording ? "按下单键或组合键，Esc 取消。" :
                     "全局快捷键，在托盘后台运行时也能使用。";
             }
             Rectangle {
