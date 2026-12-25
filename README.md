@@ -7,7 +7,12 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.3.0** 支持已接管应用在六个通道间实时切换，OBS 可直接按通道录制。[查看本次更新](CHANGELOG.md)
+**1.4.0** 新增托盘小窗。单击托盘图标即可调整音量、切换默认设备和 EQ 收藏预设，或在一屏内修改通道路由。[查看本次更新](CHANGELOG.md)
+
+<p align="center">
+  <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
+</p>
+<p align="center"><sub>1.4.0 托盘小窗 · 音量与设备、通道路由 · 使用演示数据</sub></p>
 
 <p align="center">
   <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="100%" alt="混音矩阵，独立控制个人监听、直播输出和语音通话"></a>
@@ -31,7 +36,7 @@
 | **应用音效** | EQ 强度、清晰度、环境、环绕声、动态增强、低音增强和独立的智能音量 |
 | **麦克风处理** | 独立镜像开关、物理麦克风切换、AI 降噪（RNNoise Little / DeepFilterNet3）、降噪强度调节、AEC3 回声消除与外放设备选择、噪声门（自动 / 手动阈值） |
 | **延迟与缓冲** | 分通道延迟估算、分段耗时、自适应缓冲与手动设置、低延迟 / 平衡 / 稳定优先三种策略 |
-| **系统集成** | Windows 默认输入输出与通信麦克风、退出恢复路由、窗口位置记忆、快速启动、托盘运行、开机自启动 |
+| **系统集成** | Windows 默认输入输出与通信麦克风、退出恢复路由、窗口位置记忆、快速启动、托盘小窗、自定义全局快捷键、开机自启动 |
 
 ## 安装与升级
 
