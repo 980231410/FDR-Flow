@@ -507,8 +507,13 @@ impl Desktop {
             if events.exit {
                 break;
             }
-            if events.show || events.compact {
-                if let Err(e) = self.show(events.compact) {
+            if events.show || events.compact || events.toggle {
+                let result = if events.toggle && !self.closing && self.ui.is_some() {
+                    self.send(&json!({"compact":true,"toggle":true}))
+                } else {
+                    self.show(events.compact || events.toggle)
+                };
+                if let Err(e) = result {
                     self.log.event("ui", "show-failed", "", format!("{e:#}"));
                     self.tray.balloon("界面未能打开，请检查 UI 文件夹。");
                 }

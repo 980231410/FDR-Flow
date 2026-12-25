@@ -127,6 +127,13 @@ fn screenshot(h: HWND, file: &Path) -> Result<()> {
     encoder.write_header()?.write_image_data(&data)?;
     // A classic title strip can be painted even when WS_CAPTION reads zero.
     if file.file_stem().and_then(|s|s.to_str()).is_some_and(|s|s.starts_with("small-")) {
+        if file.file_stem().and_then(|s|s.to_str()).is_some_and(|s|matches!(s,"small-hotkey"|"small-presets")) {
+            // PrintWindow returns premultiplied pixels. Binary regions have no intermediate edge shades.
+            let edge=&data[..(w as usize / 8)*4];
+            let full=edge[edge.len()-2];
+            ensure!(edge.chunks_exact(4).filter(|px|px[2]>0 && px[2]<full).count()>=2,
+                "compact frame missing antialiasing: {}",file.display());
+        }
         let center = ((height / 44 * w + w / 2) * 4) as usize;
         ensure!(data[center..center+3].iter().all(|c| *c < 85), "native caption painted over panel: {}",file.display());
     }
@@ -895,11 +902,16 @@ impl Ui {
         ensure!(unsafe {GetWindowLongW(panel,GWL_STYLE)} as u32 & (WS_CAPTION|WS_THICKFRAME|WS_SYSMENU) == 0,"native frame after pin");
         self.tap(208,237)?;
         self.shot("small-presets")?;
-        self.tap(181,306)?;
+        self.tap(181,316)?;
         self.shot("small-choice")?;
         self.change()?;
         ensure!(self.state.profile.speakers[0].bands[0].gain==7.0,"wrong EQ slot");
         self.shot("small-preset-loaded")?;
+        ensure!(self.state.profile.speakers[0].eq,"preset did not enable EQ");
+        self.tap(205,237)?;
+        self.shot("small-filtered")?;
+        self.edit(180,268)?;
+        ensure!(!self.state.profile.speakers[0].eq && self.state.profile.speakers[0].bands[0].gain==7.0,"EQ off changed curve");
         self.drag(258, 241, 258, &[280, 330, 375, 425])?;
         self.point(WM_MOUSEMOVE, 60, 65, 0)?;
         self.shot("small-scrolled")?;
@@ -1015,6 +1027,18 @@ impl Ui {
         }
         ensure!(!again.hwnd.is_null(), "second compact open failed");
         self.h = again.hwnd;
+        self.tap(220,18)?;
+        self.write(&json!({"compact":true,"toggle":true}))?;
+        pause(300);
+        ensure!(unsafe{IsWindowVisible(self.h)}==0,"shortcut failed to close pinned panel");
+        self.write(&json!({"compact":true,"toggle":true}))?;
+        pause(400);
+        again.hwnd=null_mut();
+        unsafe{EnumWindows(Some(find),(&mut again as *mut Search) as _);}
+        ensure!(!again.hwnd.is_null(),"shortcut failed to reopen");
+        self.h=again.hwnd;
+        ensure!(unsafe{GetWindowLongW(self.h,GWL_EXSTYLE)} as u32 & WS_EX_LAYERED != 0,"shortcut window has no alpha layer");
+        self.shot("small-hotkey")?;
         self.tap(252, 18)?;
         ensure!(
             unsafe { IsWindowVisible(self.h) } == 0 && unsafe { IsWindowVisible(main.hwnd) } != 0,

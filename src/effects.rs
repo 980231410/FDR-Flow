@@ -25,7 +25,9 @@ fn favorite_matches(saved: &Value, current: &Value) -> bool {
 pub(crate) fn quick_banks(state: &Value) -> slint::ModelRc<crate::QuickEq> {
     let mut banks = Vec::new();
     for row in state["speakers"].as_array().into_iter().flatten().filter(|r| active(r)) {
-        let mut options = Vec::new();
+        let enabled = row["eq"] == true;
+        let off = crate::SettingsItem { id:"off".into(),title:"关闭均衡器".into(),..Default::default() };
+        let mut options = vec![off];
         let mut current = None;
         let mut bands = None;
         for (i, p) in row["stars"].as_array().into_iter().flatten().take(SLOTS).enumerate() {
@@ -33,16 +35,17 @@ pub(crate) fn quick_banks(state: &Value) -> slint::ModelRc<crate::QuickEq> {
             let item = crate::SettingsItem {
                 id: i.to_string().into(), title: p["name"].as_str().unwrap_or("预设").into(), ..Default::default()
             };
-            if current.is_none() && (p["autoGain"] == true) == (row["autoGain"] == true)
-                && favorite_matches(p, row)
+            if enabled && current.is_none() && (p["autoGain"] == true) == (row["autoGain"] == true)
+                && rack(p).effective() == rack(row).effective()
                 && &load_bands(&p["bands"]) == bands.get_or_insert_with(|| load_bands(&row["bands"])) {
-                current = Some(item.clone());
+                current = Some(item);
+            } else {
+                options.push(item);
             }
-            options.push(item);
         }
         banks.push(crate::QuickEq {
             current: current.unwrap_or_else(|| crate::SettingsItem {
-                title: if options.is_empty() {"暂无收藏"} else {"EQ 预设"}.into(), ..Default::default()
+                title: if !enabled {"已关闭"} else {"EQ 预设"}.into(), ..Default::default()
             }),
             options: slint::ModelRc::new(slint::VecModel::from(options))
         });

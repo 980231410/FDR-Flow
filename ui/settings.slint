@@ -8,6 +8,7 @@ export struct SettingsItem {
 
 export global SettingsData {
     in-out property <length> menu-x; in-out property <length> menu-y; in-out property <length> menu-width;
+    in-out property <bool> preset-menu;
     in-out property <[SettingsItem]> menu-options; in-out property <string> menu-key; in-out property <string> menu-value;
     callback change(string, string);
     in-out property <string> section;
@@ -136,6 +137,7 @@ component Mark inherits Rectangle {
 }
 
 export component Selector inherits Rectangle {
+    in property <bool> preset:false;
     in property <bool> dense:false;
     in property <bool> allowed: true;
     in property <SettingsItem> current;
@@ -143,6 +145,7 @@ export component Selector inherits Rectangle {
     in property <string> command;
     function open() {
         if !root.allowed {return;}
+        SettingsData.preset-menu=root.preset;
         SettingsData.menu-x=open-area.absolute-position.x;
         SettingsData.menu-y=open-area.absolute-position.y + root.height + 3px;
         SettingsData.menu-width=root.width;
@@ -170,12 +173,14 @@ export component Selector inherits Rectangle {
     open-area := TouchArea { enabled:root.allowed; clicked => { root.open(); } }
 }
 export component ChoicesOverlay inherits Rectangle {
+    private property <bool> preset:SettingsData.preset-menu;
+    private property <length> step:root.preset ? 24px : 34px;
     TouchArea {clicked=>{SettingsData.menu-key="";}}
     Rectangle {
         x: clamp(SettingsData.menu-x, 0px, root.width - self.width);
         y:clamp(SettingsData.menu-y + self.height < root.height ? SettingsData.menu-y : SettingsData.menu-y - self.height - 40px,4px,root.height - self.height - 4px);
         width: SettingsData.menu-width;
-        height: min(246px,root.height - 10px,34px * SettingsData.menu-options.length + 10px);
+        height: min(246px,root.height - 10px,root.step * SettingsData.menu-options.length + 10px);
         
 
         Rectangle {
@@ -184,21 +189,22 @@ export component ChoicesOverlay inherits Rectangle {
             border-radius: 7px;
             ScrollView {
                 x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
-                viewport-height: SettingsData.menu-options.length * 34px;
+                viewport-height: SettingsData.menu-options.length * root.step;
                 horizontal-scrollbar-policy: always-off;
                 for option[i] in SettingsData.menu-options: Rectangle {
-                    y: i * 34px;
-                    width: parent.width; height: 33px;
+                    y: i * root.step;
+                    width: parent.width; height: root.step - 1px;
                     background: option-area.has-hover ? #ffffff12 :
                         option.id == SettingsData.menu-value ? #ffffff0b : #0000;
                     border-radius: 5px;
-                    if option.id == SettingsData.menu-value: Rectangle {
+                    if !root.preset && option.id == SettingsData.menu-value: Rectangle {
                         x: 0px; width: 3px; height: 17px; border-radius: 2px; background: #87beff;
                     }
                     if option.marked: Mark { x: 11px; tint: option.tint; }
                     Label {
-                        x: option.marked ? 26px : 10px; width: parent.width - self.x - 6px;
-                        text: option.title; font-size: 13px;
+                        x:root.preset ? 4px : option.marked ? 26px : 10px;
+                        width:parent.width - self.x - (root.preset ? 2px : 6px);
+                        text:option.title; font-size:root.preset ? 11px : 13px;
                     }
                     option-area := TouchArea {
                         clicked => {
@@ -300,7 +306,7 @@ component Devices inherits Rectangle {
             Hint {
                 x: 20px; y: 36px; width: parent.width - 102px; height: 20px;
                 text: n == 0 ? "隐藏窗口后继续混音。从托盘退出时恢复应用原有的播放设备。" :
-                    n == 2 ? "登录 Windows 后在托盘后台混音，双击托盘图标打开主窗口。" :
+                    n == 2 ? "登录 Windows 后在托盘后台混音，点击小窗标题打开主窗口。" :
                     SettingsData.fast-start ? "退出后保留后台设备连接，下次打开时可快速启用虚拟设备。" :
                     "退出时一并停止设备宿主，下次打开需要重新连接虚拟设备。";
             }

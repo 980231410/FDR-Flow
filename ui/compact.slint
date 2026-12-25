@@ -22,7 +22,7 @@ component SourceCard inherits Card {
     picker:=Selector {
         x:parent.width - self.width - 9px; y:8px; width:86px; height:22px; dense:true;
         current:root.eq.current; options:root.eq.options; allowed:root.eq.options.length>0;
-        command:"preset:"+root.channel-data.key;
+        preset:true; command:"preset:"+root.channel-data.key;
     }
     Fader {
         x:5px; y:parent.height - 36px; width:parent.width - 39px; channel:root.channel-data.key; compact:true;
@@ -182,6 +182,7 @@ export component CompactWindow inherits Window {
     default-font-family:"Microsoft YaHei UI";default-font-size:14px;
     preferred-width:272px;preferred-height:492px;
     in property <[QuickEq]> banks;
+    in-out property <bool> refresh-frame;
     in-out property <bool> pinned;
     in-out property <bool> routes;
     in-out property <bool> ready;
@@ -195,7 +196,7 @@ export component CompactWindow inherits Window {
     function reset-menu(){ SettingsData.menu-key="";MixerData.opened=false;MixerData.tip=""; }
     Rectangle { x:0;y:0;width:parent.width;height:parent.height;
         background:@linear-gradient(155deg,#232938 0%,#1d2027 52%,#1d2027 100%); }
-    Rectangle {x:0;y:0;width:parent.width;height:1px;background:#444c59;}
+    Rectangle {x:0;y:0;width:parent.width;height:1px;background:root.refresh-frame ? #444c59 : #444c5a;}
     Caption { x:root.margin + 1px; y:5px; height:30px; width:145px;
         font-size:17px; font-weight:700; text:"FDR Flow";
         TouchArea{mouse-cursor:pointer;clicked=>{root.to-main();}}

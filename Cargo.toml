@@ -36,4 +36,5 @@ opt-level = "s"
 lto = "thin"
 
 [patch.crates-io]
+softbuffer = { path = "vendor/softbuffer" }
 i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

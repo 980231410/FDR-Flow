@@ -22,6 +22,7 @@ const OPEN: u32 = 1;
 const EXIT: u32 = 2;
 const REDRAW: u32 = 4;
 const COMPACT: u32 = 8;
+const TOGGLE: u32 = 16;
 const HOTKEY_A: i32 = 0x4631;
 const HOTKEY_B: i32 = 0x4632;
 thread_local! {
@@ -30,7 +31,6 @@ thread_local! {
  static UPDATE_MSG:Cell<u32>=const{Cell::new(0)};
  static TASKBAR:Cell<u32>=const{Cell::new(0)};
  static POPUP:Cell<HWND>=const{Cell::new(null_mut())};
- static DOUBLE:Cell<bool>=const{Cell::new(false)};
  static HOT:Cell<i32>=const{Cell::new(-1)};
  static ROW_HEIGHT:Cell<i32>=const{Cell::new(32)};
 }
@@ -63,24 +63,14 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRE
     match msg {
         CALLBACK => {
             match l as u32 {
-                WM_LBUTTONDOWN => DOUBLE.set(false),
-                WM_LBUTTONDBLCLK => {
-                    DOUBLE.set(true);
-                    wake(OPEN);
-                }
-                WM_LBUTTONUP => {
-                    if !DOUBLE.replace(false) { wake(COMPACT); }
-                }
-                WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    DOUBLE.set(false);
-                    show_menu()
-                }
+                WM_LBUTTONUP => wake(COMPACT),
+                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(),
                 _ => (),
             }
             0
         }
         WM_HOTKEY if ACTIVE_KEY.get() != 0 && w as i32 == ACTIVE_KEY.get() => {
-            wake(COMPACT);
+            wake(TOGGLE);
             0
         }
         WM_CLOSE => {
@@ -299,6 +289,7 @@ pub struct Tray {
 }
 #[derive(Default)]
 pub struct Events {
+    pub toggle: bool,
     pub compact: bool,
     pub show: bool,
     pub exit: bool,
@@ -444,6 +435,7 @@ impl Tray {
             }
             Events {
                 show: mask & OPEN != 0,
+                toggle: mask & TOGGLE != 0 && mask & (OPEN | EXIT | COMPACT) == 0,
                 compact: mask & COMPACT != 0 && mask & (OPEN | EXIT) == 0,
                 exit: mask & EXIT != 0,
             }
@@ -503,7 +495,7 @@ mod tests {
         assert!(e.compact && !e.show && !e.exit);
         click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);click(WM_LBUTTONDBLCLK);click(WM_LBUTTONUP);
         let e=tray.pump(0);
-        assert!(e.show&&!e.compact&&!e.exit);
+        assert!(!e.show&&e.compact&&!e.exit);
         assert!(!tray.pump(0).compact);
         let first=Hotkey{modifiers:7,key:0x84};
         let other=Hotkey{modifiers:7,key:0x85};
@@ -514,7 +506,7 @@ mod tests {
             assert!(tray.hotkey(Some(other)).is_err());
             assert_eq!(ACTIVE_KEY.get(),registration);
             SendMessageW(tray.h,WM_HOTKEY,registration as usize,0);
-            assert!(tray.pump(0).compact);
+            assert!(tray.pump(0).toggle);
             assert_ne!(UnregisterHotKey(tray.h,5001),0);
             tray.hotkey(Some(other)).unwrap();
             assert_ne!(registration,ACTIVE_KEY.get());

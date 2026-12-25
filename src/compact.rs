@@ -57,6 +57,7 @@ unsafe extern "system" fn borderless(
             _ => {}
         }
         if msg == WM_NCDESTROY {
+            RemovePropW(h, windows_sys::w!("FDRFlow.CubicRadius"));
             RemoveWindowSubclass(h, Some(borderless), id);
         }
         let result = DefSubclassProc(h, msg, w, l);
@@ -66,7 +67,10 @@ unsafe extern "system" fn borderless(
                 *style = (*style
                     & !(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU))
                     | WS_POPUP;
-
+            } else if w as i32 == GWL_EXSTYLE
+                && !GetPropW(h, windows_sys::w!("FDRFlow.CubicRadius")).is_null()
+            {
+                *style = (*style | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
             }
         }
         result
@@ -153,24 +157,18 @@ fn frame(hwnd: HWND, p: Placement) {
             p.h,
             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
         );
-        let r = p.radius;
-        let region = CreateRectRgn(0, r, p.w, p.h - r);
-        if region.is_null() {
-            return;
-        }
-        for row in 0..r {
-            let t = 1. - (row as f32 + 0.5) / r as f32;
-            let inset = (r as f32 * (1. - (1. - t * t * t).cbrt())).round() as i32;
-            for y in [row, p.h - 1 - row] {
-                let band = CreateRectRgn(inset, y, p.w - inset, y + 1);
-                if !band.is_null() {
-                    CombineRgn(region, region, band, RGN_OR);
-                    DeleteObject(band);
-                }
-            }
-        }
-        if SetWindowRgn(hwnd, region, 1) == 0 {
-            DeleteObject(region);
+        if p.radius > 0
+            && SetPropW(
+                hwnd,
+                windows_sys::w!("FDRFlow.CubicRadius"),
+                p.radius as usize as _,
+            ) != 0
+        {
+            SetWindowLongW(
+                hwnd,
+                GWL_EXSTYLE,
+                ((style | WS_EX_TOOLWINDOW | WS_EX_LAYERED) & !WS_EX_APPWINDOW) as i32,
+            );
         }
     }
 }
@@ -178,6 +176,8 @@ fn activate(panel: &CompactWindow) {
     if let Some(h) = native_window(panel) {
         if let Some(p) = bounds() {
             frame(h, p);
+            panel.set_refresh_frame(!panel.get_refresh_frame());
+            panel.window().request_redraw();
         }
         unsafe {
             SetForegroundWindow(h);
@@ -275,6 +275,9 @@ pub(super) fn open(
     panel.set_error(data.errors.as_str().into());
     refresh(&panel, data);
     panel.show()?;
+    if let (Some(h), Some(p)) = (native_window(&panel), bounds()) {
+        frame(h, p);
+    }
     let weak = panel.as_weak();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(p) = weak.upgrade() {
@@ -288,6 +291,7 @@ pub(super) fn open(
     let observed = Cell::new(false);
     let shown = Instant::now();
     let mut last_down = false;
+    let mut initialized = false;
     watch.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(32),
@@ -296,6 +300,16 @@ pub(super) fn open(
             let Some(h) = native_window(&panel) else {
                 return;
             };
+            if !initialized {
+                initialized = true;
+                // On a warm open the first paint can precede native handle setup.
+                // Invalidate actual Slint content, even with no live meter changes.
+                panel.set_refresh_frame(!panel.get_refresh_frame());
+                panel.window().request_redraw();
+                if unsafe { GetPropW(h, windows_sys::w!("FDRFlow.CubicRadius")).is_null() } {
+                    activate(&panel);
+                }
+            }
             let active = unsafe { GetForegroundWindow() == h };
             if active {
                 observed.set(true);

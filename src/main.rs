@@ -221,6 +221,10 @@ impl Session {
             shortcut::cancel(ui);
             return;
         }
+        if msg["toggle"]==true && self.panel.is_some() {
+            compact::leave(self);
+            return;
+        }
         if msg["compact"]==true && !self.finished {
             if let Err(e)=compact::open(self,ui,shared){ui.set_warning(format!("小窗打开失败 · {e}").into());}
         }
@@ -510,7 +514,16 @@ fn bind(ui: &AppWindow, session: &Shared) {
                 if effects::selected_index(&data.state, &key)
                     .is_some_and(|i| data.state["speakers"][i]["id"] == key.as_str()) {
                     data.stop_audition(&ui);
-                    effects::apply(&mut data.state, &key, &format!("load:{extra}"), "");
+                    if extra == "off" {
+                        if let Some(i) = effects::selected_index(&data.state, &key) {
+                            data.state["speakers"][i]["eq"] = json!(false);
+                        }
+                    } else {
+                        effects::apply(&mut data.state, &key, &format!("load:{extra}"), "");
+                        if let Some(i) = effects::selected_index(&data.state, &key) {
+                            data.state["speakers"][i]["eq"] = json!(true);
+                        }
+                    }
                     data.changed(&ui, &shared);
                     data.refresh(&ui);
                 }
