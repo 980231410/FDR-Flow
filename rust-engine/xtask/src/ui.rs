@@ -274,6 +274,17 @@ impl Ui {
         }
         test.h = search.hwnd;
         test.dpi = unsafe { GetDpiForWindow(test.h) }.max(96);
+        if compact {
+            loop {
+                let visible=unsafe{!MonitorFromWindow(test.h,MONITOR_DEFAULTTONULL).is_null()};
+                if visible {
+                    ensure!(unsafe{GetWindowLongW(test.h,GWL_EXSTYLE)} as u32 & WS_EX_LAYERED != 0,"first visible frame was not layered");
+                    if unsafe{!GetPropW(test.h,windows_sys::w!("FDRFlow.CubicRadius")).is_null() && GetPropW(test.h,windows_sys::w!("FDRFlow.FirstX")).is_null()} {break;}
+                }
+                ensure!(start.elapsed()<Duration::from_secs(3),"staged panel never appeared");
+                pause(3);
+            }
+        }
         test.initial = bounds(test.h)?;
         test.visible_ms = start.elapsed().as_millis();
         pause(480);
@@ -944,6 +955,17 @@ impl Ui {
         );
         self.edit(40, 370)?;
         ensure!(self.state.profile.speakers[6].mute, "Mic1 mute header");
+        self.shot("small-monitor")?;
+        self.point(WM_RBUTTONDOWN,40,408,2)?;
+        self.point(WM_RBUTTONUP,40,408,0)?;
+        self.shot("small-remove-input")?;
+        self.edit(88,435)?;
+        ensure!(!self.state.profile.speakers[7].enabled,"Mic2 was not removed");
+        self.point(WM_RBUTTONDOWN,230,103,2)?;
+        self.point(WM_RBUTTONUP,230,103,0)?;
+        self.shot("small-remove-output")?;
+        self.edit(201,132)?;
+        ensure!(!self.state.profile.mixes[4].enabled,"output was not removed");
         self.tap(68, 53)?;
         self.tap(188, 126)?;
         self.shot("small-devices")?;

@@ -75,10 +75,20 @@ pub(super) unsafe fn present(hwnd: HWND, b: &mut Buffer) -> bool {
             SourceConstantAlpha: 255,
             AlphaFormat: 1,
         };
+        // Reveal the staged panel atomically with the first antialiased frame.
+        let first = windows_sys::w!("FDRFlow.FirstX");
+        let x = GetPropW(hwnd, first) as usize;
+        let mut bounds = windows_sys::Win32::Foundation::RECT::default();
+        let mut dest = POINT { x: 0, y: 0 };
+        let move_now = x != 0 && GetWindowRect(hwnd, &mut bounds) != 0;
+        if move_now {
+            dest.x = (x - 1) as i32;
+            dest.y = bounds.top;
+        }
         let ok = UpdateLayeredWindow(
             hwnd,
             null_mut(),
-            null(),
+            if move_now { &dest } else { null() },
             &size,
             b.dc,
             &POINT { x: 0, y: 0 },
@@ -89,7 +99,11 @@ pub(super) unsafe fn present(hwnd: HWND, b: &mut Buffer) -> bool {
         for &(i, _, p) in &b.corners.edge {
             pixels[i] = p;
         }
+        if ok != 0 && move_now {
+            RemovePropW(hwnd, first);
+        }
         if ok == 0 {
+            SetPropW(hwnd, windows_sys::w!("FDRFlow.LayerFailed"), 1usize as _);
             RemovePropW(hwnd, prop);
             let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_LAYERED) as i32);

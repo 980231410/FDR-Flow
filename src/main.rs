@@ -230,7 +230,7 @@ impl Session {
         }
         if msg["show"] == true {
             self.main_open=true;
-            // A tray double click may arrive while the panel is still activating.
+            // A main-window request may arrive while the panel is still activating.
             // Windows can deny a foreground change, so retire an unpinned panel explicitly.
             if self.panel.as_ref().is_some_and(|p| !p.get_pinned()) {
                 compact::leave(self);

@@ -100,6 +100,7 @@ component RouteTile inherits Rectangle {
     in property <color> tint;
     in property <bool> linked;
     in property <bool> header;
+    in property <bool> output;
     in property <string> description;
     in property <string> symbol;
     callback activate;
@@ -123,6 +124,13 @@ component RouteTile inherits Rectangle {
     hit:=TouchArea{
         mouse-cursor:pointer;
         clicked=>{root.activate();}
+        pointer-event(e)=>{
+            if root.header && e.button==PointerEventButton.right && e.kind==PointerEventKind.down {
+                MixerData.tip="";
+                MixerData.popup(root.output ? "disable-mix" : "disable",root.symbol,
+                    self.absolute-position.x+self.mouse-x,self.absolute-position.y+self.mouse-y,122px);
+            }
+        }
         changed has-hover=>{
             if self.has-hover {
                 MixerData.tip-x=self.absolute-position.x + self.width/2;
@@ -143,7 +151,7 @@ component RoutePage inherits Card {
         x:root.inset; y:floor((parent.height - self.height)/2px)*1px; width:6*root.step - root.gap; height:9*root.step - root.gap;
         for mix[j] in MixerData.mixes: RouteTile {
             x:(j+1)*root.step;y:0; width:root.cell; height:root.cell;
-            header:true; symbol:mix.key; tint:mix.tint; linked:mix.listening;
+            header:true; output:true; symbol:mix.key; tint:mix.tint; opacity:mix.listening ? 1 : 0.46;
             description:mix.label + (mix.listening ? " · 关闭监听" : " · 监听");
             activate=>{MixerData.action("listen",mix.key,"");}
         }

@@ -21,7 +21,6 @@ const CALLBACK: u32 = WM_APP + 33;
 const OPEN: u32 = 1;
 const EXIT: u32 = 2;
 const REDRAW: u32 = 4;
-const COMPACT: u32 = 8;
 const TOGGLE: u32 = 16;
 const HOTKEY_A: i32 = 0x4631;
 const HOTKEY_B: i32 = 0x4632;
@@ -63,7 +62,7 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRE
     match msg {
         CALLBACK => {
             match l as u32 {
-                WM_LBUTTONUP => wake(COMPACT),
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => wake(TOGGLE),
                 WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(),
                 _ => (),
             }
@@ -290,7 +289,6 @@ pub struct Tray {
 #[derive(Default)]
 pub struct Events {
     pub toggle: bool,
-    pub compact: bool,
     pub show: bool,
     pub exit: bool,
 }
@@ -435,8 +433,7 @@ impl Tray {
             }
             Events {
                 show: mask & OPEN != 0,
-                toggle: mask & TOGGLE != 0 && mask & (OPEN | EXIT | COMPACT) == 0,
-                compact: mask & COMPACT != 0 && mask & (OPEN | EXIT) == 0,
+                toggle: mask & TOGGLE != 0 && mask & (OPEN | EXIT) == 0,
                 exit: mask & EXIT != 0,
             }
         }
@@ -492,11 +489,11 @@ mod tests {
         let click=|kind:u32|unsafe{SendMessageW(tray.h,CALLBACK,1,kind as LPARAM);};
         click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);
         let e=tray.pump(0);
-        assert!(e.compact && !e.show && !e.exit);
+        assert!(e.toggle && !e.show && !e.exit);
         click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);click(WM_LBUTTONDBLCLK);click(WM_LBUTTONUP);
         let e=tray.pump(0);
-        assert!(!e.show&&e.compact&&!e.exit);
-        assert!(!tray.pump(0).compact);
+        assert!(!e.show&&e.toggle&&!e.exit);
+        assert!(!tray.pump(0).toggle);
         let first=Hotkey{modifiers:7,key:0x84};
         let other=Hotkey{modifiers:7,key:0x85};
         tray.hotkey(Some(first)).unwrap();

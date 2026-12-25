@@ -507,11 +507,11 @@ impl Desktop {
             if events.exit {
                 break;
             }
-            if events.show || events.compact || events.toggle {
+            if events.show || events.toggle {
                 let result = if events.toggle && !self.closing && self.ui.is_some() {
                     self.send(&json!({"compact":true,"toggle":true}))
                 } else {
-                    self.show(events.compact || events.toggle)
+                    self.show(events.toggle)
                 };
                 if let Err(e) = result {
                     self.log.event("ui", "show-failed", "", format!("{e:#}"));

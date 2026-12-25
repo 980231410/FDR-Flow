@@ -29,6 +29,7 @@ pub(super) fn leave(data: &mut Session) {
     let Some(panel) = data.panel.take() else {
         return;
     };
+    end_first_show();
     data.panel_timer.take();
     data.save();
     let _ = panel.hide();
@@ -57,6 +58,8 @@ unsafe extern "system" fn borderless(
             _ => {}
         }
         if msg == WM_NCDESTROY {
+            RemovePropW(h, windows_sys::w!("FDRFlow.LayerFailed"));
+            RemovePropW(h, windows_sys::w!("FDRFlow.FirstX"));
             RemovePropW(h, windows_sys::w!("FDRFlow.CubicRadius"));
             RemoveWindowSubclass(h, Some(borderless), id);
         }
@@ -68,7 +71,7 @@ unsafe extern "system" fn borderless(
                     & !(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU))
                     | WS_POPUP;
             } else if w as i32 == GWL_EXSTYLE
-                && !GetPropW(h, windows_sys::w!("FDRFlow.CubicRadius")).is_null()
+                && GetPropW(h, windows_sys::w!("FDRFlow.LayerFailed")).is_null()
             {
                 *style = (*style | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
             }
@@ -130,7 +133,10 @@ fn bounds() -> Option<Placement> {
     }
 }
 // The frameless outer window follows the same cubic corner as the Slint cards.
-fn frame(hwnd: HWND, p: Placement) {
+fn stage_x(width: i32) -> i32 {
+    unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN).saturating_sub(width + 128) }
+}
+fn frame(hwnd: HWND, p: Placement, staging: bool) {
     unsafe {
         windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(borderless), 0x4643, 0);
         // The native decoration bits can survive a deferred winit show on Windows.
@@ -151,12 +157,20 @@ fn frame(hwnd: HWND, p: Placement) {
         SetWindowPos(
             hwnd,
             std::ptr::null_mut(),
-            p.x,
+            if staging { stage_x(p.w) } else { p.x },
             p.y,
             p.w,
             p.h,
             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        if staging {
+            // Signed desktop X, offset to keep zero a valid destination.
+            SetPropW(
+                hwnd,
+                windows_sys::w!("FDRFlow.FirstX"),
+                (p.x as u32 as usize + 1) as _,
+            );
+        }
         if p.radius > 0
             && SetPropW(
                 hwnd,
@@ -175,7 +189,7 @@ fn frame(hwnd: HWND, p: Placement) {
 fn activate(panel: &CompactWindow) {
     if let Some(h) = native_window(panel) {
         if let Some(p) = bounds() {
-            frame(h, p);
+            frame(h, p, false);
             panel.set_refresh_frame(!panel.get_refresh_frame());
             panel.window().request_redraw();
         }
@@ -184,6 +198,60 @@ fn activate(panel: &CompactWindow) {
             SetFocus(h);
         }
         pin(h, panel.get_pinned());
+    }
+}
+// Slint can create the HWND lazily when the event loop starts. Prepare the
+// alpha surface before Windows makes it visible, including on a cold launch.
+// Only this UI thread is observed, and only until the compact HWND is ready.
+thread_local! {
+    static FIRST_SHOW: Cell<HHOOK> = const {Cell::new(std::ptr::null_mut())};
+}
+fn end_first_show() {
+    let hook = FIRST_SHOW.replace(std::ptr::null_mut());
+    if !hook.is_null() {
+        unsafe {
+            UnhookWindowsHookEx(hook);
+        }
+    }
+}
+unsafe extern "system" fn pre_show(code: i32, w: usize, l: isize) -> isize {
+    unsafe {
+        if code >= 0 && l != 0 {
+            let event = &*(l as *const CWPSTRUCT);
+            if (event.message == WM_SHOWWINDOW && event.wParam != 0)
+                || (event.message == WM_WINDOWPOSCHANGING
+                    && event.lParam != 0
+                    && (*(event.lParam as *const WINDOWPOS)).flags & SWP_SHOWWINDOW != 0)
+                || (event.message == WM_STYLECHANGING
+                    && event.wParam as i32 == GWL_STYLE
+                    && event.lParam != 0
+                    && (*(event.lParam as *const STYLESTRUCT)).styleNew & WS_VISIBLE != 0)
+            {
+                let h = event.hwnd;
+                let mut name = [0u16; 48];
+                let n = GetWindowTextW(h, name.as_mut_ptr(), 48).max(0) as usize;
+                if name[..n]
+                    .iter()
+                    .copied()
+                    .eq("FDR Flow · 快捷控制".encode_utf16())
+                {
+                    end_first_show();
+                    let style = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+                    SetWindowLongW(
+                        h,
+                        GWL_EXSTYLE,
+                        ((style | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW) as i32,
+                    );
+                    windows_sys::Win32::UI::Shell::SetWindowSubclass(
+                        h,
+                        Some(borderless),
+                        0x4643,
+                        0,
+                    );
+                }
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, w, l)
     }
 }
 pub(super) fn open(
@@ -196,13 +264,22 @@ pub(super) fn open(
         return Ok(());
     }
     let panel = CompactWindow::new()?;
+    end_first_show();
+    FIRST_SHOW.set(unsafe {
+        SetWindowsHookExW(
+            WH_CALLWNDPROC,
+            Some(pre_show),
+            std::ptr::null_mut(),
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+        )
+    });
     if let Some(p) = bounds() {
         panel
             .window()
             .set_size(slint::PhysicalSize::new(p.w as _, p.h as _));
         panel
             .window()
-            .set_position(slint::PhysicalPosition::new(p.x, p.y));
+            .set_position(slint::PhysicalPosition::new(stage_x(p.w), p.y));
     }
     let m = panel.global::<MixerData>();
     m.set_peaks(main.global::<MixerData>().get_peaks());
@@ -217,7 +294,13 @@ pub(super) fn open(
         };
         if cmd == "menu" {
             let s = s.borrow();
-            let items = mixer::choices(&s.state, &s.scan, &key, &extra);
+            let mut items = mixer::choices(&s.state, &s.scan, &key, &extra);
+            if matches!(key.as_str(), "disable" | "disable-mix") {
+                items.retain(|item| item.danger);
+                for item in &mut items {
+                    item.label = "删除通道".into();
+                }
+            }
             p.global::<MixerData>()
                 .set_choices(ModelRc::new(VecModel::from(items)));
         } else {
@@ -274,14 +357,33 @@ pub(super) fn open(
     panel.set_delays(main.get_delays());
     panel.set_error(data.errors.as_str().into());
     refresh(&panel, data);
-    panel.show()?;
     if let (Some(h), Some(p)) = (native_window(&panel), bounds()) {
-        frame(h, p);
+        frame(h, p, true);
     }
+    if let Err(err) = panel.show() {
+        end_first_show();
+        return Err(err);
+    }
+    let prepare = |panel: &CompactWindow| {
+        if let (Some(h), Some(p)) = (native_window(panel), bounds()) {
+            end_first_show();
+            frame(h, p, true);
+            panel.set_refresh_frame(!panel.get_refresh_frame());
+            panel.window().request_redraw();
+            unsafe {
+                SetForegroundWindow(h);
+                SetFocus(h);
+            }
+            true
+        } else {
+            false
+        }
+    };
+    let prepared = prepare(&panel);
     let weak = panel.as_weak();
     let _ = slint::invoke_from_event_loop(move || {
-        if let Some(p) = weak.upgrade() {
-            activate(&p);
+        if !prepared && let Some(p) = weak.upgrade() {
+            prepare(&p);
         }
     });
     // Only the compact window owns this timer. All drop-downs are rendered
@@ -292,6 +394,8 @@ pub(super) fn open(
     let shown = Instant::now();
     let mut last_down = false;
     let mut initialized = false;
+    let mut inactive_since: Option<Instant> = None;
+    let mut outside_pending = false;
     watch.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(32),
@@ -310,6 +414,12 @@ pub(super) fn open(
                     activate(&panel);
                 }
             }
+            // Do not strand the window off-screen if compositing is unavailable.
+            if shown.elapsed() > Duration::from_millis(350)
+                && unsafe { !RemovePropW(h, windows_sys::w!("FDRFlow.FirstX")).is_null() }
+            {
+                activate(&panel);
+            }
             let active = unsafe { GetForegroundWindow() == h };
             if active {
                 observed.set(true);
@@ -326,11 +436,20 @@ pub(super) fn open(
                 false
             };
             last_down = down;
-            if !panel.get_pinned()
-                && ((!active && observed.get())
-                    || outside && shown.elapsed() > Duration::from_millis(180))
-            {
-                panel.invoke_close_panel();
+            // Explorer can take focus one message before delivering the icon click.
+            // Let the tray toggle consume that click before auto-dismiss can race it.
+            outside_pending |= outside && shown.elapsed() > Duration::from_millis(180);
+            if panel.get_pinned() {
+                inactive_since = None;
+                outside_pending = false;
+            } else if (!active && observed.get()) || outside_pending {
+                if inactive_since.get_or_insert_with(Instant::now).elapsed()
+                    >= Duration::from_millis(90)
+                {
+                    panel.invoke_close_panel();
+                }
+            } else {
+                inactive_since = None;
             }
         },
     );
