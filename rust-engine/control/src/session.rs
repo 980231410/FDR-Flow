@@ -264,7 +264,11 @@ pub fn apply_script(profile: &mut Profile, args: &[String]) -> Result<(String, S
             && matches!(action.as_str(), "on" | "off"),
         "无效的设备命令"
     );
-    let id = id.to_ascii_lowercase();
+    let id = match id.to_ascii_lowercase().as_str() {
+        "mic1" => "Mic1".to_owned(),
+        "mic2" => "Mic2".to_owned(),
+        other => other.to_owned(),
+    };
     profile.toggle(kind, &id, action == "on")?;
     Ok((kind.clone(), id))
 }

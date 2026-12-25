@@ -108,11 +108,14 @@ export component Glyph inherits Image {
           : key == "browser" ? @image-url("../assets/icons/Globe.svg")
           : key == "personal" ? @image-url("../assets/icons/Headphones.svg")
           : key == "stream" ? @image-url("../assets/icons/Live.svg")
-          : key == "mic1" || key == "mic2" ? @image-url("../assets/icons/Mic.svg")
+          : key == "Mic1" || key == "Mic2" ? @image-url("../assets/icons/Mic.svg")
           : @image-url("../assets/icons/PlugConnected.svg");
 }
 
-component Fader inherits Rectangle {
+export component Fader inherits Rectangle {
+    in property <bool> compact:false;
+    private property <length> thickness:compact ? 5px : 8px;
+    private property <length> cap:thickness/2;
     in property <float> peak;
     private property <float> signal: muted ? 0 : MixerData.db-position(peak);
     in property <color> tint;
@@ -131,18 +134,18 @@ component Fader inherits Rectangle {
     if root.side == "volume" : SymbolButton {
         x:0; glyph:root.mic ? (root.muted ? @image-url("../assets/icons/MicOff.svg") : @image-url("../assets/icons/Mic.svg")) :
             (root.muted ? @image-url("../assets/icons/SpeakerMute.svg") : @image-url("../assets/icons/Speaker2.svg"));
-        tint:root.muted ? #ff9390 : #dce1ea; offset: root.mic ? 0px : 1.5px; size:19px;
+        tint:root.muted ? #ff9390 : #dce1ea; offset: root.mic ? 0px : 1.5px; size:root.compact ? 16px : 19px; width:root.compact ? 28px : 32px;
         show-hint:false;
         hint:root.muted ? "取消静音" : "静音";
         click => {MixerData.action("mute", root.channel, root.bus);}
     }
     Rectangle {
-        x:track.x + 7px; width:track.width - 14px; y:12px; height:8px; border-radius:4px; background:#171b23;
-        Rectangle {x:0; width:parent.width * root.current / 100; height:100%; border-radius:min(4px,self.width / 2);
+        x:track.x + 7px; width:track.width - 14px; y:round((parent.height - root.thickness)/2px)*1px; height:root.thickness; border-radius:root.cap; background:#171b23;
+        Rectangle {x:0; width:parent.width * root.current / 100; height:100%; border-radius:min(root.cap,self.width / 2);
             background:root.muted ? #484d59 : root.tint.with-alpha(0.36);}
         Rectangle {
-            x:0; y:0; height:100%; border-radius:min(4px,self.width / 2);
-            width:root.signal > 0 ? max(8px,parent.width * root.signal) : 0px;
+            x:0; y:0; height:100%; border-radius:min(root.cap,self.width / 2);
+            width:root.signal > 0 ? max(root.thickness,parent.width * root.signal) : 0px;
             animate width { duration: root.signal == 0 ? 0ms : 18ms; easing:linear; }
             private property <float> fraction: max(0.001,self.width / max(1px,parent.width));
             // The software renderer paints gradient rectangles with square corners.
@@ -154,38 +157,38 @@ component Fader inherits Rectangle {
             private property <color> end-color: fraction < 0.72 ? green.mix(start-color,fraction / 0.72) :
                 fraction < 0.88 ? amber.mix(green,(fraction - 0.72) / 0.16) :
                 red.mix(amber,min(1,(fraction - 0.88) / 0.10));
-            if self.width >= 8px : Rectangle {
-                x:0; width:8px; height:8px; border-radius:4px; background:parent.start-color;
+            if self.width >= root.thickness : Rectangle {
+                x:0; width:root.thickness; height:root.thickness; border-radius:root.cap; background:parent.start-color;
             }
-            if self.width >= 8px : Rectangle {
-                x:parent.width - 8px; width:8px; height:8px; border-radius:4px; background:parent.end-color;
+            if self.width >= root.thickness : Rectangle {
+                x:parent.width - root.thickness; width:root.thickness; height:root.thickness; border-radius:root.cap; background:parent.end-color;
             }
             // Use two-stop spans. More stops can drop the red span in software mode.
-            private property <length> finish:max(4px,self.width - 4px);
-            private property <length> low:min(finish,parent.width * 0.72 - 4px);
-            private property <length> high:min(finish,parent.width * 0.88 - 4px);
+            private property <length> finish:max(root.cap,self.width - root.cap);
+            private property <length> low:min(finish,parent.width * 0.72 - root.cap);
+            private property <length> high:min(finish,parent.width * 0.88 - root.cap);
             Rectangle {
-                x:4px; width:max(0px,parent.low - self.x); height:8px;
+                x:root.cap; width:max(0px,parent.low - self.x); height:root.thickness;
                 background:@linear-gradient(90deg,parent.start-color 0%,(parent.fraction > 0.72 ? parent.green : parent.end-color) 100%);
             }
             Rectangle {
-                x:parent.low; width:parent.high - self.x; height:8px;
+                x:parent.low; width:parent.high - self.x; height:root.thickness;
                 background:@linear-gradient(90deg,parent.green 0%,(parent.fraction > 0.88 ? parent.amber : parent.end-color) 100%);
             }
             Rectangle {
-                x:parent.high; width:parent.finish - self.x; height:8px;
+                x:parent.high; width:parent.finish - self.x; height:root.thickness;
                 background:@linear-gradient(90deg,parent.amber 0%,parent.end-color 100%);
             }
         }
         Rectangle {
-            width:15px; height:15px; border-radius:8px;
+            width:root.compact ? 12px : 15px; height:self.width; border-radius:self.width/2;
             x: parent.width * root.current / 100 - self.width / 2; y:(parent.height - self.height) / 2;
-            border-width:track.has-hover ? 2px : 3px; border-color:#fafbff; background:root.muted ? #888e97 : root.tint;
+            border-width:root.compact || track.has-hover ? 2px : 3px; border-color:#fafbff; background:root.muted ? #888e97 : root.tint;
             drop-shadow-blur:3px; drop-shadow-color:#00000055; drop-shadow-offset-y:1px;
         }
     }
     track := TouchArea {
-        x:35px; width:parent.width - 86px; height:32px; mouse-cursor:pointer;
+        x:root.compact ? 27px : 35px; width:parent.width - (root.compact ? 66px : 86px); height:32px; mouse-cursor:pointer;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 MixerData.volume(root.channel,root.bus,root.side,round(100*max(0,min(1,(self.mouse-x - 7px)/(self.width - 14px)))));
@@ -193,7 +196,7 @@ component Fader inherits Rectangle {
         }
         moved => { if self.pressed { MixerData.volume(root.channel,root.bus,root.side,root.current); } }
     }
-    Caption { x:parent.width - 48px; width:44px; text:root.current + "%"; font-size:12px; horizontal-alignment:center; }
+    Caption { x:parent.width - (root.compact ? 38px : 48px); width:root.compact ? 38px : 44px; text:root.current + "%"; font-size:root.compact ? 11px : 12px; horizontal-alignment:center; }
 }
 
 component Chips inherits Rectangle {
@@ -334,7 +337,7 @@ component Cross inherits Tile {
     }
 }
 
-component AddButton inherits Rectangle {
+export component AddButton inherits Rectangle {
     in property <string> label;
     callback click;
     border-radius:10px;
@@ -354,7 +357,7 @@ component AddButton inherits Rectangle {
     for i in 4: Path {
         x:mod(i,2)*(root.width - 10px); y:floor(i/2)*(root.height - 10px);
         width:10px; height:10px; viewbox-width:10;viewbox-height:10;
-        commands:i == 0 ? "M0 10 Q0 0 10 0" : i == 1 ? "M0 0 Q10 0 10 10" : i == 2 ? "M0 0 Q0 10 10 10" : "M0 10 Q10 10 10 0";
+        commands:i == 0 ? "M0 10 C0 6.3 0 4 1.9 1.9 C4 0 6.3 0 10 0" : i == 1 ? "M0 0 C3.7 0 6 0 8.1 1.9 C10 4 10 6.3 10 10" : i == 2 ? "M0 0 C0 3.7 0 6 1.9 8.1 C4 10 6.3 10 10 10" : "M0 10 C3.7 10 6 10 8.1 8.1 C10 6 10 3.7 10 0";
         stroke:root.ink;stroke-width:1px;
     }
     background:t.has-hover ? #ffffff0b : transparent;
@@ -416,7 +419,7 @@ component RenameBox inherits Rectangle {
         }
     }
 }
-component ChannelMenu inherits TouchArea {
+export component ChannelMenu inherits TouchArea {
     private property <int> selected-row: -1;
     private property <bool> expanded: selected-row >= 0;
     private property <length> sub-width:min(354px,max(menu.x,root.width - menu.x - menu.width) - 12px);

@@ -35,7 +35,7 @@ fn file() -> Option<PathBuf> {
     }
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("FDRFlow/window.json"))
 }
-fn monitor(h: HMONITOR) -> Option<MONITORINFOEXW> {
+pub(super) fn monitor(h: HMONITOR) -> Option<MONITORINFOEXW> {
     let mut m = MONITORINFOEXW::default();
     m.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
     (unsafe { GetMonitorInfoW(h, (&mut m as *mut MONITORINFOEXW).cast()) } != 0).then_some(m)
@@ -57,7 +57,7 @@ unsafe extern "system" fn lookup(h: HMONITOR, _: HDC, _: *mut RECT, data: isize)
     }
     1
 }
-fn dpi(h: HMONITOR) -> u32 {
+pub(super) fn dpi(h: HMONITOR) -> u32 {
     let (mut x, mut y) = (96, 96);
     unsafe {
         if GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut x, &mut y) < 0 {

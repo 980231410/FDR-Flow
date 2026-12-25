@@ -56,6 +56,8 @@ struct Desktop {
     updating: bool,
     show_after_close: bool,
     open_requested: bool,
+    compact_requested: bool,
+    shortcut_error: String,
     pending_check: Option<Receiver<driver::Status>>,
     last_scan: u64,
     last_levels: u64,
@@ -91,6 +93,8 @@ pub fn run(o: Options) -> Result<i32> {
         updating: false,
         show_after_close: false,
         open_requested: !o.tray_only,
+        compact_requested: false,
+        shortcut_error: String::new(),
         pending_check: None,
         last_scan: 0,
         last_levels: 0,
@@ -102,6 +106,13 @@ pub fn run(o: Options) -> Result<i32> {
         result: 0,
         handshake_deadline: 0,
     };
+    if app.scope.is_none() {
+        if let Err(e) = app.tray.hotkey(app.coordinator.profile.compact_hotkey) {
+            app.shortcut_error = e.to_string();
+            app.log
+                .event("hotkey", "unavailable", "", &app.shortcut_error);
+        }
+    }
     let result = app.event_loop(o.tray_only);
     if let Err(err) = &result {
         app.log.event("desktop", "failed", "", format!("{err:#}"));
@@ -148,10 +159,18 @@ impl Desktop {
             return Ok(());
         }
         if let Some(ui) = &mut self.ui {
-            ui.send(&json!({"show":true}))?;
+            ui.send(&if self.compact_requested {
+                json!({"compact":true})
+            } else {
+                json!({"show":true})
+            })?;
             return Ok(());
         }
-        self.ui = Some(Ui::launch(&self.root, self.scope.is_none())?);
+        self.ui = Some(Ui::open(
+            &self.root,
+            self.scope.is_none(),
+            self.compact_requested,
+        )?);
         self.handshake_deadline = now() + 12000;
         self.coordinator.disconnected();
         self.asked = false;
@@ -159,7 +178,8 @@ impl Desktop {
         self.last_levels = 0;
         Ok(())
     }
-    fn show(&mut self) -> Result<()> {
+    fn show(&mut self, compact: bool) -> Result<()> {
+        self.compact_requested = compact;
         if self.engine.is_some() {
             return self.launch();
         }
@@ -200,7 +220,7 @@ impl Desktop {
             bail!("程序正在退出")
         }
         if args.is_empty() {
-            return self.show();
+            return self.show(false);
         }
         if args == ["--exit-for-update"] {
             self.updating = true;
@@ -262,7 +282,22 @@ impl Desktop {
         {
             return Ok(());
         }
+        let previous = self.coordinator.profile.compact_hotkey;
         let r = self.coordinator.receive(&msg)?;
+        if r.action == Action::Replace
+            && self.scope.is_none()
+            && (previous != self.coordinator.profile.compact_hotkey || msg["applyHotkey"] == true)
+        {
+            let next = self.coordinator.profile.compact_hotkey;
+            self.shortcut_error = match self.tray.hotkey(next) {
+                Ok(()) => String::new(),
+                Err(e) => {
+                    Arc::make_mut(&mut self.coordinator.profile).compact_hotkey = previous;
+                    e.to_string()
+                }
+            };
+            self.send(&json!({"compactHotkey":self.coordinator.profile.compact_hotkey,"shortcutStatus":self.shortcut_error}))?;
+        }
         // A closed stdin must not discard a valid edit already accepted from stdout.
         if matches!(r.action, Action::Patch | Action::Replace) {
             self.publish(false);
@@ -273,6 +308,9 @@ impl Desktop {
         match r.action {
             Action::Ready => {
                 self.start_engine()?;
+                if !self.shortcut_error.is_empty() {
+                    self.send(&json!({"shortcutStatus":self.shortcut_error}))?;
+                }
                 self.engine.as_ref().unwrap().visible(true);
                 self.last_peaks = [-1.; 16];
                 self.pulse(true)?;
@@ -318,7 +356,7 @@ impl Desktop {
                 if let Some(e) = &self.engine {
                     e.visible(false)
                 }
-                if !self.coordinator.profile.close_to_tray {
+                if msg["panelOnly"] != true && !self.coordinator.profile.close_to_tray {
                     self.quitting = true
                 }
             }
@@ -469,8 +507,8 @@ impl Desktop {
             if events.exit {
                 break;
             }
-            if events.show {
-                if let Err(e) = self.show() {
+            if events.show || events.compact {
+                if let Err(e) = self.show(events.compact) {
                     self.log.event("ui", "show-failed", "", format!("{e:#}"));
                     self.tray.balloon("界面未能打开，请检查 UI 文件夹。");
                 }

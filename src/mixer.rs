@@ -9,7 +9,7 @@ pub fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 pub fn active(r: &Value) -> bool {
-    r["enabled"] == true && (!s(&r["id"]).starts_with("mic") || !s(&r["device"]).is_empty())
+    r["enabled"] == true && (!s(&r["id"]).starts_with("Mic") || !s(&r["device"]).is_empty())
 }
 pub fn title(id: &str) -> String {
     if id == "smart" {
@@ -50,11 +50,7 @@ pub fn mix_label(row: &Value) -> String {
 }
 pub fn label(row: &Value) -> String {
     if !s(&row["alias"]).is_empty() { return s(&row["alias"]).into(); }
-    if s(&row["id"]).starts_with("mic") && !s(&row["deviceName"]).is_empty() {
-        s(&row["deviceName"]).into()
-    } else {
-        title(s(&row["id"]))
-    }
+    title(s(&row["id"]))
 }
 pub fn tint(id: &str) -> Color {
     Color::from_argb_encoded(
@@ -67,8 +63,8 @@ pub fn tint(id: &str) -> Color {
                 "aux1" => 0xebbb79,
                 "aux2" => 0xc5a3ff,
                 "aux3" => 0xff96ac,
-                "mic1" => 0xfabc73,
-                "mic2" => 0xff9985,
+                "Mic1" => 0xfabc73,
+                "Mic2" => 0xff9985,
                 _ => 0x8abfff,
             },
     )
@@ -135,7 +131,9 @@ fn gain_value(v: &Value, side: &str) -> i32 {
 }
 
 pub fn sync(ui: &AppWindow, state: &Value, scan: &Value) {
-    let d = ui.global::<MixerData>();
+    sync_model(ui.global::<MixerData>(),state,scan);
+}
+pub fn sync_model(d:MixerData<'_>, state:&Value, scan:&Value) {
     d.set_smart(state["monitor"] == "smart");
     d.set_output(
         monitor(state, scan)
@@ -200,7 +198,7 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value) {
                 key: id.into(),
                 label: label(r).into(),
                 tint: tint(id),
-                mic: id.starts_with("mic"),
+                mic: id.starts_with("Mic"),
                 mirror: r["mirror"] == true,
                 volume: level(r),
                 mute: r["mute"] == true,
@@ -232,7 +230,11 @@ pub fn volume(ui: &AppWindow, state: &mut Value, id: &str, bus: &str, side: &str
         return false;
     }
     v[side] = json!(value);
-    let rows = ui.global::<MixerData>().get_rows();
+    update_volume(ui.global::<MixerData>(),id,bus,side,value);
+    true
+}
+pub fn update_volume(d:MixerData<'_>,id:&str,bus:&str,side:&str,value:i32){
+    let rows = d.get_rows();
     if let Some((i, mut row)) = rows.iter().enumerate().find(|(_, r)| r.key == id) {
         if bus.is_empty() {
             row.volume = value;
@@ -248,7 +250,6 @@ pub fn volume(ui: &AppWindow, state: &mut Value, id: &str, bus: &str, side: &str
             row.routes.set_row_data(k, route);
         }
     }
-    true
 }
 
 pub fn choices(state: &Value, scan: &Value, kind: &str, key: &str) -> Vec<Choice> {
@@ -290,7 +291,7 @@ pub fn choices(state: &Value, scan: &Value, kind: &str, key: &str) -> Vec<Choice
             if let Some(row) = group.iter().find(|r| r["id"] == key) {
                 let name = if mix { mix_label(row) } else { label(row) };
                 options.push(entry("重命名", if mix { "rename-mix" } else { "rename" },key,&name,false));
-                if !mix && key.starts_with("mic") {
+                if !mix && key.starts_with("Mic") {
                     options.push(entry("切换物理麦克风", "choose-mic",key,"",false));
                 }
                 options.push(Choice { danger:true, ..entry("停用此通道",kind,key,"",false) });
@@ -404,7 +405,7 @@ pub fn apply(state: &mut Value, scan: &Value, cmd: &str, key: &str, extra: &str)
                         r["enabled"] = json!(true);
                     }
                 }
-                "mirror" if key.starts_with("mic") => r["mirror"] = json!(r["mirror"] != true),
+                "mirror" if key.starts_with("Mic") => r["mirror"] = json!(r["mirror"] != true),
                 "fx" => r["fx"] = json!(r["fx"] != true),
                 "mute" => {
                     let target = if extra.is_empty() {
@@ -441,7 +442,7 @@ mod tests {
             "speakers":[{"id":"game","enabled":true,"sends":{"personal":{"volume":100,"mute":false}}},
                 {"id":"chat","enabled":true,"sends":{}},{"id":"media","enabled":true},{"id":"browser","enabled":true},
                 {"id":"aux1","enabled":false},{"id":"aux2","enabled":false},
-                {"id":"mic1","enabled":true,"device":""},{"id":"mic2","enabled":false}],
+                {"id":"Mic1","enabled":true,"device":""},{"id":"Mic2","enabled":false}],
             "mixes":[{"id":"personal","enabled":true},{"id":"stream","enabled":true}],
             "ruleEdits":{},"assignedAt":{}
         })
@@ -469,16 +470,16 @@ mod tests {
         let sends = data["speakers"][0]["sends"].clone();
         apply(&mut data, &scan, "rename", "game", " 游戏 ");
         apply(&mut data, &scan, "rename-mix", "personal", "耳机");
-        apply(&mut data, &scan, "rename", "mic1", "桌面麦");
-        apply(&mut data, &scan, "mic", "mic1", "usb");
-        apply(&mut data, &scan, "mirror", "mic1", "");
+        apply(&mut data, &scan, "rename", "Mic1", "桌面麦");
+        apply(&mut data, &scan, "mic", "Mic1", "usb");
+        apply(&mut data, &scan, "mirror", "Mic1", "");
         assert_eq!(label(&data["speakers"][0]), "游戏");
         assert_eq!(label(&data["speakers"][6]), "桌面麦");
         assert_eq!(data["speakers"][6]["deviceName"], "USB Mic");
         assert_eq!(data["speakers"][6]["mirror"], true);
         assert_eq!(mix_label(&data["mixes"][0]), "耳机");
         assert_eq!(data["speakers"][0]["sends"], sends);
-        assert_eq!(choices(&data,&scan,"disable","mic1")[1].cmd, "choose-mic");
+        assert_eq!(choices(&data,&scan,"disable","Mic1")[1].cmd, "choose-mic");
         assert_eq!(choices(&data,&scan,"disable-mix","personal").len(), 2);
         assert!(!valid_name("   ") && !valid_name(&"麦".repeat(65)));
     }
@@ -512,8 +513,10 @@ mod tests {
         let entries = choices(&state, &scan, "add", "");
         assert_eq!(entries[0].extra, "mic");
         assert!(entries[1].divider);
-        apply(&mut state, &scan, "mic", "mic1", "mic");
-        assert_eq!(label(&state["speakers"][6]), "Mic X");
+        apply(&mut state, &scan, "mic", "Mic1", "mic");
+        assert_eq!(label(&state["speakers"][6]), "Mic1");
+        assert_eq!(state["speakers"][6]["device"], "mic");
+        assert_eq!(state["speakers"][6]["deviceName"], "Mic X");
         assert!(
             choices(&state, &scan, "add", "")
                 .iter()

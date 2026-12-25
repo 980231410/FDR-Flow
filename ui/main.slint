@@ -8,8 +8,9 @@ export { MixerData, InputBus, MixBus, Route, Choice, AppChip } from "mixer.slint
 export { EffectsData, FxBand, FxTab } from "effects.slint";
 export { SettingsData, SettingsItem } from "settings.slint";
 
-export struct DelayRow { a:string,b:string,c:string,d:string }
-export struct DelayInfo { parts:[DelayRow],paths:[DelayRow], label:string, value:string, tint:color, summary:string }
+import {DelayInfo} from "delays.slint";
+export { DelayRow, DelayInfo } from "delays.slint";
+export { CompactWindow } from "compact.slint";
 component NavButton inherits Rectangle {
     in property <image> icon;
     in property <string> name;

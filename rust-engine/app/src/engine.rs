@@ -187,7 +187,7 @@ impl Stats {
             let stat = lane.stats();
             let cap = w.observer().stats();
             if let Some(warning) = stat.warning {
-                self.errors.push(format!("麦克风 {} · {warning}", i + 1))
+                self.errors.push(format!("Mic{} · {warning}", i + 1))
             }
             if log.trace || stat.delayed != self.worker_late[i] {
                 log.event("audio","voice",&port_key(6+i),format!("workUs={} dispatchUs={} expired={} delayed={} queued={} done={} busy={} tid={} mmcss={} captureFrames={} discontinuities={} dropped={}",stat.peak_us,stat.dispatch_us,stat.expired,stat.delayed,stat.prepared,stat.completed,stat.skipped,stat.tid,stat.task,cap.frames,cap.discontinuities,cap.dropped))

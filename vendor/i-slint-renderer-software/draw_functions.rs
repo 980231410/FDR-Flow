@@ -7,11 +7,9 @@
 //! on the line buffer
 
 use super::{Fixed, PhysicalLength, PhysicalRect};
-use derive_more::{Add, Mul, Sub};
 use i_slint_core::Color;
 use i_slint_core::graphics::{Rgb8Pixel, TexturePixelFormat};
-use i_slint_core::lengths::{PointLengths, SizeLengths};
-use integer_sqrt::IntegerSquareRoot;
+use i_slint_core::lengths::PointLengths;
 #[allow(unused_imports)]
 use num_traits::Float;
 
@@ -310,214 +308,83 @@ pub(super) fn draw_texture_line(
     }
 }
 
-/// draw one line of the rounded rectangle in the line buffer
-#[allow(clippy::unnecessary_cast)] // Coord
-pub(super) fn draw_rounded_rectangle_line(
+// FDR Flow: a cubic Lamé arc joins each straight edge at zero curvature.
+// Keep fully rounded pills and circular knobs on circular arcs. Compute in the original (unclipped)
+// rectangle, including when winit only repaints a narrow damaged span.
+#[inline]
+fn continuous_inset(radius: f32, y: f32, circle: bool) -> f32 {
+    if y >= radius || radius <= 0. { return 0.; }
+    let t = (1. - y / radius).clamp(0., 1.);
+    let x = if circle { (1. - t*t).sqrt() } else { (1. - t*t*t).cbrt() };
+    radius * (1. - x)
+}
+
+pub(super) fn draw_rounded_rectangle_line<P: TargetPixel>(
     span: &PhysicalRect,
     line: PhysicalLength,
     rr: &super::RoundedRectangle,
-    line_buffer: &mut [impl TargetPixel],
+    line_buffer: &mut [P],
     extra_left_clip: i16,
     extra_right_clip: i16,
 ) {
-    /// This is an integer shifted by 4 bits.
-    /// Note: this is not a "fixed point" because multiplication and sqrt operation operate to
-    /// the shifted integer
-    #[derive(Clone, Copy, PartialEq, Ord, PartialOrd, Eq, Add, Sub, Mul)]
-    struct Shifted(u32);
-    impl Shifted {
-        const ONE: Self = Shifted(1 << 4);
-        #[track_caller]
-        #[inline]
-        pub fn new(value: impl TryInto<u32> + core::fmt::Debug + Copy) -> Self {
-            Self(value.try_into().unwrap_or_else(|_| panic!("Overflow {value:?}")) << 4)
-        }
-        #[inline(always)]
-        pub fn floor(self) -> u32 {
-            self.0 >> 4
-        }
-        #[inline(always)]
-        pub fn ceil(self) -> u32 {
-            (self.0 + Self::ONE.0 - 1) >> 4
-        }
-        #[inline(always)]
-        pub fn saturating_sub(self, other: Self) -> Self {
-            Self(self.0.saturating_sub(other.0))
-        }
-        #[inline(always)]
-        pub fn sqrt(self) -> Self {
-            Self(self.0.integer_sqrt())
-        }
-    }
-    impl core::ops::Mul for Shifted {
-        type Output = Shifted;
-        #[inline(always)]
-        fn mul(self, rhs: Self) -> Self::Output {
-            Self(self.0 * rhs.0)
-        }
-    }
-    let width = line_buffer.len();
-    let y1 = (line - span.origin.y_length()) + rr.top_clip;
-    let y2 = (span.origin.y_length() + span.size.height_length() - line) + rr.bottom_clip
-        - PhysicalLength::new(1);
-    let y = y1.min(y2);
-    debug_assert!(y.get() >= 0,);
-    let border = Shifted::new(rr.width.get());
-    const ONE: Shifted = Shifted::ONE;
-    const ZERO: Shifted = Shifted(0);
-    let anti_alias = |x1: Shifted, x2: Shifted, process_pixel: &mut dyn FnMut(usize, u32)| {
-        // x1 and x2 are the coordinate on the top and bottom of the intersection of the pixel
-        // line and the curve.
-        // `process_pixel` be called for the coordinate in the array and a coverage between 0..255
-        // This algorithm just go linearly which is not perfect, but good enough.
-        for x in x1.floor()..x2.ceil() {
-            // the coverage is basically how much of the pixel should be used
-            let cov = ((ONE + Shifted::new(x) - x1).0 << 8) / (ONE + x2 - x1).0;
-            process_pixel(x as usize, cov);
-        }
+    let left = rr.left_clip.get() as i32 + extra_left_clip as i32;
+    let right = rr.right_clip.get() as i32 + extra_right_clip as i32;
+    let width = line_buffer.len() as i32 + left + right;
+    let top = (line - span.origin.y_length()).get() as i32 + rr.top_clip.get() as i32;
+    let bottom = span.size.height as i32 + rr.bottom_clip.get() as i32
+        + rr.top_clip.get() as i32 - 1 - top;
+    let y = top.min(bottom);
+    if y < 0 || width <= 0 || line_buffer.is_empty() { return; }
+    let short = width.min(top+bottom+1);
+    let border = (rr.width.get() as i32).clamp(0, short/2);
+    let lo = if top <= bottom { rr.radius.top_left } else { rr.radius.bottom_left };
+    let hi = if top <= bottom { rr.radius.top_right } else { rr.radius.bottom_right };
+    let circle = rr.radius.as_uniform().is_some_and(|r| 2*r as i32 >= short-1);
+    let reach = |r:i16| if circle {short as f32 * 0.5} else {
+        // A longer transition preserves the perceived radius of the previous arcs.
+        (r as f32 * 1.55).min(short as f32 * 0.5)
     };
-    let rev = |x: Shifted| {
-        (Shifted::new(width) + Shifted::new(rr.right_clip.get() + extra_right_clip))
-            .saturating_sub(x)
-    };
-    let calculate_xxxx = |r: i16, y: i16| {
-        let r = Shifted::new(r);
-        // `y` is how far away from the center of the circle the current line is.
-        let y = r - Shifted::new(y);
-        // Circle equation: x = √(r² - y²)
-        // Coordinate from the left edge: x' = r - x
-        let x2 = r - (r * r).saturating_sub(y * y).sqrt();
-        let x1 = r - (r * r).saturating_sub((y - ONE) * (y - ONE)).sqrt();
-        let r2 = r.saturating_sub(border);
-        let x4 = r - (r2 * r2).saturating_sub(y * y).sqrt();
-        let x3 = r - (r2 * r2).saturating_sub((y - ONE) * (y - ONE)).sqrt();
-        (x1, x2, x3, x4)
-    };
-
-    let (x1, x2, x3, x4, x5, x6, x7, x8) = if let Some(r) = rr.radius.as_uniform() {
-        let (x1, x2, x3, x4) =
-            if y.get() < r { calculate_xxxx(r, y.get()) } else { (ZERO, ZERO, border, border) };
-        (x1, x2, x3, x4, rev(x4), rev(x3), rev(x2), rev(x1))
-    } else {
-        let (x1, x2, x3, x4) = if y1 < PhysicalLength::new(rr.radius.top_left) {
-            calculate_xxxx(rr.radius.top_left, y.get())
-        } else if y2 < PhysicalLength::new(rr.radius.bottom_left) {
-            calculate_xxxx(rr.radius.bottom_left, y.get())
-        } else {
-            (ZERO, ZERO, border, border)
-        };
-        let (x5, x6, x7, x8) = if y1 < PhysicalLength::new(rr.radius.top_right) {
-            let x = calculate_xxxx(rr.radius.top_right, y.get());
-            (x.3, x.2, x.1, x.0)
-        } else if y2 < PhysicalLength::new(rr.radius.bottom_right) {
-            let x = calculate_xxxx(rr.radius.bottom_right, y.get());
-            (x.3, x.2, x.1, x.0)
-        } else {
-            (border, border, ZERO, ZERO)
-        };
-        (x1, x2, x3, x4, rev(x5), rev(x6), rev(x7), rev(x8))
-    };
-    anti_alias(
-        x1.saturating_sub(Shifted::new(rr.left_clip.get() + extra_left_clip)),
-        x2.saturating_sub(Shifted::new(rr.left_clip.get() + extra_left_clip)),
-        &mut |x, cov| {
-            if x >= width {
-                return;
-            }
-            let c = if border == ZERO { rr.inner_color } else { rr.border_color };
-            let col = PremultipliedRgbaColor {
-                alpha: (((c.alpha as u32) * cov as u32) / 255) as u8,
-                red: (((c.red as u32) * cov as u32) / 255) as u8,
-                green: (((c.green as u32) * cov as u32) / 255) as u8,
-                blue: (((c.blue as u32) * cov as u32) / 255) as u8,
-            };
-            line_buffer[x].blend(col);
-        },
-    );
-    if y < rr.width {
-        // up or down border (x2 .. x7)
-        let l = x2
-            .ceil()
-            .saturating_sub((rr.left_clip.get() + extra_left_clip) as u32)
-            .min(width as u32) as usize;
-        let r = x7.floor().min(width as u32) as usize;
-        if l < r {
-            TargetPixel::blend_slice(&mut line_buffer[l..r], rr.border_color)
-        }
-    } else {
-        if border > ZERO {
-            // 3. draw the border (between x2 and x3)
-            if ONE + x2 <= x3 {
-                TargetPixel::blend_slice(
-                    &mut line_buffer[x2
-                        .ceil()
-                        .saturating_sub((rr.left_clip.get() + extra_left_clip) as u32)
-                        .min(width as u32) as usize
-                        ..x3.floor()
-                            .saturating_sub((rr.left_clip.get() + extra_left_clip) as u32)
-                            .min(width as u32) as usize],
-                    rr.border_color,
-                )
-            }
-            // 4. anti-aliasing for the contents (x3 .. x4)
-            anti_alias(
-                x3.saturating_sub(Shifted::new(rr.left_clip.get() + extra_left_clip)),
-                x4.saturating_sub(Shifted::new(rr.left_clip.get() + extra_left_clip)),
-                &mut |x, cov| {
-                    if x >= width {
-                        return;
-                    }
-                    let col = interpolate_color(cov, rr.border_color, rr.inner_color);
-                    line_buffer[x].blend(col);
-                },
-            );
-        }
-        if rr.inner_color.alpha > 0 {
-            // 5. inside (x4 .. x5)
-            let begin = x4
-                .ceil()
-                .saturating_sub((rr.left_clip.get() + extra_left_clip) as u32)
-                .min(width as u32);
-            let end = x5.floor().min(width as u32);
-            if begin < end {
-                TargetPixel::blend_slice(
-                    &mut line_buffer[begin as usize..end as usize],
-                    rr.inner_color,
-                )
-            }
-        }
-        if border > ZERO {
-            // 6. border anti-aliasing: x5..x6
-            anti_alias(x5, x6, &mut |x, cov| {
-                if x >= width {
-                    return;
-                }
-                let col = interpolate_color(cov, rr.inner_color, rr.border_color);
-                line_buffer[x].blend(col)
-            });
-            // 7. border x6 .. x7
-            if ONE + x6 <= x7 {
-                TargetPixel::blend_slice(
-                    &mut line_buffer[x6.ceil().min(width as u32) as usize
-                        ..x7.floor().min(width as u32) as usize],
-                    rr.border_color,
-                )
-            }
-        }
-    }
-    anti_alias(x7, x8, &mut |x, cov| {
-        if x >= width {
+    let (a,b) = (reach(lo),reach(hi));
+    let clamp = |x:i32| (x-left).clamp(0,line_buffer.len() as i32) as usize;
+    let edge = |r:f32| if (y as f32) < r { (r.ceil() as i32).max(border) } else {border};
+    let (l,h) = (clamp(edge(a)),clamp(width-edge(b)));
+    // No supersampling in flat spans. Blend border and body exactly once,
+    // including translucent fills and subpixel outlines.
+    let mid = if y < border {rr.border_color} else {rr.inner_color};
+    if h > l && mid.alpha!=0 { TargetPixel::blend_slice(&mut line_buffer[l..h], mid); }
+    let curve = |slice:&mut [P], offset:i32, r:f32, reverse:bool| {
+        if slice.is_empty() {return;}
+        if y as f32 >= r {
+            if rr.border_color.alpha != 0 {TargetPixel::blend_slice(slice,rr.border_color);}
             return;
         }
-        let c = if border == ZERO { rr.inner_color } else { rr.border_color };
-        let col = PremultipliedRgbaColor {
-            alpha: (((c.alpha as u32) * (255 - cov) as u32) / 255) as u8,
-            red: (((c.red as u32) * (255 - cov) as u32) / 255) as u8,
-            green: (((c.green as u32) * (255 - cov) as u32) / 255) as u8,
-            blue: (((c.blue as u32) * (255 - cov) as u32) / 255) as u8,
-        };
-        line_buffer[x].blend(col);
-    });
+        let borderf = border as f32;
+        let samples: [(f32,f32);4] = core::array::from_fn(|i| {
+            let yy = y as f32 + (i as f32+0.5)/4.;
+            let outer = continuous_inset(r,yy,circle);
+            let inner = if border==0 { outer } else if y<border {width as f32}
+                else {borderf+continuous_inset((r-borderf).max(0.), yy-borderf,circle)};
+            (outer,inner.max(outer))
+        });
+        for (i,px) in slice.iter_mut().enumerate() {
+            let x=offset+i as i32;
+            let end=(if reverse {width-x} else {x+1}) as f32;
+            let (mut total,mut fill)=(0.0,0.0);
+            for (outer,inner) in samples {
+                total+=(end-outer).clamp(0.,1.);
+                fill+=(end-inner).clamp(0.,1.);
+            }
+            if total<=0. { continue; }
+            let mix=|o:u8,c:u8| ((o as f32*(total-fill)+c as f32*fill)*0.25+0.5) as u8;
+            let o=rr.border_color;
+            let c=rr.inner_color;
+            let col=PremultipliedRgbaColor{red:mix(o.red,c.red),green:mix(o.green,c.green),blue:mix(o.blue,c.blue),alpha:mix(o.alpha,c.alpha)};
+            if col.alpha!=0 {TargetPixel::blend(px,col);}
+        }
+    };
+    curve(&mut line_buffer[..l],left,a,false);
+    let split=h.max(l);
+    curve(&mut line_buffer[split..],left+split as i32,b,true);
 }
 
 // a is between 0 and 255. When 0, we get color1, when 255 we get color2

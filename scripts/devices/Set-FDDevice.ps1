@@ -6,12 +6,12 @@ param(
     [switch]$SystemEndpoint
 )
 $ErrorActionPreference='Stop'
-$ids = if ($Type -eq 'mix') { 'personal','stream','aux1','aux2','aux3' } else { 'game','chat','media','browser','aux1','aux2','mic1','mic2' }
+$ids = if ($Type -eq 'mix') { 'personal','stream','aux1','aux2','aux3' } else { 'game','chat','media','browser','aux1','aux2','Mic1','Mic2' }
 if ($ids -notcontains $Id) {throw "Invalid $Type. Available names are $($ids -join ', ')"}
 $exe = Join-Path $PSScriptRoot '..\FDR Flow.exe'
 if (!(Test-Path -LiteralPath $exe) -and (Split-Path -Leaf $PSScriptRoot) -eq 'devices') {$exe = Join-Path $PSScriptRoot '..\..\dist\FDR Flow\FDR Flow.exe'}
 $action = if ($SystemEndpoint) { '--endpoint' } else { '--device' }
-$proc = Start-Process -FilePath $exe -ArgumentList @($action,$Type.ToLowerInvariant(),$Id.ToLowerInvariant(),$State.ToLowerInvariant()) -WindowStyle Hidden -PassThru
+$proc = Start-Process -FilePath $exe -ArgumentList @($action,$Type.ToLowerInvariant(),($ids -eq $Id)[0],$State.ToLowerInvariant()) -WindowStyle Hidden -PassThru
 if ($SystemEndpoint -and $State -eq 'on' -and !$proc.WaitForExit(2400)) {
     Write-Output "FDR Flow started to host $Type $Id. Check device status in FDR Flow."
     return

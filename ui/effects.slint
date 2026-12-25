@@ -552,7 +552,7 @@ component ChannelBar inherits Rectangle {
         padding: 4px; spacing: 3px;
         for tab in EffectsData.tabs : Rectangle {
             property <bool> active: EffectsData.active-id == tab.id;
-            property <bool> mic: tab.id == "mic1" || tab.id == "mic2";
+            property <bool> mic: tab.id == "Mic1" || tab.id == "Mic2";
             preferred-width: min(398px, name.preferred-width + 43px);
             min-width: self.mic ? 84px : name.preferred-width + 35px;
             border-radius: 5px;

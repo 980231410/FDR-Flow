@@ -14,6 +14,9 @@ export global SettingsData {
     in-out property <bool> close-to-tray;
     in-out property <bool> fast-start;
     in-out property <bool> auto-start;
+    in-out property <string> shortcut;
+    in-out property <string> shortcut-message;
+    in-out property <bool> recording;
     in-out property <string> buffer-profile;
     in-out property <[SettingsItem]> buffers;
     in-out property <[SettingsItem]> queue-options;
@@ -133,6 +136,7 @@ component Mark inherits Rectangle {
 }
 
 export component Selector inherits Rectangle {
+    in property <bool> dense:false;
     in property <bool> allowed: true;
     in property <SettingsItem> current;
     in property <[SettingsItem]> options;
@@ -154,24 +158,24 @@ export component Selector inherits Rectangle {
     accessible-role: button;
     accessible-label: root.current.title;
     accessible-action-default => { root.open(); }
-    if root.current.marked: Mark { x: 12px; tint: root.current.tint; }
+    if root.current.marked: Mark { x: root.dense ? 8px : 12px; tint: root.current.tint; }
     Label {
-        x: root.current.marked ? 28px : 12px;
-        width: parent.width - self.x - 32px;
+        x: root.current.marked ? (root.dense ? 20px : 28px) : (root.dense ? 8px : 12px);
+        width: parent.width - self.x - (root.dense ? 23px : 32px);
         text: root.current.title;
         opacity: root.allowed ? 1 : 0.55;
-        font-size: 13px;
+        font-size: root.dense ? 12px : 13px;
     }
-    Image { opacity:root.allowed ? 1 : 0.55; x: parent.width - 26px; width: 13px; height: 13px; source: @image-url("../assets/icons/ChevronDown.svg"); colorize: #c1c7d1; }
+    Image { opacity:root.allowed ? 1 : 0.55; x: parent.width - (root.dense ? 19px : 26px); width: 13px; height: 13px; source: @image-url("../assets/icons/ChevronDown.svg"); colorize: #c1c7d1; }
     open-area := TouchArea { enabled:root.allowed; clicked => { root.open(); } }
 }
 export component ChoicesOverlay inherits Rectangle {
     TouchArea {clicked=>{SettingsData.menu-key="";}}
     Rectangle {
         x: clamp(SettingsData.menu-x, 0px, root.width - self.width);
-        y: SettingsData.menu-y + self.height < root.height ? SettingsData.menu-y : SettingsData.menu-y - self.height - 40px;
+        y:clamp(SettingsData.menu-y + self.height < root.height ? SettingsData.menu-y : SettingsData.menu-y - self.height - 40px,4px,root.height - self.height - 4px);
         width: SettingsData.menu-width;
-        height: min(246px, 34px * SettingsData.menu-options.length + 10px);
+        height: min(246px,root.height - 10px,34px * SettingsData.menu-options.length + 10px);
         
 
         Rectangle {
@@ -241,9 +245,9 @@ component Devices inherits Rectangle {
         x: 1px; y: 178px; height: 24px;
         text: "默认输入同时用于语音通信。退出时恢复原输入，默认输出设为当前监听设备。";
     }
-    Heading { y: 222px; height: 24px; text: "监听与启动"; }
+    Heading { y: 207px; height: 24px; text: "监听与启动"; }
     Card {
-        y: 257px; height: 268px;
+        y: 242px; height: 330px;
         Rectangle {
             height: 55px; y: 1px; x: 1px; width: parent.width - 2px;
             border-radius: 8px;
@@ -251,6 +255,40 @@ component Devices inherits Rectangle {
             Label { x: 19px; text: "Smart Switch 优先级"; }
             Image { x: parent.width - 36px; width: 16px; height: 16px; source: @image-url("../assets/icons/ChevronRight.svg"); colorize: #c1c7d1; }
             jump := TouchArea { clicked => { SettingsData.change("section", "priority"); } }
+        }
+        Rectangle {
+            x:0; y:266px; height:64px;
+            Rectangle {x:18px;y:0;width:parent.width - 36px;height:1px;background:#ffffff12;}
+            Label {x:20px;y:10px;height:21px;text:"打开小窗快捷键";}
+            Hint {
+                x:20px; y:33px; height:20px; width:parent.width - 360px;
+                color: SettingsData.shortcut-message!="" ? #ffbf85 : #b2b9c6;
+                text: SettingsData.shortcut-message!="" ? SettingsData.shortcut-message :
+                    SettingsData.recording ? "按下组合键，Esc 取消，退格键清除。" :
+                    "全局快捷键，在托盘后台运行时也能使用。";
+            }
+            Rectangle {
+                x:parent.width - self.width - 65px; y:15px; height:34px; width:250px;
+                background:SettingsData.recording ? #2d3f56 : pick.has-hover ? #ffffff16 : #ffffff0b;
+                border-radius:6px; border-width:1px;
+                border-color:SettingsData.recording ? #8bc4ff : #ffffff18;
+                accessible-role:button; accessible-label:"录入打开小窗快捷键";
+                accessible-action-default=>{SettingsData.change("recordShortcut","");}
+                Label {x:12px;width:parent.width - 24px; horizontal-alignment:center;
+                    color:SettingsData.recording ? #a8d1ff : SettingsData.shortcut=="" ? #b0bac8 : #f2f5fa;
+                    text:SettingsData.recording ? "请按下快捷键…" : SettingsData.shortcut=="" ? "未设置" : SettingsData.shortcut;}
+                pick:=TouchArea{mouse-cursor:pointer;clicked=>{SettingsData.change("recordShortcut","");}}
+            }
+            Rectangle {
+                x:parent.width - 54px; y:15px;width:34px;height:34px;
+                border-radius:6px; background:remove.has-hover && remove.enabled ? #ffffff12 : transparent;
+                accessible-role:button;accessible-label:"清除快捷键";
+                accessible-action-default=>{SettingsData.change("clearShortcut","");}
+                Image{width:18px;height:18px;source:@image-url("../assets/icons/Dismiss.svg");
+                    colorize:remove.enabled ? #c4cdda : #606a79;}
+                remove:=TouchArea{enabled:SettingsData.shortcut!="" || SettingsData.recording;
+                    mouse-cursor:pointer;clicked=>{SettingsData.change("clearShortcut","");}}
+            }
         }
         for n in 3: Rectangle {
             y: 56px + n * 70px; height: 70px; width: parent.width;
@@ -622,9 +660,9 @@ export component SettingsPage inherits Rectangle {
     }
     if root.primary: ScrollView {
         x: 32px; y: 150px; width: parent.width - 46px; height: parent.height - 164px;
-        viewport-height: max(self.height, SettingsData.section == "system" ? 544px : SettingsData.section == "buffers" ? 460px : 542px);
+        viewport-height: max(self.height, SettingsData.section == "system" ? 544px : SettingsData.section == "buffers" ? 460px : 574px);
         horizontal-scrollbar-policy: always-off;
-        if root.background-only || SettingsData.section == "devices": Devices { y: 0px; x: 0px; width: parent.width - 16px; height: 525px; }
+        if root.background-only || SettingsData.section == "devices": Devices { y: 0px; x: 0px; width: parent.width - 16px; height: 572px; }
         if SettingsData.section == "buffers": AudioBuffers { y:0; x:0; width:parent.width - 16px; height:444px; }
         if SettingsData.section == "system": SystemDevices { y: 0px; x: 0px; width: parent.width - 16px; height: 542px; }
     }

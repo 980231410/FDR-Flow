@@ -24,6 +24,9 @@ pub struct Ui {
 }
 impl Ui {
     pub fn launch(root: &Path, remember: bool) -> Result<Self> {
+        Self::open(root, remember, false)
+    }
+    pub fn open(root: &Path, remember: bool, compact: bool) -> Result<Self> {
         let mut cmd = Command::new(root.join("UI").join("FlowUI.exe"));
         cmd.current_dir(root)
             .arg("--host")
@@ -34,6 +37,9 @@ impl Ui {
         cmd.creation_flags(0x08000000);
         if remember {
             cmd.arg("--remember-window");
+        }
+        if compact {
+            cmd.arg("--compact");
         }
         let mut child = cmd.spawn().context("无法启动 FDR Flow 界面")?;
         let mut stdin = BufWriter::new(child.stdin.take().unwrap());

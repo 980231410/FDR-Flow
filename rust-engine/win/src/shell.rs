@@ -21,11 +21,17 @@ const CALLBACK: u32 = WM_APP + 33;
 const OPEN: u32 = 1;
 const EXIT: u32 = 2;
 const REDRAW: u32 = 4;
+const COMPACT: u32 = 8;
+const CLICK_TIMER: usize = 0x4644;
+const HOTKEY_A: i32 = 0x4631;
+const HOTKEY_B: i32 = 0x4632;
 thread_local! {
+ static ACTIVE_KEY:Cell<i32>=const{Cell::new(0)};
  static WAKE:Cell<u32>=const{Cell::new(0)};
  static UPDATE_MSG:Cell<u32>=const{Cell::new(0)};
  static TASKBAR:Cell<u32>=const{Cell::new(0)};
  static POPUP:Cell<HWND>=const{Cell::new(null_mut())};
+ static DOUBLE:Cell<bool>=const{Cell::new(false)};
  static HOT:Cell<i32>=const{Cell::new(-1)};
  static ROW_HEIGHT:Cell<i32>=const{Cell::new(32)};
 }
@@ -58,10 +64,41 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRE
     match msg {
         CALLBACK => {
             match l as u32 {
-                WM_LBUTTONDBLCLK => wake(OPEN),
-                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(),
+                WM_LBUTTONDOWN => DOUBLE.set(false),
+                WM_LBUTTONDBLCLK => {
+                    KillTimer(h, CLICK_TIMER);
+                    DOUBLE.set(true);
+                    wake(OPEN);
+                }
+                WM_LBUTTONUP => {
+                    if !DOUBLE.replace(false)
+                        && SetTimer(
+                            h,
+                            CLICK_TIMER,
+                            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime(),
+                            None,
+                        ) == 0
+                    {
+                        wake(COMPACT);
+                    }
+                }
+                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    KillTimer(h, CLICK_TIMER);
+                    DOUBLE.set(false);
+                    show_menu()
+                }
                 _ => (),
             }
+            0
+        }
+        WM_HOTKEY if ACTIVE_KEY.get() != 0 && w as i32 == ACTIVE_KEY.get() => {
+            KillTimer(h, CLICK_TIMER);
+            wake(COMPACT);
+            0
+        }
+        WM_TIMER if w == CLICK_TIMER => {
+            KillTimer(h, CLICK_TIMER);
+            wake(COMPACT);
             0
         }
         WM_CLOSE => {
@@ -168,20 +205,32 @@ unsafe fn paint(h: HWND) {
     for (i, label) in ["打开 FDR Flow", "退出并恢复音频"].into_iter().enumerate() {
         let y = i as i32 * height;
         if HOT.get() == i as i32 {
-            let pen = SelectObject(dc, GetStockObject(NULL_PEN));
             let brush = CreateSolidBrush(rgb(61, 67, 79));
-            let prev = SelectObject(dc, brush);
-            RoundRect(
-                dc,
-                px(4),
-                y + px(3),
-                r.right - px(4) + 1,
-                y + height - px(3) + 1,
-                px(8),
-                px(8),
-            );
-            SelectObject(dc, prev);
-            SelectObject(dc, pen);
+            let radius = px(8);
+            let (x, top, right, bottom) = (px(4), y + px(3), r.right - px(4), y + height - px(3));
+            let interior = RECT {
+                left: x,
+                top: top + radius,
+                right,
+                bottom: bottom - radius,
+            };
+            FillRect(dc, &interior, brush);
+            for k in 0..radius {
+                let v = 1. - (k as f32 + 0.5) / radius as f32;
+                let inset = (radius as f32 * (1. - (1. - v * v * v).cbrt())).round() as i32;
+                for line in [top + k, bottom - 1 - k] {
+                    FillRect(
+                        dc,
+                        &RECT {
+                            left: x + inset,
+                            top: line,
+                            right: right - inset,
+                            bottom: line + 1,
+                        },
+                        brush,
+                    );
+                }
+            }
             DeleteObject(brush);
         }
         let mut rect = RECT {
@@ -264,9 +313,11 @@ pub struct Tray {
     menu: HWND,
     icon: HICON,
     tip: String,
+    key: Option<flow_contracts::shortcut::Hotkey>,
 }
 #[derive(Default)]
 pub struct Events {
+    pub compact: bool,
     pub show: bool,
     pub exit: bool,
 }
@@ -325,10 +376,43 @@ impl Tray {
                 menu,
                 icon,
                 tip: "FDR Flow".into(),
+                key: None,
             };
             app.notify(NIM_ADD, None);
             Ok(app)
         }
+    }
+    pub fn hotkey(&mut self, key: Option<flow_contracts::shortcut::Hotkey>) -> Result<()> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
+        };
+        if self.key == key {
+            return Ok(());
+        }
+        let old = ACTIVE_KEY.get();
+        let next = if old == HOTKEY_A { HOTKEY_B } else { HOTKEY_A };
+        // Register before releasing the old chord. A conflict never loses a working key.
+        unsafe {
+            if let Some(v) = key {
+                ensure!(v.valid(), "该组合无法用作快捷键");
+                if RegisterHotKey(self.h, next, v.modifiers | MOD_NOREPEAT, v.key) == 0 {
+                    let err = GetLastError();
+                    if err == ERROR_HOTKEY_ALREADY_REGISTERED {
+                        anyhow::bail!("快捷键已被占用，请换一个组合");
+                    }
+                    anyhow::bail!("无法注册此快捷键（{err}），请更换组合");
+                }
+            }
+            if old != 0 && UnregisterHotKey(self.h, old) == 0 {
+                if key.is_some() {
+                    UnregisterHotKey(self.h, next);
+                }
+                anyhow::bail!("原快捷键未释放，已保留原设置");
+            }
+        }
+        ACTIVE_KEY.set(if key.is_some() { next } else { 0 });
+        self.key = key;
+        Ok(())
     }
     fn notify(&self, action: u32, balloon: Option<&str>) -> bool {
         let mut n = NOTIFYICONDATAW {
@@ -378,6 +462,7 @@ impl Tray {
             }
             Events {
                 show: mask & OPEN != 0,
+                compact: mask & COMPACT != 0 && mask & (OPEN | EXIT) == 0,
                 exit: mask & EXIT != 0,
             }
         }
@@ -406,6 +491,8 @@ impl Tray {
 }
 impl Drop for Tray {
     fn drop(&mut self) {
+        let _ = self.hotkey(None);
+        ACTIVE_KEY.set(0);
         self.notify(NIM_DELETE, None);
         POPUP.set(null_mut());
         unsafe {
@@ -414,6 +501,47 @@ impl Drop for Tray {
             if !self.icon.is_null() {
                 DestroyIcon(self.icon);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flow_contracts::shortcut::Hotkey;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime,RegisterHotKey,UnregisterHotKey,MOD_NOREPEAT};
+    #[test]
+    #[ignore="isolated Windows notification window; reserves two unused chords for this test only"]
+    fn tray_single_double_and_shortcut(){
+        let mut tray=Tray::create().unwrap();
+        assert_eq!(ACTIVE_KEY.get(),0);
+        let click=|kind:u32|unsafe{SendMessageW(tray.h,CALLBACK,1,kind as LPARAM);};
+        click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);
+        std::thread::sleep(std::time::Duration::from_millis(unsafe{GetDoubleClickTime()} as u64+55));
+        let e=tray.pump(0);
+        assert!(e.compact && !e.show && !e.exit);
+        click(WM_LBUTTONDOWN);click(WM_LBUTTONUP);click(WM_LBUTTONDBLCLK);click(WM_LBUTTONUP);
+        let e=tray.pump(0);
+        assert!(e.show&&!e.compact&&!e.exit);
+        std::thread::sleep(std::time::Duration::from_millis(unsafe{GetDoubleClickTime()} as u64+55));
+        assert!(!tray.pump(0).compact);
+        let first=Hotkey{modifiers:7,key:0x84};
+        let other=Hotkey{modifiers:7,key:0x85};
+        tray.hotkey(Some(first)).unwrap();
+        let registration=ACTIVE_KEY.get();
+        unsafe{
+            assert_ne!(RegisterHotKey(tray.h,5001,other.modifiers|MOD_NOREPEAT,other.key),0);
+            assert!(tray.hotkey(Some(other)).is_err());
+            assert_eq!(ACTIVE_KEY.get(),registration);
+            SendMessageW(tray.h,WM_HOTKEY,registration as usize,0);
+            assert!(tray.pump(0).compact);
+            assert_ne!(UnregisterHotKey(tray.h,5001),0);
+            tray.hotkey(Some(other)).unwrap();
+            assert_ne!(registration,ACTIVE_KEY.get());
+            tray.hotkey(None).unwrap();
+            assert_eq!(ACTIVE_KEY.get(),0);
+            assert_ne!(RegisterHotKey(tray.h,5001,other.modifiers|MOD_NOREPEAT,other.key),0);
+            assert_ne!(UnregisterHotKey(tray.h,5001),0);
         }
     }
 }

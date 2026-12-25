@@ -77,14 +77,7 @@ impl Profile {
             } else {
                 match i {
                     0..=5 => cap(INPUTS[i]),
-                    6..=7 => {
-                        let n = &self.speakers[i].device_name;
-                        if n.is_empty() {
-                            format!("麦克风 {}", i - 5)
-                        } else {
-                            n.clone()
-                        }
-                    }
+                    6..=7 => INPUTS[i].to_owned(),
                     _ => format!("{} Mix", cap(MIXES[i - 8])),
                 }
             };

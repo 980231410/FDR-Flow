@@ -26,7 +26,7 @@ fn active(row: &Value) -> bool {
     row["enabled"] == true && (!mic(row) || !row["device"].as_str().unwrap_or("").is_empty())
 }
 fn mic(row: &Value) -> bool {
-    row["id"].as_str().unwrap_or("").starts_with("mic")
+    row["id"].as_str().unwrap_or("").starts_with("Mic")
 }
 pub(crate) fn selected_index(state: &Value, selected: &str) -> Option<usize> {
     let rows = state["speakers"].as_array()?;
@@ -37,7 +37,7 @@ pub(crate) fn selected_index(state: &Value, selected: &str) -> Option<usize> {
 
 fn tab(row: &Value) -> FxTab {
     let id = row["id"].as_str().unwrap_or("");
-    let (mut title, rgb, icon) = match id {
+    let (title, rgb, icon) = match id {
         "game" => (
             "Game",
             0xa79aff,
@@ -64,17 +64,11 @@ fn tab(row: &Value) -> FxTab {
             "M10 13L14 9 M10 8L14 4C19 -1 25 5 20 10L16 14 M14 16L10 20C5 25-1 19 4 14L8 10",
         ),
         _ => (
-            "麦克风",
-            if id == "mic1" { 0xffbf7c } else { 0xfa997b },
+            id,
+            if id == "Mic1" { 0xffbf7c } else { 0xfa997b },
             "M8 6C8 1 16 1 16 6V12C16 17 8 17 8 12Z M5 11V12C5 21 19 21 19 12V11 M12 19V22",
         ),
     };
-    if mic(row) {
-        title = row["deviceName"]
-            .as_str()
-            .filter(|n| !n.is_empty())
-            .unwrap_or(title);
-    }
     FxTab {
         id: id.into(),
         title: row["alias"]
@@ -715,7 +709,7 @@ mod tests {
     }
     fn state() -> Value {
         json!({"speakers":[{"id":"game","enabled":true,"fx":false,"threshold":-36,"bands":flat()},
-                           {"id":"mic1","enabled":true,"device":"test","bands":flat()}]})
+                           {"id":"Mic1","enabled":true,"device":"test","bands":flat()}]})
     }
     #[test]
     fn curve_only_import_and_legacy_favorites_clear_all_five_effects() {
@@ -908,7 +902,7 @@ mod tests {
             ("smartStrength", "65"),
         ] {
             apply(&mut s, "game", action, value);
-            apply(&mut s, "mic1", action, value);
+            apply(&mut s, "Mic1", action, value);
         }
         assert_eq!(s["speakers"][1], mic);
         apply(&mut s, "game", "reset", "");
@@ -930,7 +924,7 @@ mod tests {
         apply(&mut s, "game", "auto", "");
         apply(&mut s, "game", "threshold", "-18");
         apply(&mut s, "game", "echo", "");
-        apply(&mut s, "mic1", "echo", "");
+        apply(&mut s, "Mic1", "echo", "");
         assert_eq!(s["speakers"][0]["threshold"], -36);
         assert_ne!(s["speakers"][0]["echo"], true);
         assert_eq!(s["speakers"][1]["echo"], true);
@@ -951,7 +945,7 @@ mod tests {
             apply(&mut s, "game", action, "70");
         }
         assert_eq!(s, before);
-        apply(&mut s, "mic1", "denoiseMode", "quality");
+        apply(&mut s, "Mic1", "denoiseMode", "quality");
         assert_eq!(s["speakers"][1]["denoiseMode"], "quality");
         assert_eq!(s["speakers"][1]["ai"], before["speakers"][1]["ai"]);
         assert_eq!(s["speakers"][1]["fx"], before["speakers"][1]["fx"]);

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 pub const INPUTS: [&str; 8] = [
-    "game", "chat", "media", "browser", "aux1", "aux2", "mic1", "mic2",
+    "game", "chat", "media", "browser", "aux1", "aux2", "Mic1", "Mic2",
 ];
 pub const MIXES: [&str; 5] = ["personal", "stream", "aux1", "aux2", "aux3"];
 pub const FREQUENCIES: [u32; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -256,7 +256,7 @@ pub fn mode(v: &str) -> &'static str {
 }
 impl Speaker {
     pub fn mic(&self) -> bool {
-        self.id.starts_with("mic")
+        matches!(self.id.as_str(), "Mic1" | "Mic2")
     }
     pub fn physical(&self) -> bool {
         self.mic() && !self.device.trim().is_empty()
@@ -380,6 +380,7 @@ pub struct Profile {
     pub schema: i32,
     pub profile_revision: i64,
     pub close_to_tray: bool,
+    pub compact_hotkey: Option<crate::shortcut::Hotkey>,
     pub fast_start: bool,
     pub rule_edits: Arc<BTreeMap<String, String>>,
     pub assigned_at: Arc<BTreeMap<String, i64>>,
@@ -413,6 +414,7 @@ impl Default for Profile {
             schema: SCHEMA,
             profile_revision: 0,
             close_to_tray: true,
+            compact_hotkey: None,
             fast_start: true,
             rule_edits: Default::default(),
             assigned_at: Default::default(),
@@ -471,6 +473,10 @@ impl Profile {
             "不支持的配置版本"
         );
         self.buffers.normalize();
+        ensure!(
+            self.compact_hotkey.is_none_or(|v| v.valid()),
+            "小窗快捷键无效"
+        );
         for (col, id) in self.mixes.iter_mut().zip(MIXES) {
             ensure!(col.id == id, "混音设备列表无效");
             clean(&mut col.alias);
@@ -478,6 +484,15 @@ impl Profile {
         }
         for (r, id) in self.speakers.iter_mut().zip(INPUTS) {
             let r = Arc::make_mut(r);
+            if id.starts_with("Mic")
+                && (r.id.eq_ignore_ascii_case(id)
+                    || matches!(
+                        (id, r.id.as_str()),
+                        ("Mic1", "麦克风1" | "麦克风 1") | ("Mic2", "麦克风2" | "麦克风 2")
+                    ))
+            {
+                r.id = id.to_owned();
+            }
             ensure!(r.id == id, "输入设备列表无效");
             clean(&mut r.alias);
             r.endpoint.clear();
@@ -694,7 +709,10 @@ impl Profile {
                 .filter(|v| v.len() == 4)
                 .context("参数格式无效")?;
             let id = e[0].as_str().context("通道无效")?;
-            let i = INPUTS.iter().position(|x| *x == id).context("通道不存在")?;
+            let i = INPUTS
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(id))
+                .context("通道不存在")?;
             let r = s.speaker_mut(i);
             let bus = e[1].as_str().context("目标无效")?;
             let k = e[2].as_str().context("参数名无效")?;

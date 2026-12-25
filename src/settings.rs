@@ -24,8 +24,8 @@ fn info(id: &str) -> (&'static str, u32) {
         "browser" => ("Browser", 0x71baff),
         "personal" => ("Personal", 0x8abeff),
         "stream" => ("Stream", 0x5bdbc5),
-        "mic1" => ("麦克风 1", 0xf8bd76),
-        "mic2" => ("麦克风 2", 0xff9985),
+        "Mic1" => ("Mic1", 0xf8bd76),
+        "Mic2" => ("Mic2", 0xff9985),
         "aux1" => ("Aux1", 0xe5b578),
         "aux2" => ("Aux2", 0xc49cff),
         "aux3" => ("Aux3", 0xf999a1),
@@ -81,12 +81,10 @@ fn ports(state: &Value, scan: &Value, mix: bool) -> Vec<SettingsItem> {
             let mut card = channel(id);
             let key = format!("{}:{id}", if mix { "mix" } else { "speaker" });
             let p = port(scan, &key);
-            let mic = id.starts_with("mic");
+            let mic = id.starts_with("Mic");
             let wanted = r["enabled"] == true && (!mic || !s(&r["device"]).is_empty());
             if mix {
                 card.title = format!("{} Mix", card.title).into();
-            } else if mic && !s(&r["deviceName"]).is_empty() {
-                card.title = s(&r["deviceName"]).into();
             }
             if !s(&r["alias"]).is_empty() { card.title = s(&r["alias"]).into(); }
             let error = s(&p["error"]);
@@ -133,7 +131,15 @@ fn direct_choices(scan: &Value) -> Vec<SettingsItem> {
     );
     choices
 }
-fn devices(state: &Value, scan: &Value, input: bool) -> (SettingsItem, Vec<SettingsItem>) {
+pub(crate) fn sync_devices(d:SettingsData<'_>,state:&Value,scan:&Value){
+    let (current, options) = devices(state,scan,false);
+    d.set_output(current);
+    update(d.get_outputs(),options,|v|d.set_outputs(v));
+    let (current,options)=devices(state,scan,true);
+    d.set_input(current);
+    update(d.get_inputs(),options,|v|d.set_inputs(v));
+}
+pub(crate) fn devices(state: &Value, scan: &Value, input: bool) -> (SettingsItem, Vec<SettingsItem>) {
     let selection = s(&state[if input {
         "windowsInput"
     } else {
@@ -682,6 +688,7 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
     );
     d.set_close_to_tray(state["closeToTray"] != false);
     d.set_fast_start(state["fastStart"] != false);
+    super::shortcut::display(ui,&state["compactHotkey"]);
     match section {
         "buffers" => {
             d.set_buffer_profile(buffer_profile(state).into());
@@ -696,14 +703,7 @@ pub fn sync(ui: &AppWindow, state: &Value, scan: &Value, section: &str) {
                 d.set_playback_options(v)
             });
         }
-        "devices" => {
-            let (current, options) = devices(state, scan, false);
-            d.set_output(current);
-            update(d.get_outputs(), options, |v| d.set_outputs(v));
-            let (current, options) = devices(state, scan, true);
-            d.set_input(current);
-            update(d.get_inputs(), options, |v| d.set_inputs(v));
-        }
+        "devices" => sync_devices(d,state,scan),
         "system" => {
             let mut speakers=ports(state,scan,false);
             let entry=port(scan,"input:managed");

@@ -17,7 +17,7 @@ fn compare_defaults_and_preparation() {
         Profile::setup()
     );
     let s = Profile::default();
-    assert_eq!(s.device_layout().iter().filter(|d| d.enabled).count(), 6);
+    assert_eq!(s.device_layout().iter().filter(|d| d.enabled).count(), 7);
     assert_eq!(s.speakers[6].strength, 75);
     assert_eq!(s.speakers[6].threshold, -36);
     assert_eq!(s.buffers.playback_mode(), -5);
@@ -124,7 +124,7 @@ fn device_names_and_script_switch() {
     s.speaker_mut(6).device = "abc".into();
     s.speaker_mut(6).device_name = "Headset".into();
     s.toggle("speaker", "mic1", true).unwrap();
-    assert_eq!(s.device_layout()[6].name, "Headset");
+    assert_eq!(s.device_layout()[6].name, "Mic1");
     s.speaker_mut(6).alias = "话筒".into();
     assert_eq!(s.device_layout()[6].name, "话筒");
     assert_eq!(&s.device_layout()[8].key, "mix:personal");
@@ -209,4 +209,39 @@ fn arbitrary_counts_crossed_nodes_and_favorites_round_trip() {
     assert!(Profile::default()
         .patched(&json!([["game", "", "bands", invalid]]))
         .is_err());
+}
+
+#[test]
+fn microphone_keys_migrate_without_changing_the_device_or_custom_name() {
+    for legacy in [["mic1", "mic2"], ["麦克风1", "麦克风 2"], ["Mic1", "Mic2"]] {
+        let mut value = serde_json::to_value(Profile::default()).unwrap();
+        for (i, id) in legacy.into_iter().enumerate() {
+            let row = &mut value["speakers"][6 + i];
+            row["id"] = json!(id);
+            row["device"] = json!(format!("usb-{i}"));
+            row["deviceName"] = json!("USB Microphone");
+        }
+        value["speakers"][7]["alias"] = json!("桌面麦");
+        let p = Profile::from_json(value, true).unwrap();
+        assert_eq!(p.speakers[6].id, "Mic1");
+        assert_eq!(p.speakers[7].id, "Mic2");
+        assert_eq!(p.device_layout()[6].name, "Mic1");
+        assert_eq!(p.device_layout()[7].name, "桌面麦");
+        assert_eq!(p.speakers[6].device, "usb-0");
+        assert_eq!(p.device_layout()[7].key, "speaker:Mic2");
+        assert!(p.patched(&json!([["mic1", "", "volume", 51]])).is_ok());
+    }
+}
+
+#[test]
+fn global_hotkey_is_opt_in_and_survives_restarts(){
+    use flow_contracts::shortcut::Hotkey;
+    let mut p=Profile::read(fixture!("defaults")).unwrap();
+    assert_eq!(p.compact_hotkey,None);
+    assert_eq!(Profile::default().compact_hotkey,None);
+    p.compact_hotkey=Some(Hotkey{modifiers:6,key:b'J' as u32});
+    let bytes=serde_json::to_vec(&p).unwrap();
+    assert_eq!(Profile::read(&bytes).unwrap().compact_hotkey,p.compact_hotkey);
+    p.compact_hotkey=None;
+    assert_eq!(Profile::read(&serde_json::to_vec(&p).unwrap()).unwrap().compact_hotkey,None);
 }

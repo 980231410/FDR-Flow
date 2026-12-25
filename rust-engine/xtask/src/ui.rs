@@ -28,6 +28,7 @@ fn pause(ms: u64) {
 struct Search {
     pid: u32,
     hwnd: HWND,
+    compact: bool,
 }
 unsafe extern "system" fn find(h: HWND, arg: LPARAM) -> i32 {
     let s = &mut *(arg as *mut Search);
@@ -35,7 +36,14 @@ unsafe extern "system" fn find(h: HWND, arg: LPARAM) -> i32 {
     let mut title = [0u16; 96];
     if GetWindowThreadProcessId(h, &mut pid) != 0 && pid == s.pid && IsWindowVisible(h) != 0 {
         let n = GetWindowTextW(h, title.as_mut_ptr(), 96);
-        if n > 0 && String::from_utf16_lossy(&title[..n as usize]) == "FDR Flow" {
+        if n > 0
+            && String::from_utf16_lossy(&title[..n as usize])
+                == if s.compact {
+                    "FDR Flow · 快捷控制"
+                } else {
+                    "FDR Flow"
+                }
+        {
             s.hwnd = h;
             return 0;
         }
@@ -146,10 +154,17 @@ impl Drop for Ui {
     }
 }
 impl Ui {
-    fn new(package: &Path, voice: bool, display: bool, shots: Option<PathBuf>) -> Result<Self> {
+    fn new(
+        package: &Path,
+        voice: bool,
+        display: bool,
+        shots: Option<PathBuf>,
+        compact: bool,
+    ) -> Result<Self> {
         let start = Instant::now();
         let mut child = Command::new(package.join("UI/FlowUI.exe"))
             .arg("--host")
+            .args(compact.then_some("--compact"))
             .current_dir(package)
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
@@ -172,6 +187,27 @@ impl Ui {
             mic.device = "synthetic".into();
             mic.device_name = "USB Test Microphone".into();
         }
+        if compact {
+            for i in 0..8 {
+                let row = profile.speaker_mut(i);
+                row.enabled = true;
+                if i >= 6 {
+                    row.device = format!("usb-{i}");
+                    row.device_name = "USB Microphone".into();
+                }
+                row.volume = [82, 95, 64, 77, 55, 72, 86, 100][i];
+                row.fx = i % 2 == 0;
+                row.sends.clear();
+                for (j, id) in flow_contracts::MIXES.iter().enumerate() {
+                    if (i + j * 2) % 5 <= 1 {
+                        row.sends.insert(id.to_string(), Default::default());
+                    }
+                }
+            }
+            for m in &mut profile.mixes {
+                m.enabled = true;
+            }
+        }
         let mut test = Self {
             child,
             tx,
@@ -193,9 +229,16 @@ impl Ui {
     "apps":[{"name":"sample.exe","label":"抖音","playing":true,"source":"fallback","target":"smart","exe":"sample.exe"}],
     "ports":[{"key":"mix:personal","id":"mic","enabled":true,"busy":false,"error":""}]}}))?;
         test.write(&preview_messages(&test.state.profile)[1])?;
+        if compact {
+            test.write(&json!({"peaks":[0.09,0.1,0.35,0.45,0.19,0.21,0.03,0.025,0.0,0.0,0.6,0.5,0.42,0.3,0.11,0.12]}))?;
+            let input = json!({"capture":10,"queue":20,"frame":5,"effects":{}});
+            let output = json!({"mix":1,"queue":20,"render":10});
+            test.write(&json!({"levels":{"thresholds":[-36,-36,-36,-36,-36,-36,-36,-36],"details":{"revision":1,"inputs":vec![input;8],"outputs":vec![output;6],"unit":"ms"}}}))?;
+        }
         let mut search = Search {
             pid: test.child.id(),
             hwnd: null_mut(),
+            compact,
         };
         while search.hwnd.is_null() {
             unsafe {
@@ -270,10 +313,14 @@ impl Ui {
         Ok(())
     }
     fn tap(&self, x: i32, y: i32) -> Result<()> {
-        self.point(WM_MOUSEMOVE, x, y, 0)?;
-        self.point(WM_LBUTTONDOWN, x, y, 1)?;
-        self.point(WM_LBUTTONUP, x, y, 0)?;
-        pause(95);
+        // Queue a complete click before the OS can interleave a desktop motion.
+        let coord = |v: i32| (v * self.dpi as i32 + 48) / 96;
+        let at = (coord(x) + 65536 * coord(y)) as isize;
+        self.post(WM_MOUSEMOVE, 0, at)?;
+        self.post(WM_LBUTTONDOWN, 1, at)?;
+        self.post(WM_MOUSEMOVE, 1, at)?;
+        self.post(WM_LBUTTONUP, 0, at)?;
+        pause(140);
         Ok(())
     }
     fn edit(&mut self, x: i32, y: i32) -> Result<()> {
@@ -779,6 +826,184 @@ impl Ui {
         );
         Ok(())
     }
+    fn shortcut(&mut self)->Result<()>{
+        self.tap(33,740)?;
+        self.shot("shortcut-empty")?;
+        ensure!(self.state.profile.compact_hotkey.is_none(),"unexpected default hotkey");
+        self.tap(981,690)?;
+        self.shot("shortcut-record")?;
+        self.post(WM_KEYDOWN,0x78,1)?;
+        self.post(WM_KEYUP,0x78,0xc0000001u32 as i32 as isize)?;
+        self.change()?;
+        ensure!(self.state.profile.compact_hotkey.is_some_and(|v|v.key==0x78 && v.modifiers==0),"F9 not set");
+        self.shot("shortcut-saved")?;
+        self.tap(981,690)?;
+        self.post(WM_KEYDOWN,27,1)?;
+        self.post(WM_KEYUP,27,0xc0000001u32 as i32 as isize)?;
+        pause(160);
+        ensure!(self.rx.is_empty(),"cancel edited profile");
+        self.tap(1129,690)?;
+        self.change()?;
+        ensure!(self.state.profile.compact_hotkey.is_none(),"hotkey not cleared");
+        self.shot("shortcut-cleared")?;
+        Ok(())
+    }
+    fn compact(&mut self) -> Result<()> {
+        let [x, y, w, h, _, _] = self.initial;
+        ensure!(
+            w <= 272 * self.dpi as i32 / 96 + 1 && h <= 492 * self.dpi as i32 / 96 + 1,
+            "oversized panel {w}x{h}"
+        );
+        let mut mi = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as _,
+            ..Default::default()
+        };
+        unsafe {
+            ensure!(
+                GetMonitorInfoW(MonitorFromWindow(self.h, MONITOR_DEFAULTTONEAREST), &mut mi) != 0,
+                "work area"
+            );
+        }
+        ensure!(
+            x >= mi.rcWork.left
+                && y >= mi.rcWork.top
+                && (mi.rcWork.right - x - w).abs() <= 32
+                && (mi.rcWork.bottom - y - h).abs() <= 32,
+            "not anchored to work area {x},{y}"
+        );
+        self.shot("small-volume")?;
+        self.tap(220, 18)?;
+        let panel = self.h;
+        ensure!(
+            unsafe { GetWindowLongW(panel, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0,
+            "pin was not applied"
+        );
+        self.drag(258, 241, 258, &[280, 330, 375, 425])?;
+        self.point(WM_MOUSEMOVE, 60, 65, 0)?;
+        self.shot("small-scrolled")?;
+        self.drag(258, 415, 258, &[355, 282, 223, 218])?;
+        self.tap(199, 53)?;
+        self.point(WM_MOUSEMOVE, 90, 46, 0)?;
+        self.shot("small-routes")?;
+        self.edit(231, 408)?;
+        ensure!(
+            !self.state.profile.speakers[7].sends.contains_key("aux3"),
+            "Mic2 disconnect"
+        );
+        self.edit(231, 408)?;
+        ensure!(
+            self.state.profile.speakers[7].sends.contains_key("aux3"),
+            "Mic2 reconnect"
+        );
+        self.edit(79, 141)?;
+        ensure!(
+            !self.state.profile.speakers[0]
+                .sends
+                .contains_key("personal"),
+            "Game disconnect"
+        );
+        self.edit(79, 141)?;
+        self.edit(118, 103)?;
+        ensure!(
+            self.state.profile.listen == "stream",
+            "header did not switch monitor"
+        );
+        self.edit(40, 370)?;
+        ensure!(self.state.profile.speakers[6].mute, "Mic1 mute header");
+        self.tap(68, 53)?;
+        self.tap(188, 126)?;
+        self.shot("small-devices")?;
+        self.edit(152, 232)?;
+        ensure!(
+            self.state.profile.windows_output == "usb",
+            "wrong render device"
+        );
+        self.tap(182, 160)?;
+        self.edit(150, 198)?;
+        ensure!(
+            self.state.profile.windows_input == "mix:personal",
+            "wrong capture device"
+        );
+        self.edit(31, 265)?;
+        ensure!(self.state.profile.speakers[0].mute, "fader mute");
+        self.edit(230, 265)?;
+        ensure!(!self.state.profile.speakers[0].fx, "effects bypass");
+        self.edit(97, 265)?;
+        ensure!(
+            (30..=45).contains(&self.state.profile.speakers[0].volume),
+            "volume {}",
+            self.state.profile.speakers[0].volume
+        );
+        self.write(&json!({"show":true}))?;
+        let mut main = Search {
+            pid: self.child.id(),
+            hwnd: null_mut(),
+            compact: false,
+        };
+        let begin = Instant::now();
+        while main.hwnd.is_null() {
+            unsafe {
+                EnumWindows(Some(find), (&mut main as *mut Search) as _);
+            }
+            ensure!(
+                begin.elapsed() < Duration::from_secs(4),
+                "main did not open"
+            );
+            pause(35);
+        }
+        pause(400);
+        ensure!(
+            unsafe { IsWindowVisible(panel) } != 0,
+            "pinned window dismissed"
+        );
+        self.h = main.hwnd;
+        self.shot("main-sync")?;
+        self.edit(130, 259)?;
+        ensure!(
+            !self.state.profile.speakers[0].mute,
+            "main and compact state diverged"
+        );
+        self.h = panel;
+        self.point(WM_MOUSEMOVE, 9, 9, 0)?;
+        self.shot("small-sync")?;
+        unsafe {
+            SetForegroundWindow(panel);
+        }
+        pause(100);
+        self.tap(220, 18)?;
+        ensure!(
+            unsafe { GetWindowLongW(panel, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST == 0,
+            "unpin was not applied"
+        );
+        self.h = main.hwnd;
+        unsafe {
+            SetForegroundWindow(self.h);
+        }
+        pause(240);
+        ensure!(
+            unsafe { IsWindowVisible(panel) } == 0,
+            "panel stayed open after focus loss"
+        );
+        self.write(&json!({"compact":true}))?;
+        pause(480);
+        let mut again = Search {
+            pid: self.child.id(),
+            hwnd: null_mut(),
+            compact: true,
+        };
+        unsafe {
+            EnumWindows(Some(find), (&mut again as *mut Search) as _);
+        }
+        ensure!(!again.hwnd.is_null(), "second compact open failed");
+        self.h = again.hwnd;
+        self.tap(252, 18)?;
+        ensure!(
+            unsafe { IsWindowVisible(self.h) } == 0 && unsafe { IsWindowVisible(main.hwnd) } != 0,
+            "panel close affected main"
+        );
+        self.h = main.hwnd;
+        Ok(())
+    }
     fn voice(&mut self) -> Result<()> {
         self.tap(33, 92)?;
         self.shot("app-eq")?;
@@ -946,7 +1171,7 @@ impl Ui {
         self.tap(600, 520)?;
         self.tap(33, 740)?;
         for v in [true, false] {
-            self.tap(1127, 638)?;
+            self.tap(1127, 623)?;
             let msg = self.read("autoStart")?;
             ensure!(msg["enabled"] == v, "startup");
             self.write(&json!({"autoStart":v}))?;
@@ -1037,8 +1262,11 @@ pub fn check(
             ),
             mode == "display",
             shots.clone(),
+            mode == "compact",
         )?;
         match mode {
+            "compact" => ui.compact()?,
+            "shortcut" => ui.shortcut()?,
             "equalizer" => ui.equalizer()?,
             "eq-drag" => ui.drag_rate()?,
             "controls" => ui.controls()?,

@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod compact;
+mod shortcut;
 mod effects;
 mod eq_plot;
 mod eq_file;
@@ -26,6 +28,10 @@ use std::{
 
 #[derive(Default)]
 struct Session {
+    panel: Option<CompactWindow>,
+    panel_timer:Option<slint::Timer>,
+    main_open:bool,
+    apply_hotkey:bool,
     state: Value,
     scan: Value,
     levels: Value,
@@ -64,10 +70,15 @@ fn request(cmd: &str) {
 }
 
 impl Session {
+    fn sync_delays(&self,ui:&AppWindow){
+        latency::sync(ui,&self.state,&self.levels);
+        if let Some(panel)=&self.panel{panel.set_delays(ui.get_delays());}
+    }
     fn refresh(&self, ui: &AppWindow) {
         if !ui.get_ready() {
             return;
         }
+        if let Some(panel)=&self.panel { compact::refresh(panel,self); }
         match ui.get_page().as_str() {
             "effects" => {
                 effects::sync(ui, &self.state, &self.scan, &self.selected, &self.eq_plot);
@@ -86,6 +97,7 @@ impl Session {
         if !ui.get_ready() {
             return;
         }
+        shortcut::cancel(ui);
         self.stop_audition(ui);
         if ui.global::<PresetLibrary>().get_opened() { eq_library::close(ui); }
         ui.global::<MixerData>().set_opened(false);
@@ -113,7 +125,7 @@ impl Session {
             if self.patches {
                 self.sequence += 1;
                 if self.full || self.edits.is_empty() {
-                    send(json!({"cmd":"state","seq":self.sequence,"scripts":self.scripts,"base":self.revision,"state":&self.state}));
+                    send(json!({"cmd":"state","seq":self.sequence,"scripts":self.scripts,"base":self.revision,"state":&self.state,"applyHotkey":self.apply_hotkey}));
                 } else {
                     send(
                         json!({"cmd":"patch","scripts":self.scripts,"base":self.revision,"seq":self.sequence,
@@ -126,6 +138,7 @@ impl Session {
             }
             self.edits.clear();
             self.full = false;
+            self.apply_hotkey=false;
             self.dirty = false;
         }
     }
@@ -171,7 +184,7 @@ impl Session {
             if let (Some(shared), Some(ui)) = (shared.upgrade(), weak.upgrade()) {
                 let mut data = shared.borrow_mut();
                 data.save();
-                latency::sync(&ui, &data.state, &data.levels);
+                data.sync_delays(&ui);
             }
         });
     }
@@ -179,7 +192,7 @@ impl Session {
         if let Some(v) = msg["saved"].as_u64() {self.saved=self.saved.max(v);}
         if msg["flushClose"]==true {
             #[cfg(windows)]
-            placement::save(ui);
+            if self.main_open {placement::save(ui);}
             self.stop_audition(ui);
             self.save();
             request("close");
@@ -197,7 +210,22 @@ impl Session {
             let _ = slint::quit_event_loop();
             return;
         }
+        if let Some(message)=msg["shortcutStatus"].as_str(){
+            ui.global::<SettingsData>().set_shortcut_message(message.into());
+            if let Some(v)=msg.get("compactHotkey"){
+                self.state["compactHotkey"]=v.clone();
+                shortcut::display(ui,v);
+            }
+        }
+        if msg["compact"]==true && ui.global::<SettingsData>().get_recording(){
+            shortcut::cancel(ui);
+            return;
+        }
+        if msg["compact"]==true && !self.finished {
+            if let Err(e)=compact::open(self,ui,shared){ui.set_warning(format!("小窗打开失败 · {e}").into());}
+        }
         if msg["show"] == true {
+            self.main_open=true;
             foreground(ui);
         }
         if let Some(enabled) = msg["autoStart"].as_bool() {
@@ -214,6 +242,7 @@ impl Session {
         {
             self.errors = reason.to_owned();
             ui.set_engine_error(reason.into());
+            if let Some(panel)=&self.panel{panel.set_error(reason.into());}
         }
         let mut refresh = false;
         if let Some(v) = msg["scripts"].as_u64() {
@@ -233,7 +262,7 @@ impl Session {
                 self.revision+=v-self.scripts;
                 self.scripts=v;
                 self.refresh(ui);
-                latency::sync(ui,&self.state,&self.levels);
+                self.sync_delays(ui);
                 return;
             }
             self.scripts=v;
@@ -254,7 +283,7 @@ impl Session {
             ui.set_fast_start(self.state["fastStart"] == true);
             self.scan["preview"] = json!(ui.get_preview());
             refresh = true;
-            latency::sync(ui, &self.state, &self.levels);
+            self.sync_delays(ui);
         }
         if msg["scan"].is_object() {
             ui.set_port_failed(list(&msg["scan"]["ports"]).iter().any(|p| !s(&p["error"]).is_empty() && p["busy"]!=true));
@@ -267,7 +296,7 @@ impl Session {
             for part in ["devices", "apps", "ports"] {
                 if msg["scan"][part] != self.scan[part] {
                     self.scan[part] = msg["scan"][part].take();
-                    refresh |= match ui.get_page().as_str() {
+                    refresh |= (self.panel.is_some() && part!="apps") || match ui.get_page().as_str() {
                         "mix" => {
                             part != "ports" && ui.global::<MixerData>().get_dragging().is_empty()
                         }
@@ -336,7 +365,7 @@ impl Session {
         if msg["levels"].is_object() {
             self.levels = msg["levels"].take();
             if ui.get_page() == "effects" { effects::sync_live_threshold(ui,&self.levels); }
-            latency::sync(ui, &self.state, &self.levels);
+            self.sync_delays(ui);
         }
         if refresh {
             self.refresh(ui);
@@ -345,7 +374,7 @@ impl Session {
 }
 
 #[cfg(windows)]
-fn native_window(ui: &AppWindow) -> Option<windows_sys::Win32::Foundation::HWND> {
+fn native_window(ui: &impl ComponentHandle) -> Option<windows_sys::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let provider = ui.window().window_handle();
     let handle = provider.window_handle().ok()?;
@@ -511,6 +540,7 @@ fn bind(ui: &AppWindow, session: &Shared) {
             let Some(ui) = weak.upgrade() else { return };
             let mut data = shared.borrow_mut();
             if mixer::volume(&ui, &mut data.state, &id, &bus, &side, value) {
+                if let Some(panel)=&data.panel{mixer::update_volume(panel.global::<MixerData>(),&id,&bus,&side,value.clamp(0,100));}
                 data.edit(&id, &bus, &side, json!(value.clamp(0, 100)));
                 data.schedule(&ui, &shared);
             }
@@ -524,10 +554,25 @@ fn bind(ui: &AppWindow, session: &Shared) {
         let mut lock = shared.borrow_mut();
         let data = &mut *lock;
         match key.as_str() {
+            "recordShortcut"=>shortcut::begin(&ui),
+            "clearShortcut" | "setShortcut" =>{
+                shortcut::cancel(&ui);
+                let combo=if key=="clearShortcut"{None}else{
+                    let Ok(h)=serde_json::from_str::<flow_contracts::shortcut::Hotkey>(&value) else{return};
+                    if !h.valid(){return;}
+                    Some(h)
+                };
+                data.state["compactHotkey"]=json!(combo);
+                data.apply_hotkey=true;
+                ui.global::<SettingsData>().set_shortcut_message("".into());
+                data.changed(&ui,&shared);
+                data.save();
+                data.refresh(&ui);
+            }
             "echoDevice" => {
                 let Some(i)=effects::selected_index(&data.state,&data.selected) else {return};
                 let id=s(&data.state["speakers"][i]["id"]).to_owned();
-                if !id.starts_with("mic") {return}
+                if !id.starts_with("Mic") {return}
                 let valid=matches!(value.as_str(),""|"default") || list(&data.scan["devices"]).iter()
                     .any(|d|d["input"]==false && d["virtual"]!=true && d["id"]==value.as_str());
                 if !valid {return}
@@ -567,12 +612,16 @@ fn bind(ui: &AppWindow, session: &Shared) {
     ui.window().on_close_requested(move || {
         let mut data = shared.borrow_mut();
         if !data.finished {
-            if let Some(window)=closing.upgrade(){data.stop_audition(&window);}
+            if let Some(window)=closing.upgrade(){shortcut::cancel(&window);data.stop_audition(&window);}
             data.save();
             #[cfg(windows)]
             if let Some(window)=closing.upgrade(){placement::save(&window);}
-            request("close");
-            data.finished = true;
+            data.main_open=false;
+            if data.panel.is_none() || data.state["closeToTray"]==false {
+                request("close");
+                data.finished=true;
+                let _=slint::quit_event_loop();
+            }
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -594,7 +643,8 @@ fn run() -> Result<(), slint::PlatformError> {
     let initial=placement::initial();
     let ui = AppWindow::new()?;
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    let session = Rc::new(RefCell::new(Session::default()));
+    let compact_only=std::env::args().any(|v|v=="--compact");
+    let session=Rc::new(RefCell::new(Session{main_open:!compact_only,..Default::default()}));
     bind(&ui, &session);
     let weak = ui.as_weak();
     thread::spawn(move || {
@@ -612,12 +662,16 @@ fn run() -> Result<(), slint::PlatformError> {
     });
     #[cfg(windows)]
     if let Some(plan)=&initial {plan.stage(&ui);}
-    refresh_surface(&ui);
-    ui.show()?;
+    if compact_only {
+        compact::open(&mut session.borrow_mut(),&ui,&session)?;
+    } else {
+        refresh_surface(&ui);
+        ui.show()?;
+    }
     #[cfg(windows)]
     {
         // Reconcile the real client/frame sizes before the first redraw.
-        if let Some(plan)=initial {plan.finish(&ui);}
+        if !compact_only && let Some(plan)=initial {plan.finish(&ui);}
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(16), move || {
             if let Some(ui) = weak.upgrade() {
@@ -632,7 +686,7 @@ fn run() -> Result<(), slint::PlatformError> {
         if let Some(ui) = weak.upgrade()
             && let Ok(data) = data.try_borrow()
         {
-            latency::sync(&ui, &data.state, &data.levels);
+            data.sync_delays(&ui);
         }
     });
     let display = slint::Timer::default();
@@ -640,10 +694,15 @@ fn run() -> Result<(), slint::PlatformError> {
     let previous = std::cell::Cell::new(None);
     display.start(slint::TimerMode::Repeated, Duration::from_millis(80), move || {
         let Some(ui) = weak.upgrade() else {return};
-        let visible = !ui.window().is_minimized();
+        shortcut::poll(&ui);
+        let (main_visible,mini_visible,mini_peaks)={
+            let data=session.borrow();
+            (data.main_open && !ui.window().is_minimized(),data.panel.is_some(),data.panel.as_ref().is_some_and(|w|!w.get_routes()))
+        };
+        let visible=main_visible || mini_visible;
         if visible && matches!(previous.get(),Some((false,_))) { refresh_surface(&ui); }
         if session.borrow().solo.is_some(){
-            let mut active=visible && ui.get_page()=="effects";
+            let mut active=main_visible && ui.get_page()=="effects";
             #[cfg(windows)]
             if !ui.get_preview(){
                 active &= native_window(&ui).is_some_and(|h|unsafe {
@@ -656,14 +715,14 @@ fn run() -> Result<(), slint::PlatformError> {
             } else {session.borrow_mut().stop_audition(&ui);}
         }
         if !session.borrow().telemetry {return}
-        let peaks = visible && (ui.get_page()=="mix" || (ui.get_modal() && !ui.get_from_settings()));
+        let peaks=mini_peaks || (main_visible && (ui.get_page()=="mix" || (ui.get_modal() && !ui.get_from_settings())));
         let flags = Some((visible,peaks));
         if previous.replace(flags) != flags {
             send(json!({"cmd":"display","visible":visible,"peaks":peaks}));
         }
     });
     request("ready");
-    slint::run_event_loop()
+    slint::run_event_loop_until_quit()
 }
 fn main() {
     if let Err(error) = run() {

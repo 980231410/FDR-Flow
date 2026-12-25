@@ -26,7 +26,7 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     let input = &details["inputs"][i];
     let fx = &input["effects"];
     let mut longest = None::<f64>;
-    let mic = s(&r["id"]).starts_with("mic");
+    let mic = s(&r["id"]).starts_with("Mic");
     let enabled = r["fx"] == true;
     let high = enabled && mic && r["ai"] == true;
     let ai = high && n(&r["strength"]) > 0.;

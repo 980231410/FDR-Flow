@@ -1,0 +1,261 @@
+import { MixerData, Fader, Glyph, SymbolButton, InputBus, AddButton, ChannelMenu } from "mixer.slint";
+import { SettingsData, Selector, ChoicesOverlay } from "settings.slint";
+import { DelayInfo } from "delays.slint";
+
+component Caption inherits Text {
+    color:#eef2fa; vertical-alignment:center; wrap:no-wrap; overflow:elide; font-size:13px;
+}
+component Card inherits Rectangle {
+    background:#282c35; border-color:#3a404c; border-width:1px; border-radius:10px;
+}
+component SourceCard inherits Card {
+    in property <InputBus> channel-data;
+    border-radius:8px;
+    Rectangle {
+        x:10px; y:9px; width:20px; height:20px; border-radius:5px;
+        background:root.channel-data.tint.with-alpha(0.14);
+        Glyph {key:root.channel-data.key; tint:root.channel-data.tint; width:14px; height:14px;}
+    }
+    Caption {x:37px; y:8px; height:22px; width:parent.width - 47px; font-weight:600; font-size:12px; text:root.channel-data.label;}
+    Fader {
+        x:5px; y:parent.height - 36px; width:parent.width - 39px; channel:root.channel-data.key; compact:true;
+        peak:max(MixerData.peaks[root.channel-data.meter],MixerData.peaks[root.channel-data.meter+1]);
+        level:root.channel-data.volume; muted:root.channel-data.mute; mic:root.channel-data.mic; tint:root.channel-data.tint;
+    }
+    SymbolButton {
+        x:parent.width - 32px; y:parent.height - 33px; width:26px;height:26px;size:16px;glyph:@image-url("../assets/icons/Wave.svg");
+        tint:root.channel-data.fx ? root.channel-data.tint : #929baa;
+        hint:root.channel-data.fx ? "旁通音效" : "启用音效";
+        click=>{ MixerData.action("fx",root.channel-data.key,""); }
+    }
+}
+
+component SectionTitle inherits Caption {
+    x:1px; height:20px; font-size:13px; font-weight:600;
+}
+component VolumePage inherits Rectangle {
+    SectionTitle {y:0px; text:"设备";}
+    Card {
+        x:0; y:25px; width:parent.width; height:83px;border-radius:8px;
+        for title[i] in ["系统默认输出","系统默认输入"] : Rectangle {
+            x:10px; width:parent.width - 20px; height:28px; y:10px + i*35px;
+            Caption {x:0px;y:0px;height:parent.height;width:78px;font-size:12px;text:title;color:#d5dce8;}
+            Selector {x:82px;y:0px; width:parent.width - self.x; height:parent.height; dense:true;
+                current:i==0 ? SettingsData.output : SettingsData.input;
+                command:i==0 ? "windowsOutput" : "windowsInput";
+                options:i==0 ? SettingsData.outputs : SettingsData.inputs;}
+        }
+    }
+    SectionTitle { y:116px; text:"通道音量"; }
+    private property <length> card-height:clamp(floor((self.height - 157px)/3px)*1px,64px,72px);
+    private property <length> stride:card-height + 8px;
+    private property <length> content-h:max(0px,MixerData.rows.length*stride - 8px);
+    private property <length> travel:max(0px,content-h - list.height);
+    changed travel => {list.viewport-y=clamp(list.viewport-y,-root.travel,0px);}
+    if MixerData.rows.length==0 : Caption {
+        y:141px;height:54px;horizontal-alignment:center;color:#aab5c6;
+        text:"在「通道路由」中添加通道";
+    }
+    list:=Flickable {
+        x:0; y:141px; width:parent.width - (root.travel>0px ? 12px : 0px); height:parent.height - self.y;
+        viewport-height:max(root.content-h,self.height); viewport-width:self.width;
+        for row[i] in MixerData.rows : SourceCard {
+            x:0;y:i*root.stride; width:list.width; height:root.card-height; channel-data:row;
+        }
+    }
+    if root.travel>0px: Rectangle {
+        x:root.width - 12px; y:list.y; height:list.height; width:12px;
+        private property <length> thumb:max(26px,self.height * (self.height/root.content-h));
+        private property <length> range:max(1px,self.height - thumb);
+        private property <length> pos:clamp(-list.viewport-y/root.travel,0,1)*range;
+        Rectangle { x:parent.width - self.width; width:3px; border-radius:1.5px; background:#ffffff0a; }
+        Rectangle {
+            x:parent.width - self.width; width:area.has-hover || area.pressed ? 5px : 3px;
+            y:parent.pos; height:parent.thumb; border-radius:self.width / 2;
+            background: area.pressed ? #93bdec : area.has-hover ? #909aaa : #5c6574;
+        }
+        area:=TouchArea {
+            property <length> grab;
+            pointer-event(e)=>{
+                if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {
+                    self.grab=self.mouse-y>=parent.pos && self.mouse-y<=parent.pos+parent.thumb ? self.mouse-y - parent.pos : parent.thumb/2;
+                    list.viewport-y = -clamp((self.mouse-y - self.grab)/parent.range,0,1)*root.travel;
+                }
+            }
+            moved=>{if self.pressed {list.viewport-y = -clamp((self.mouse-y - self.grab)/parent.range,0,1)*root.travel;}}
+            scroll-event(e)=>{list.viewport-y=clamp(list.viewport-y+e.delta-y,-root.travel,0px);return accept;}
+        }
+    }
+}
+
+component RouteTile inherits Rectangle {
+    in property <color> tint;
+    in property <bool> linked;
+    in property <bool> header;
+    in property <string> description;
+    in property <string> symbol;
+    callback activate;
+    accessible-role: button;
+    accessible-label: description;
+    accessible-action-default=>{root.activate();}
+    border-radius:min(10px,self.width * 0.21);
+    border-width:1px;
+    border-color:hit.has-hover ? tint.with-alpha(0.78) :
+        linked ? tint.with-alpha(0.48) : header ? tint.with-alpha(0.23) : #373e4a;
+    background: hit.pressed ? tint.with-alpha(0.32) :
+        linked ? tint.with-alpha(hit.has-hover ? 0.25 : 0.16) :
+        header ? tint.with-alpha(hit.has-hover ? 0.19 : 0.095) :
+        hit.has-hover ? #323a47 : #232831;
+    if header: Glyph {key:root.symbol; tint:root.tint; width:min(23px,root.width * 0.55);height:self.width;}
+    if !header && (linked || hit.has-hover): Image {
+        source: root.linked ? @image-url("../assets/icons/Checkmark.svg") : @image-url("../assets/icons/Add.svg");
+        width:min(24px,root.width * 0.53);height:self.width;
+        colorize:root.linked ? root.tint : root.tint.with-alpha(0.73);
+    }
+    hit:=TouchArea{
+        mouse-cursor:pointer;
+        clicked=>{root.activate();}
+        changed has-hover=>{
+            if self.has-hover {
+                MixerData.tip-x=self.absolute-position.x + self.width/2;
+                MixerData.tip-y=self.absolute-position.y+self.height+3px;
+                MixerData.tip=root.description;
+            } else if MixerData.tip==root.description {MixerData.tip="";}
+        }
+    }
+}
+
+component RoutePage inherits Card {
+    // One header row and one header column. All 40 crosspoints fit at once.
+    private property <length> gap: max(4px,min(8px,floor(self.height/80px)*1px));
+    private property <length> cell: floor(min((self.width - 16px - 5*gap)/6,(self.height - 16px - 8*gap)/9)/1px)*1px;
+    private property <length> step: cell+gap;
+    private property <length> inset:floor((self.width - 6*step + gap)/2px)*1px;
+    Rectangle {
+        x:root.inset; y:floor((parent.height - self.height)/2px)*1px; width:6*root.step - root.gap; height:9*root.step - root.gap;
+        for mix[j] in MixerData.mixes: RouteTile {
+            x:(j+1)*root.step;y:0; width:root.cell; height:root.cell;
+            header:true; symbol:mix.key; tint:mix.tint; linked:mix.listening;
+            description:mix.label + (mix.listening ? " · 关闭监听" : " · 监听");
+            activate=>{MixerData.action("listen",mix.key,"");}
+        }
+        if MixerData.mixes.length<5:AddButton {
+            x:(MixerData.mixes.length+1)*root.step; y:0; width:root.cell; height:root.cell;
+            accessible-role:button;accessible-label:"添加输出";
+            click=>{MixerData.popup("add-mix","",self.absolute-position.x+self.width - 220px,self.absolute-position.y+self.height+4px,min(220px,root.width - 20px));}
+        }
+        for input[i] in MixerData.rows : Rectangle {
+            x:0; y:(i+1)*root.step; width:parent.width; height:root.cell;
+            RouteTile {
+                x:0;y:0;width:root.cell;height:root.cell;
+                header:true; symbol:input.key; tint:input.tint;
+                description:input.label+(input.mute ? " · 取消静音" : " · 静音");
+                opacity:input.mute ? 0.46 : 1;
+                activate=>{MixerData.action("mute",input.key,"");}
+            }
+            for send[j] in input.routes : RouteTile {
+                x:(j+1)*root.step; y:0; width:root.cell; height:root.cell;
+                linked:send.connected; tint:send.tint;
+                description:input.label+" → "+MixerData.mixes[j].label + (send.connected ? " · 断开" : " · 接入");
+                activate=>{MixerData.action(send.connected ? "disconnect" : "connect",input.key,send.target);}
+            }
+        }
+        if MixerData.rows.length<8:AddButton {
+            x:0; y:(MixerData.rows.length+1)*root.step; width:root.cell; height:root.cell;
+            accessible-role:button;accessible-label:"添加输入";
+            click=>{MixerData.popup("add","",self.absolute-position.x,self.absolute-position.y+self.height+4px,root.width - 24px);}
+        }
+    }
+}
+
+export component CompactWindow inherits Window {
+    title:"FDR Flow · 快捷控制";
+    no-frame:true; always-on-top:root.pinned; background:#1c2028; icon:@image-url("../assets/fd.png");
+    default-font-family:"Microsoft YaHei UI";default-font-size:14px;
+    preferred-width:272px;preferred-height:492px;
+    in-out property <bool> pinned;
+    in-out property <bool> routes;
+    in-out property <bool> ready;
+    in-out property <[DelayInfo]> delays;
+    callback close-panel();
+    callback pin(bool);
+    callback to-main();
+    in-out property <string> error;
+    private property <length> foot:delays.length > 4 ? 48px : 30px;
+    private property <length> margin:12px;
+    function reset-menu(){ SettingsData.menu-key="";MixerData.opened=false;MixerData.tip=""; }
+    Rectangle { x:0;y:0;width:parent.width;height:parent.height;
+        background:@linear-gradient(155deg,#232938 0%,#1d2027 52%,#1d2027 100%); }
+    Rectangle {x:0;y:0;width:parent.width;height:1px;background:#444c59;}
+    Caption { x:root.margin + 1px; y:5px; height:30px; width:145px;
+        font-size:17px; font-weight:700; text:"FDR Flow";
+        TouchArea{mouse-cursor:pointer;clicked=>{root.to-main();}}
+    }
+    SymbolButton {
+        x:parent.width - 66px; y:5px; width:27px; height:27px; hint:root.pinned ? "取消置顶" : "置顶窗口";
+        background:root.pinned ? #344962 : transparent;
+        tint:root.pinned ? #96caff : #bcc6d5;
+        glyph:@image-url("../assets/icons/Pin.svg"); size:18px;
+        click=>{root.pinned=!root.pinned;root.pin(root.pinned);}
+    }
+    SymbolButton {
+        x:parent.width - 35px; y:5px; width:27px; height:27px;hint:"关闭小窗";size:18px;
+        glyph:@image-url("../assets/icons/Dismiss.svg");click=>{root.close-panel();}
+    }
+    Rectangle {
+        x:root.margin; width:parent.width - 2*root.margin; y:37px; height:32px;
+        background:#171b23;border-radius:8px;
+        for label[i] in ["音量与设备","通道路由"]:Rectangle {
+            x:3px+i*(self.width+4px);y:3px;height:26px;width:(parent.width - 10px)/2;
+            property <bool> selected:root.routes==(i==1);
+            background: self.selected ? #374250 : hit.has-hover ? #2b323e : transparent;
+            border-radius:6px;
+            Caption {text:label; font-size:12px; horizontal-alignment:center; color:parent.selected ? #f6f9ff:#bbc3cf;font-weight:parent.selected ? 600 : 400;}
+            accessible-role:button;accessible-label:label;
+            hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.reset-menu();root.routes=i==1;}}
+        }
+    }
+    if !root.ready:Caption {y:110px;height:60px;text:"正在连接音频引擎…";horizontal-alignment:center;}
+    if root.ready && !root.routes : VolumePage { x:root.margin;y:77px;width:parent.width - 2*root.margin;height:parent.height - self.y - root.foot - 8px; }
+    if root.ready && root.routes : RoutePage { x:root.margin;y:77px;width:parent.width - 2*root.margin;height:parent.height - self.y - root.foot - 8px; }
+    Rectangle {
+        y:parent.height - root.foot; height:root.foot;background:#181a20;
+        Rectangle {y:0;height:1px;background:#2d333e;}
+        if root.delays.length==0: Caption {x:12px;text:"暂无活动通道";font-size:12px;color:#a9b3c3;}
+        for row[k] in root.delays:Rectangle {
+            width:(parent.width - 14px)/4; height:19px;x:9px+mod(k,4)*self.width;
+            y:(root.foot - (root.delays.length>4 ? 39px:19px))/2+floor(k/4)*20px;
+            if k<MixerData.rows.length:Glyph{key:MixerData.rows[k].key;tint:row.tint;x:0;width:14px;height:14px;}
+            Caption {x:17px;width:parent.width - 17px;text:row.value;color:#d6deed;font-size:11px;}
+            TouchArea {changed has-hover=>{
+                if self.has-hover{
+                    MixerData.tip-x=self.absolute-position.x+self.width/2;
+                    MixerData.tip-y=self.absolute-position.y+self.height+3px;
+                    MixerData.tip=row.label+" · "+row.value;
+                } else {MixerData.tip="";}
+            }}
+        }
+    }
+    if root.error!="":Rectangle {
+        y:parent.height - root.foot - 47px; height:40px;x:root.margin;width:parent.width - root.margin*2;
+        border-radius:7px;background:#40322e;border-width:1px;border-color:#825a45;
+        Caption {x:10px;width:parent.width - 42px;text:root.error;color:#ffcfab;font-size:12px;}
+        SymbolButton {x:parent.width - 33px;glyph:@image-url("../assets/icons/Dismiss.svg");click=>{root.error="";}}
+    }
+    if MixerData.opened:ChannelMenu {}
+    if SettingsData.menu-key!="": ChoicesOverlay {}
+    if MixerData.tip!="" && !MixerData.opened && SettingsData.menu-key=="" : Rectangle {
+        width:min(parent.width - 12px,caption.preferred-width + 18px);height:27px;
+        x:clamp(MixerData.tip-x - self.width/2,6px,root.width - self.width - 6px);
+        y:MixerData.tip-y + self.height < parent.height ? MixerData.tip-y : MixerData.tip-y - 65px;
+        border-radius:6px;background:#14171e;border-width:1px;border-color:#474e5a;
+        caption:=Caption{x:9px;width:parent.width - 18px;text:MixerData.tip;font-size:12px;}
+    }
+    FocusScope {
+        init=>{self.focus();}
+        key-pressed(e)=>{if e.text==Key.Escape {
+            if MixerData.opened || SettingsData.menu-key!="" {root.reset-menu();} else {root.close-panel();}
+            return accept;
+        }return reject;}
+    }
+}
