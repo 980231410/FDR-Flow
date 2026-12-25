@@ -7,12 +7,12 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.4.0** 新增托盘小窗。单击托盘图标即可调整音量、切换默认设备和 EQ 收藏预设，或在一屏内修改通道路由。[查看本次更新](CHANGELOG.md)
+**1.4.1** 单击托盘图标即可打开或收起小窗。在「通道路由」页右键点击通道图标，即可删除通道并保留配置。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
 </p>
-<p align="center"><sub>1.4.0 托盘小窗 · 音量与设备、通道路由 · 使用演示数据</sub></p>
+<p align="center"><sub>1.4.1 托盘小窗 · 音量与设备、通道路由 · 使用演示数据</sub></p>
 
 <p align="center">
   <a href="docs/images/matrix.png"><img src="docs/images/matrix.png" width="100%" alt="混音矩阵，独立控制个人监听、直播输出和语音通话"></a>
