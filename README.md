@@ -7,7 +7,7 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.4.1** 单击托盘图标即可打开或收起小窗。在「通道路由」页右键点击通道图标，即可删除通道并保留配置。[查看本次更新](CHANGELOG.md)
+**1.4.2** 改进多进程应用自动切换到 FDR Flow Input 的重试逻辑，减少持续扫描音频会话时的内存增长。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
