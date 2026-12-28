@@ -17,6 +17,7 @@ struct Fake {
     writes: Vec<(u32, usize, String)>,
     fail_read: bool,
     stale_helper: bool,
+    exited: bool,
     fail_write: Option<usize>,
     ignore: bool,
     alive: bool,
@@ -27,6 +28,9 @@ struct Fake {
     offline: bool,
 }
 impl Playback for Fake {
+    fn owner_exited(&self, _: &Client) -> bool {
+        self.exited
+    }
     fn read(&mut self, c: &Client, role: usize) -> Result<String> {
         self.reads.push(c.pid);
         if self.fail_read {
@@ -636,4 +640,143 @@ fn silent_session_does_not_mask_audible_route_failure_or_corrupt_store() {
         .policy()
         .reconcile(&cat, &profile, &devices, &ports, &[], 0)
         .is_err());
+}
+
+#[test]
+fn managed_hidden_policy_read_does_not_block_real_stream_repair() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (cat, profile, dev, mut ports, app) = playback_fixture();
+    ports[0].key = "input:managed".into();
+    let step = |p: &mut Policy<Fake>, t: u64| {
+        p.reconcile(&cat, &profile, &dev, &ports, std::slice::from_ref(&app), t)
+            .unwrap()
+    };
+    step(&mut p, 0);
+    let want = endpoint_id("port");
+    assert_eq!(p.backend.prefs, [want.clone(), want.clone()]);
+    // The live getter hides a disabled/not-yet-visible endpoint. The saved
+    // preference still contains the exact pair written by Flow.
+    p.backend.original = Some(want.clone());
+    p.backend.prefs = [String::new(), String::new()];
+    step(&mut p, 400);
+    assert!(
+        p.pending(),
+        "lost the original output journal on a transient read"
+    );
+    step(&mut p, 800);
+    assert_eq!(p.next_rebind(800), Some(960));
+    step(&mut p, 960);
+    assert_eq!(p.backend.prefs, [want.clone(), want]);
+    p.switch(&ids(), None, 1100).unwrap();
+    assert_eq!(p.backend.prefs, ["", ""]);
+}
+
+#[test]
+fn managed_explicit_return_to_target_rearms_repair_after_manual_override() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (cat, profile, dev, mut ports, app) = playback_fixture();
+    ports[0].key = "input:managed".into();
+    let step = |p: &mut Policy<Fake>, t: u64| {
+        p.reconcile(&cat, &profile, &dev, &ports, std::slice::from_ref(&app), t)
+            .unwrap()
+    };
+    step(&mut p, 0);
+    let manual = endpoint_id("physical");
+    p.backend.prefs = [manual.clone(), manual.clone()];
+    for t in [400, 800, 1200] {
+        step(&mut p, t);
+    }
+    assert_eq!(
+        p.backend.writes.len(),
+        2,
+        "do not fight a live manual override"
+    );
+    let want = endpoint_id("port");
+    p.backend.prefs = [want.clone(), want.clone()];
+    step(&mut p, 1600);
+    step(&mut p, 2000);
+    step(&mut p, 2400);
+    assert!(
+        p.backend.writes.len() > 2,
+        "manual override stayed latched after user returned to Flow"
+    );
+    step(&mut p, 2800);
+    assert_eq!(p.backend.prefs, [want.clone(), want]);
+}
+
+#[test]
+fn managed_idle_helper_cannot_discard_verified_route() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (cat, profile, dev, mut ports, app) = playback_fixture();
+    ports[0].key = "input:managed".into();
+    p.reconcile(&cat, &profile, &dev, &ports, &[app.clone()], 0)
+        .unwrap();
+    let count = p.backend.reads.len();
+    let idle = Session {
+        pid: 25,
+        started: 99,
+        device: String::new(),
+        audible: false,
+        ..app.clone()
+    };
+    p.backend.prefs = [String::new(), String::new()];
+    p.reconcile(&cat, &profile, &dev, &ports, &[idle], 2500)
+        .unwrap();
+    assert_eq!(
+        p.backend.reads.len(),
+        count,
+        "an idle helper was used as a playback owner"
+    );
+    assert!(p.pending());
+}
+
+#[test]
+fn managed_new_audio_owner_after_exit_retries_and_restores_explicit_choice() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (cat, profile, dev, mut ports, mut app) = playback_fixture();
+    ports[0].key = "input:managed".into();
+    p.reconcile(&cat, &profile, &dev, &ports, &[app.clone()], 0)
+        .unwrap();
+    let manual = endpoint_id("physical");
+    p.backend.prefs = [manual.clone(), manual.clone()];
+    p.reconcile(&cat, &profile, &dev, &ports, &[app.clone()], 400)
+        .unwrap();
+    app.pid = 33;
+    app.started = 88;
+    p.backend.alive = true;
+    p.reconcile(&cat, &profile, &dev, &ports, &[app.clone()], 800)
+        .unwrap();
+    assert_eq!(p.backend.prefs, [manual.clone(), manual.clone()]);
+    p.backend.exited = true;
+    p.reconcile(&cat, &profile, &dev, &ports, &[app], 1200)
+        .unwrap();
+    assert_eq!(p.backend.prefs, [endpoint_id("port"), endpoint_id("port")]);
+    p.switch(&ids(), None, 1800).unwrap();
+    assert_eq!(p.backend.prefs, [manual.clone(), manual]);
+}
+
+#[test]
+fn managed_silent_new_audio_session_ignores_stale_idle_helper_cooldown() {
+    let dir = Temp::new();
+    let mut p = dir.policy();
+    let (cat, profile, dev, mut ports, mut app) = playback_fixture();
+    ports[0].key = "input:managed".into();
+    let idle = Session {
+        pid: 10,
+        device: String::new(),
+        audible: false,
+        ..app.clone()
+    };
+    p.reconcile(&cat, &profile, &dev, &ports, &[idle], 0)
+        .unwrap();
+    assert!(p.backend.writes.is_empty());
+    app.audible = false;
+    app.stream = 7;
+    p.reconcile(&cat, &profile, &dev, &ports, &[app], 130)
+        .unwrap();
+    assert_eq!(p.backend.prefs, [endpoint_id("port"), endpoint_id("port")]);
 }

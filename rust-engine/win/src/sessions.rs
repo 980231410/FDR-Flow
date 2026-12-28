@@ -217,6 +217,14 @@ impl Reader {
                 let run = || -> Result<()> {
                     let audio = Audio::new(false)?;
                     let watch = Watch::open(&audio, &id, Some(notify.clone()))?;
+                    // Arm the long-lived notification subscription once. Enumerating
+                    // repeatedly through the manager that owns cached session controls
+                    // grows native memory on some Windows builds.
+                    if watch.notice.is_some() {
+                        unsafe {
+                            watch.manager.GetSessionEnumerator()?.GetCount()?;
+                        }
+                    }
                     let mut meters = BTreeMap::<String, Meter>::new();
                     let mut next = 0u64;
                     let mut delay = 32u64;
@@ -224,7 +232,9 @@ impl Reader {
                         let time = now();
                         if time >= next {
                             let mut seen = HashSet::new();
-                            watch.visit(|ctl, pid| {
+                            // Use a short-lived enumerator owner. Keep the live meters and
+                            // their stream generations across scans, never the scan manager.
+                            Watch::open(&audio, &id, None)?.visit(|ctl, pid| {
                                 if scope.is_some_and(|p| p != pid) {
                                     return;
                                 }

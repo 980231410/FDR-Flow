@@ -109,6 +109,11 @@ pub trait Playback {
         Ok(())
     }
     fn instances(&mut self, c: &Change, recovery: bool) -> Result<Vec<Client>>;
+    // Lack of access is not evidence of exit. Only release an external override
+    // when its original process has demonstrably retired.
+    fn owner_exited(&self, _client: &Client) -> bool {
+        false
+    }
     fn is_ours(&self, _app: Option<&str>) -> bool {
         false
     }
@@ -128,6 +133,7 @@ struct Observation {
     stream: u64,
     since: u64,
     last: u64,
+    logged: bool,
 }
 #[derive(Default)]
 pub struct Bypass {
@@ -163,6 +169,7 @@ impl Bypass {
             stream: source.stream,
             since: now,
             last: now,
+            logged: false,
         });
         if attempt.target != target
             || attempt.started != source.started
@@ -171,6 +178,7 @@ impl Bypass {
             || now.saturating_sub(attempt.last) >= 1000
         {
             attempt.since = now;
+            attempt.logged = false;
             attempt.started = source.started;
             attempt.stream = source.stream;
             attempt.device = source.device.clone();
@@ -244,13 +252,18 @@ impl Rebind {
             && same(&self.target, goal)
     }
 }
+#[derive(Clone)]
+struct External {
+    goal: String,
+    client: Client,
+}
 pub struct Policy<B> {
     pub backend: B,
     journal: PathBuf,
     changes: Vec<Change>,
     loaded: bool,
     restored: bool,
-    external: HashMap<(String, usize), String>,
+    external: HashMap<(String, usize), External>,
     settling: HashMap<(String, usize), (u32, u64)>,
     last_owner: HashMap<String, u32>,
     hints: HashMap<String, String>,
@@ -258,6 +271,7 @@ pub struct Policy<B> {
     // A stale process can outlive its last WASAPI session. Park only the
     // unsuccessful background operation; never discard its restore journal.
     idle_retry: HashMap<String, u64>,
+    idle_stream: HashMap<String, (u32, u64, u64)>,
     bypass: Bypass,
     rebinds: HashMap<String, Rebind>,
     pub mismatches: HashSet<String>,
@@ -278,6 +292,7 @@ impl<B: Playback> Policy<B> {
             hints: HashMap::new(),
             deferred: HashSet::new(),
             idle_retry: HashMap::new(),
+            idle_stream: HashMap::new(),
             bypass: Bypass::default(),
             rebinds: HashMap::new(),
             mismatches: HashSet::new(),
@@ -380,16 +395,11 @@ impl<B: Playback> Policy<B> {
         }
         let next = endpoint.map(endpoint_id);
         let (client, mut pair) = self.pair(candidates)?;
-        if let Some(expected) = expected {
-            let full = endpoint_id(expected);
-            ensure!(
-                pair.iter().all(|r| same(r, &full)),
-                "应用输出已被修改，取消重新分流"
-            );
-        }
-        if next.is_none() {
-            // Windows may hide a disabled virtual preference from the live getter.
-            // Only recover the persisted value if it is still one we actually wrote.
+        if pair.iter().any(String::is_empty) {
+            // A freshly enabled endpoint or a helper process may return "unset"
+            // while the persisted preference is still ours. Reconcile this before
+            // classifying an external change, including during the bounded rebind.
+            // Never turn a genuine clear or another device into a Flow preference.
             for e in self
                 .changes
                 .iter()
@@ -404,7 +414,21 @@ impl<B: Playback> Policy<B> {
                 }
             }
         }
+        if let Some(expected) = expected {
+            let full = endpoint_id(expected);
+            ensure!(
+                pair.iter().all(|r| same(r, &full)),
+                "应用输出已被修改，取消重新分流"
+            );
+        }
         self.last_owner.insert(key.clone(), client.pid);
+        if let Some(want) = next.as_ref() {
+            for role in 0..2 {
+                if same(&pair[role], want) {
+                    self.external.remove(&(key.clone(), role));
+                }
+            }
+        }
         if next.as_ref().is_some_and(|v| {
             pair.iter().all(|r| same(r, v))
                 && !self
@@ -437,7 +461,17 @@ impl<B: Playback> Policy<B> {
                         continue;
                     }
                     staged.remove(existing.unwrap());
-                    external.insert(rk, next.clone().unwrap_or_default());
+                    if let Some(goal) = &next {
+                        external.insert(
+                            rk,
+                            External {
+                                goal: goal.clone(),
+                                client: client.clone(),
+                            },
+                        );
+                    } else {
+                        external.remove(&rk);
+                    }
                     continue;
                 }
             }
@@ -455,7 +489,7 @@ impl<B: Playback> Policy<B> {
                 continue;
             };
             if let Some(ignore) = external.get(&rk) {
-                if same(ignore, want) {
+                if same(&ignore.goal, want) {
                     continue;
                 }
                 external.remove(&rk);
@@ -685,6 +719,8 @@ impl<B: Playback> Policy<B> {
             errors.extend(self.restore_internal(now, true)?)
         }
         self.settling.retain(|_, (_, until)| *until >= now);
+        self.external
+            .retain(|_, hold| !self.backend.owner_exited(&hold.client));
         self.bypass
             .seen
             .retain(|pid, _| apps.iter().any(|a| a.pid == *pid));
@@ -720,8 +756,13 @@ impl<B: Playback> Policy<B> {
             streams.sort_by_key(|s| !s.audible);
             let app = streams[0];
             let audible = streams.iter().any(|s| s.audible);
-            if audible {
+            // A Chromium helper may reject policy calls until the real renderer
+            // exists. Its cooldown must not apply to a newly opened audio session.
+            let identity = (app.pid, app.started, app.stream);
+            if audible || (!app.device.is_empty() && self.idle_stream.get(&key) != Some(&identity))
+            {
                 self.idle_retry.remove(&key);
+                self.idle_stream.remove(&key);
             } else if self.idle_retry.get(&key).is_some_and(|until| now < *until) {
                 continue;
             }
@@ -767,8 +808,23 @@ impl<B: Playback> Policy<B> {
             let goal = target(app);
             // A candidate with no open session is best effort. Its first real
             // session will be verified and reported normally.
-            if app.device.is_empty() && !app.audible && goal.is_none() {
-                continue;
+            if !audible && streams.iter().all(|s| s.device.is_empty()) {
+                let Some(want) = goal.map(endpoint_id) else {
+                    continue;
+                };
+                // Process discovery cannot distinguish the audio owner from a
+                // chromium utility PID. Prime new assignments, never undo an
+                // already verified pair from a sessionless sibling's empty read.
+                if (0..2).all(|r| {
+                    self.changes.iter().any(|e| {
+                        e.role == r
+                            && e.key() == key
+                            && e.previous.is_none()
+                            && same(&e.applied, &want)
+                    })
+                }) {
+                    continue;
+                }
             }
             if self.holding(&key, goal, now) {
                 continue;
@@ -777,6 +833,7 @@ impl<B: Playback> Policy<B> {
                 Err(e) => {
                     self.bypass.seen.remove(&app.pid);
                     if !audible && self.idle_error(&key, &app.name, now, &e) {
+                        self.idle_stream.insert(key.clone(), identity);
                         continue;
                     }
                     if audible {
@@ -852,6 +909,34 @@ impl<B: Playback> Policy<B> {
                         continue;
                     }
                     if warning {
+                        let held = self.external.keys().any(|(owner, _)| owner == &key);
+                        let reason = if held {
+                            "manual"
+                        } else if self.last_owner.get(&key) != Some(&app.pid) {
+                            "owner"
+                        } else if streams
+                            .iter()
+                            .any(|s| s.audible && !same(&s.device, &app.device))
+                        {
+                            "multiple"
+                        } else if self.rebinds.get(&key).is_some_and(|v| v.attempts >= 2) {
+                            "stream-pinned"
+                        } else {
+                            "endpoint"
+                        };
+                        if self.bypass.seen.get(&app.pid).is_some_and(|v| !v.logged) {
+                            if let Some(v) = self.bypass.seen.get_mut(&app.pid) {
+                                v.logged = true;
+                            }
+                            self.events.push(format!(
+                                "{} pid={} stream={} mismatch={} attempts={}",
+                                app.name,
+                                app.pid,
+                                app.stream,
+                                reason,
+                                self.rebinds.get(&key).map_or(0, |r| r.attempts)
+                            ));
+                        }
                         self.mismatches.insert(app.key());
                         let label = |id: &str| {
                             devices
@@ -935,6 +1020,8 @@ impl<B: Playback> Policy<B> {
         self.rebinds
             .retain(|key, r| active.contains(key) || now < r.resume + 5000);
         self.idle_retry.retain(|k, _| active.contains(k));
+        self.idle_stream
+            .retain(|k, _| self.idle_retry.contains_key(k));
         self.hints.retain(|k, _| active.contains(k));
         self.last_owner.retain(|k, _| active.contains(k));
         Ok(errors)

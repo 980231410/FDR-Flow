@@ -236,3 +236,17 @@ impl Process {
         unsafe { (GetExitCodeProcess(self.0 .0, &mut code) != 0).then_some(code) }
     }
 }
+
+/// Committed private memory and resident bytes for this process only.
+pub fn memory_bytes() -> Option<(usize, usize)> {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+        Threading::GetCurrentProcess,
+    };
+    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+    c.cb = std::mem::size_of_val(&c) as u32;
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(GetCurrentProcess(), std::ptr::from_mut(&mut c).cast(), c.cb)
+    };
+    (ok != 0).then_some((c.PrivateUsage, c.WorkingSetSize))
+}

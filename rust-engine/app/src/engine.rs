@@ -244,6 +244,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
         let mut previous_apps = vec![];
         let mut samples = vec![];
         let mut next_report = now() + 1000;
+        let mut next_memory = now() + 10_000;
         let mut next_route = 0;
         let mut next_scan = 0;
         let mut first_ready = None;
@@ -406,6 +407,25 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                 }
                 if let Some(deadline) = policy.next_rebind(time) {
                     next_route = next_route.min(deadline);
+                }
+            }
+            // Control-thread diagnostics only. Keep no history in the audio engine.
+            if time >= next_memory {
+                next_memory = time + 15 * 60 * 1000;
+                if let Some((private, ws)) = flow_win::process::memory_bytes() {
+                    log.event(
+                        "memory",
+                        "sample",
+                        "",
+                        format!(
+                            "privateKiB={} workingSetKiB={} readers={} sessions={} audible={}",
+                            private / 1024,
+                            ws / 1024,
+                            sampler.readers(),
+                            previous_apps.len(),
+                            previous_apps.iter().filter(|a| a.audible).count()
+                        ),
+                    );
                 }
             }
             if time >= next_report {

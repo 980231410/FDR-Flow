@@ -111,6 +111,16 @@ impl WindowsPlayback {
     }
 }
 impl Playback for WindowsPlayback {
+    fn owner_exited(&self, client: &Client) -> bool {
+        match process::Process::open(client.pid) {
+            Ok(p) => {
+                let started = p.started();
+                p.exit_code().is_some_and(|code| code != 259)
+                    || (client.started != 0 && started != 0 && started != client.started)
+            }
+            Err(e) => e.raw_os_error() == Some(87),
+        }
+    }
     fn is_ours(&self, id: Option<&str>) -> bool {
         self.own.as_deref().zip(id).is_some_and(|(a, b)| same(a, b))
     }
