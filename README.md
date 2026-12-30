@@ -7,7 +7,7 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.4.4** 修复 Windows 中部分自定义设备名称被替换的问题。通道名与混音器保持一致，内部型号仍为 Mic1、Mic2。[查看本次更新](CHANGELOG.md)
+**1.4.3** 八个通道均支持 AI 降噪、噪声门、智能音量和五项增强。Windows 显示名保留自定义通道名称，镜像设备内部型号使用 Mic1、Mic2。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
