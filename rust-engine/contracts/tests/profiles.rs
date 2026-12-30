@@ -277,18 +277,18 @@ fn global_hotkey_is_opt_in_and_survives_restarts() {
 }
 
 #[test]
-fn registration_uses_mic_without_rewriting_personal_aliases_or_ids() {
+fn windows_display_name_preserves_every_explicit_alias() {
     let mut p = Profile::default();
-    p.speaker_mut(6).alias = "麦克风".into();
-    p.speaker_mut(7).alias = "麦克风 2".into();
-    p.mixes[1].alias = "麦克风".into();
-    p.mixes[2].alias = "会议麦克风".into();
-    let d = p.device_layout();
-    assert_eq!(d[6].name, "Mic");
-    assert_eq!(d[7].name, "Mic2");
-    assert_eq!(d[9].name, "Mic");
-    assert_eq!(d[10].name, "会议麦克风");
-    assert_eq!(p.speakers[6].alias, "麦克风");
-    assert_eq!(d[6].key, "speaker:Mic1");
-    assert_eq!(d[9].key, "mix:stream");
+    assert_eq!(p.device_layout()[6].name, "Mic1");
+    assert_eq!(p.device_layout()[7].name, "Mic2");
+    for name in ["麦克风", "麦克风1", "麦克风 1", "麦克风2", "麦克风 2", "Mic", "会议麦克风"] {
+        p.speaker_mut(6).alias = name.into();
+        p.speaker_mut(7).alias = name.into();
+        p.mixes[1].alias = name.into();
+        let d = p.device_layout();
+        for i in [6,7,9] { assert_eq!(d[i].name,name); }
+        assert_eq!(d[6].key, "speaker:Mic1");
+        assert_eq!(d[7].key, "speaker:Mic2");
+        assert_eq!(d[9].key, "mix:stream");
+    }
 }

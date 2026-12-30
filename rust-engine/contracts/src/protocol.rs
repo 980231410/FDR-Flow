@@ -72,16 +72,8 @@ impl Profile {
                 let m = &self.mixes[i - 8];
                 (&m.alias, m.enabled)
             };
-            // Only translate legacy generic microphone endpoint names. The
-            // user's channel alias and routing keys remain untouched.
-            let name = if i >= 6 && alias == "麦克风" {
-                "Mic".into()
-            } else if matches!(
-                (i, alias.as_str()),
-                (6, "麦克风 1" | "麦克风1") | (7, "麦克风 2" | "麦克风2")
-            ) {
-                INPUTS[i].into()
-            } else if !alias.is_empty() {
+            // Aliases are display text, independent of the USB model and slot ID.
+            let name = if !alias.is_empty() {
                 alias.clone()
             } else {
                 match i {

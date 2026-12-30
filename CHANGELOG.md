@@ -1,5 +1,10 @@
 # 更新日志
 
+## [1.4.4](https://github.com/980231410/FDR-Flow/releases/tag/v1.4.4) · 2026-12-30
+
+- 修复 1.4.3 把“麦克风”等自定义显示名替换成 Mic 的问题。升级后重新打开 FDR Flow，Windows 会按已保存的通道名称显示，无须重新命名。
+- 镜像设备内部型号仍为 FD Mixer 07 Mic1 和 FD Mixer 08 Mic2。设备 ID 和路由绑定不变。
+
 ## [1.4.3](https://github.com/980231410/FDR-Flow/releases/tag/v1.4.3) · 2026-12-30
 
 - Windows 显示名称“麦克风”统一为 Mic，修正 07、08 号镜像设备的旧型号名称。保留自定义别名和路由绑定。

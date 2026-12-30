@@ -7,7 +7,7 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.4.3** 为全部 8 个通道提供 AI 降噪、噪声门、智能音量和五项增强。新增降噪前置噪声门与峰值保护，质量模型闲置后自动释放。[查看本次更新](CHANGELOG.md)
+**1.4.4** 修复 Windows 中部分自定义设备名称被替换的问题。通道名与混音器保持一致，内部型号仍为 Mic1、Mic2。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
