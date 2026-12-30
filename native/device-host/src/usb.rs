@@ -151,7 +151,10 @@ fn identity(n: u8, bus: &str, name: &str) -> Vec<u8> {
         cfg,
         vec![4, 3, 9, 4],
         descriptor("FD Mixer"),
-        descriptor(&format!("FD Mixer {n:02} {name}")),
+        // Product names identify the two mirror slots independently of aliases.
+        crate::audio::mic_model(n as usize - 1)
+            .map(descriptor)
+            .unwrap_or_else(|| descriptor(&format!("FD Mixer {n:02} {name}"))),
         descriptor(&format!("FDMIXER-{n:02}")),
         descriptor(name),
     ] {
@@ -420,4 +423,15 @@ fn managed_input_is_render_only() {
     let bytes = identity(14, "7-11223344556677889900", "FDR Flow Input");
     assert!(bytes.windows(7).any(|p| p == [9, 5, 1, 9, 192, 0, 1]));
     assert!(!bytes.windows(3).any(|p| p == [9, 5, 129]));
+}
+
+#[test]
+fn mic_product_is_stable_across_personal_aliases() {
+    for (n, name) in [(7, "FD Mixer 07 Mic1"), (8, "FD Mixer 08 Mic2")] {
+        let data = identity(n, "7-11223344556677889900", "自定义");
+        let product = descriptor(name);
+        assert!(data.windows(product.len()).any(|p| p == product));
+        let custom = descriptor("自定义");
+        assert!(data.windows(custom.len()).any(|p| p == custom));
+    }
 }

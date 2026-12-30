@@ -220,6 +220,12 @@ impl Host {
         let u = slot.unit.as_mut().unwrap();
         let fresh = st.id != u.id;
         if fresh {
+            if matches!(i, 6 | 7) {
+                // Cosmetic migration must never take down a working audio device.
+                if let Err(e) = a.migrate_mic_model(&u.id, i) {
+                    log("endpoint", "model-name", &u.id, format!("{e}"), None);
+                }
+            }
             st.id = u.id.clone();
             slot.check = true;
         }

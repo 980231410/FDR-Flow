@@ -59,11 +59,10 @@ fn policy() -> Result<Policy> {
     }
 }
 pub fn rename(id: &str, name: &str) -> Result<()> {
+    set_text(id, NAME, name)
+}
+fn set_text(id: &str, key: PROPERTYKEY, name: &str) -> Result<()> {
     let p = policy()?;
-    let key = PROPERTYKEY {
-        fmtid: NAME.fmtid,
-        pid: 2,
-    };
     let text = HSTRING::from(name);
     let value = TextVariant {
         vt: 31,
@@ -240,6 +239,33 @@ impl Device {
         ((1..=13).contains(&n) && (n >= 9) == self.input).then(|| n - 1)
     }
 }
+pub fn mic_model(slot: usize) -> Option<&'static str> {
+    match slot {
+        6 => Some("FD Mixer 07 Mic1"),
+        7 => Some("FD Mixer 08 Mic2"),
+        _ => None,
+    }
+}
+fn legacy_mic_model(slot: usize, name: &str) -> bool {
+    matches!(
+        (slot, name),
+        (
+            6,
+            "FD Mixer 07 麦克风 1" | "FD Mixer 07 麦克风1" | "FD Mixer 07 麦克风"
+        ) | (
+            7,
+            "FD Mixer 08 麦克风 2" | "FD Mixer 08 麦克风2" | "FD Mixer 08 麦克风"
+        )
+    )
+}
+#[test]
+fn only_known_legacy_mic_products_are_migrated() {
+    assert!(legacy_mic_model(6, "FD Mixer 07 麦克风 1"));
+    assert!(legacy_mic_model(7, "FD Mixer 08 麦克风2"));
+    assert!(!legacy_mic_model(7, "FD Mixer 07 麦克风 1"));
+    assert!(!legacy_mic_model(6, "FD Mixer 07 桌面麦"));
+    assert!(!legacy_mic_model(9, "FD Mixer 10 Stream Mix"));
+}
 struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -304,6 +330,19 @@ impl Audio {
     }
     pub fn device(&self, id: &str) -> Result<IMMDevice> {
         unsafe { self.devices.GetDevice(PCWSTR(HSTRING::from(id).as_ptr())) }
+    }
+    /// Old USB descriptors can remain cached after an in-place upgrade.
+    /// Match the exact slot and source string before changing any property.
+    pub fn migrate_mic_model(&self, id: &str, slot: usize) -> Result<bool> {
+        let Some(label) = mic_model(slot) else {
+            return Ok(false);
+        };
+        let old = self.model(id)?;
+        if !legacy_mic_model(slot, &old) || !id.starts_with("{0.0.0.00000000}.") {
+            return Ok(false);
+        }
+        set_text(id, MODEL, label)?;
+        Ok(self.model(id)? == label)
     }
     pub fn model(&self, id: &str) -> Result<String> {
         property(&self.device(id)?, &MODEL)

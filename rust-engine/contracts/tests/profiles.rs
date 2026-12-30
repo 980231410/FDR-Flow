@@ -275,3 +275,20 @@ fn global_hotkey_is_opt_in_and_survives_restarts() {
         None
     );
 }
+
+#[test]
+fn registration_uses_mic_without_rewriting_personal_aliases_or_ids() {
+    let mut p = Profile::default();
+    p.speaker_mut(6).alias = "麦克风".into();
+    p.speaker_mut(7).alias = "麦克风 2".into();
+    p.mixes[1].alias = "麦克风".into();
+    p.mixes[2].alias = "会议麦克风".into();
+    let d = p.device_layout();
+    assert_eq!(d[6].name, "Mic");
+    assert_eq!(d[7].name, "Mic2");
+    assert_eq!(d[9].name, "Mic");
+    assert_eq!(d[10].name, "会议麦克风");
+    assert_eq!(p.speakers[6].alias, "麦克风");
+    assert_eq!(d[6].key, "speaker:Mic1");
+    assert_eq!(d[9].key, "mix:stream");
+}

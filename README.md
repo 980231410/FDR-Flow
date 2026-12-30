@@ -7,7 +7,7 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.4.2** 改进多进程应用自动切换到 FDR Flow Input 的重试逻辑，减少持续扫描音频会话时的内存增长。[查看本次更新](CHANGELOG.md)
+**1.4.3** 为全部 8 个通道提供 AI 降噪、噪声门、智能音量和五项增强。新增降噪前置噪声门与峰值保护，质量模型闲置后自动释放。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
@@ -21,7 +21,7 @@
 <p align="center">
   <a href="docs/images/effects.png"><img src="docs/images/effects.png" width="48%" alt="应用音效，参数均衡器、五项音效增强和智能音量"></a>　<a href="docs/images/voice.png"><img src="docs/images/voice.png" width="48%" alt="麦克风处理，人声降噪、回声消除和噪声门"></a>
 </p>
-<p align="center"><sub>1.3.0 界面预览 · 混音矩阵、应用音效与麦克风处理 · 使用演示数据</sub></p>
+<p align="center"><sub>混音矩阵（1.3.0）、应用与麦克风音效（1.4.3） · 使用演示数据</sub></p>
 
 ## 功能
 
@@ -33,8 +33,8 @@
 | **输出与监听** | 物理设备直出、原生 WASAPI 监听、混音监听切换、Smart Switch 设备优先级与自动切换 |
 | **OBS 录制** | 直接采集各通道虚拟扬声器，支持分轨录制，无需额外插件 |
 | **均衡器** | 最多 31 段、六种滤波器、实际频响、单频段独听与启停、自动增益补偿、10 个可拖动收藏位、中文场景预设库（游戏、音乐、影视、人声、特殊效果）、赛睿 GG Sonar 链接及 JSON 导入、FDR Flow / FxSound 预设导入导出 |
-| **应用音效** | EQ 强度、清晰度、环境、环绕声、动态增强、低音增强和独立的智能音量 |
-| **麦克风处理** | 独立镜像开关、物理麦克风切换、AI 降噪（RNNoise Little / DeepFilterNet3）、降噪强度调节、AEC3 回声消除与外放设备选择、噪声门（自动 / 手动阈值） |
+| **八通道音效** | EQ 强度、清晰度、环境、环绕声、动态增强、低音增强、智能音量、AI 降噪（RNNoise Little / DeepFilterNet3）、噪声门（自动 / 手动阈值） |
+| **麦克风处理** | Mic1、Mic2 独立镜像开关、物理麦克风切换、AEC3 回声消除与外放设备选择 |
 | **延迟与缓冲** | 分通道延迟估算、分段耗时、自适应缓冲与手动设置、低延迟 / 平衡 / 稳定优先三种策略 |
 | **系统集成** | Windows 默认输入输出与通信麦克风、退出恢复路由、窗口位置记忆、快速启动、托盘小窗、自定义全局快捷键、开机自启动 |
 
