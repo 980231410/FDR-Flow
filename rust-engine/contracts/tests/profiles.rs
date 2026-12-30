@@ -47,9 +47,28 @@ fn playback_levels_migrate_persist_and_reject_invalid_edits() {
     assert!(changed.speakers[0].rack.effective()[3] == 64 && !changed.speakers[0].smart_volume);
     assert!(changed.speakers[2].smart_volume && changed.speakers[2].rack == Rack::default());
     assert_eq!(changed.speakers[0].volume, s.speakers[0].volume);
+    let rack = changed.speakers[0].rack;
+    let edited = s
+        .patched(&json!([
+            ["mic1", "", "rack", rack],
+            ["mic2", "", "smartStrength", 42],
+            ["mic2", "", "smartVolume", true],
+            ["game", "", "ai", true],
+            ["game", "", "denoiseMode", "quality"],
+            ["game", "", "gate", true]
+        ]))
+        .unwrap();
+    assert_eq!(edited.speakers[6].rack, rack);
+    assert_eq!(edited.speakers[7].smart_strength, 42);
+    assert!(edited.speakers[7].smart_volume && edited.speakers[0].ai && edited.speakers[0].gate);
+    assert_eq!(edited.speakers[0].denoise_mode, "quality");
+    assert_eq!(
+        Profile::read(&serde_json::to_vec(&edited).unwrap()).unwrap(),
+        edited
+    );
     for (id, key, val) in [
-        ("mic1", "rack", json!(Rack::default())),
-        ("mic2", "smartStrength", json!(42)),
+        ("game", "echo", json!(true)),
+        ("media", "echoDevice", json!("usb")),
         ("game", "rack", json!({"intensity":0})),
         ("media", "smartStrength", json!(-1)),
     ] {
@@ -234,14 +253,25 @@ fn microphone_keys_migrate_without_changing_the_device_or_custom_name() {
 }
 
 #[test]
-fn global_hotkey_is_opt_in_and_survives_restarts(){
+fn global_hotkey_is_opt_in_and_survives_restarts() {
     use flow_contracts::shortcut::Hotkey;
-    let mut p=Profile::read(fixture!("defaults")).unwrap();
-    assert_eq!(p.compact_hotkey,None);
-    assert_eq!(Profile::default().compact_hotkey,None);
-    p.compact_hotkey=Some(Hotkey{modifiers:6,key:b'J' as u32});
-    let bytes=serde_json::to_vec(&p).unwrap();
-    assert_eq!(Profile::read(&bytes).unwrap().compact_hotkey,p.compact_hotkey);
-    p.compact_hotkey=None;
-    assert_eq!(Profile::read(&serde_json::to_vec(&p).unwrap()).unwrap().compact_hotkey,None);
+    let mut p = Profile::read(fixture!("defaults")).unwrap();
+    assert_eq!(p.compact_hotkey, None);
+    assert_eq!(Profile::default().compact_hotkey, None);
+    p.compact_hotkey = Some(Hotkey {
+        modifiers: 6,
+        key: b'J' as u32,
+    });
+    let bytes = serde_json::to_vec(&p).unwrap();
+    assert_eq!(
+        Profile::read(&bytes).unwrap().compact_hotkey,
+        p.compact_hotkey
+    );
+    p.compact_hotkey = None;
+    assert_eq!(
+        Profile::read(&serde_json::to_vec(&p).unwrap())
+            .unwrap()
+            .compact_hotkey,
+        None
+    );
 }

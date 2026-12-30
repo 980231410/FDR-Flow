@@ -28,8 +28,8 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     let mut longest = None::<f64>;
     let mic = s(&r["id"]).starts_with("Mic");
     let enabled = r["fx"] == true;
-    let high = enabled && mic && r["ai"] == true;
-    let ai = high && n(&r["strength"]) > 0.;
+    let high = enabled && r["ai"] == true && n(&r["strength"]) > 0.;
+    let ai = high;
     let echo = enabled && mic && r["echo"] == true;
     let base = sum(input, &["capture", "queue", "frame", "model", "other"])
         + sum(fx, &["web", "highPass", "denoise", "eq", "gate", "smartVolume", "enhancement"]);
@@ -48,18 +48,15 @@ fn delay(state: &Value, details: &Value, i: usize, r: &Value, expanded: bool) ->
     part("输入队列 · 平滑", &input["queue"], true);
     part("半帧等待 · 估算", &input["frame"], true);
     if mic {
-    part("回声消除", &fx["web"], echo);
+        part("回声消除", &fx["web"], echo);
+    }
     part("高通滤波", &fx["highPass"], high);
     part("AI 降噪算法", &input["model"], ai);
     part("AI 降噪计算", &fx["denoise"], ai);
-    }
     part("均衡器", &fx["eq"], enabled && r["eq"] == true);
-    if mic {
-        part("噪声门", &fx["gate"], enabled && r["gate"] == true);
-    } else {
-        part("智能音量", &fx["smartVolume"], enabled && r["smartVolume"] == true && n(&r["smartStrength"]) > 0.);
-        part("音效增强", &fx["enhancement"], enabled && r["eq"] == true && crate::effects::rack(r).effective() != [0; 5]);
-    }
+    part("噪声门", &fx["gate"], enabled && r["gate"] == true);
+    part("智能音量", &fx["smartVolume"], enabled && r["smartVolume"] == true && n(&r["smartStrength"]) > 0.);
+    part("音效增强", &fx["enhancement"], enabled && r["eq"] == true && crate::effects::rack(r).effective() != [0; 5]);
     part("同步与等待", &input["other"], true);
     let mut paths = vec![];
     let audible = r["mute"] != true && n(&r["volume"]) > 0.;

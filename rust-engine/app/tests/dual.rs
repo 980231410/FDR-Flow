@@ -47,12 +47,21 @@ fn both_microphones_and_independent_mirrors() -> Result<()> {
     for (i, id) in ids.iter().take(2).enumerate() {
         let r = p.speaker_mut(i + 6);
         r.device = id.clone();
+        // This fixture disables monitoring; select a real render reference
+        // explicitly instead of following the intentionally empty monitor.
+        r.echo_device = "default".into();
+        r.device_name = format!("Mic{}",i+1);
         r.enabled = true;
         r.sends
             .insert(["personal", "stream"][i].into(), SendLevel::default());
         r.fx = true;
         r.ai = true;
         r.gate = true;
+        r.eq = true;
+        r.smart_volume = true;
+        r.smart_strength = 20;
+        r.rack.intensity = 8;
+        r.rack.set_step(0,2);
         r.denoise_mode = if i == 0 { "quality" } else { "performance" }.into();
         p.mixes[i].enabled = true;
     }

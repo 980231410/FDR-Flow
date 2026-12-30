@@ -113,3 +113,37 @@ fn mono_stereo_alignment_and_switch() {
         assert!(loaded);
     }
 }
+
+#[test]
+#[ignore = "uses pinned local assets, never opens a capture device"]
+fn evict_only_after_last_channel_and_reload() {
+    use std::time::{Duration, Instant};
+    let a = assets();
+    let mut t = Instant::now();
+    for cycle in 0..3 {
+        let fx = Fx {
+            on: true,
+            ai: true,
+            quality: true,
+            mic: cycle % 2 == 0,
+            ..Default::default()
+        };
+        let mut left = Processor::new(a.clone(), true);
+        let mut right = Processor::new(a.clone(), true);
+        for worker in [&mut left, &mut right] {
+            let x = worker.process(&fx, &mut [0.03; SAMPLES]).unwrap();
+            assert!(x.quality && x.runs > 0);
+        }
+        assert!(a.loaded()[2]);
+        left.prepare(&Fx::default()).unwrap();
+        assert!(!a.retire_unused(t));
+        t += Duration::from_secs(90);
+        assert!(!a.retire_unused(t));
+        drop(right);
+        assert!(!a.retire_unused(t));
+        assert!(!a.retire_unused(t + Duration::from_secs(44)));
+        assert!(a.retire_unused(t + Duration::from_secs(45)));
+        assert!(!a.loaded()[2]);
+        t += Duration::from_secs(90);
+    }
+}

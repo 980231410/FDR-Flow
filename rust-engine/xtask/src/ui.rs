@@ -421,15 +421,15 @@ impl Ui {
         // A reproducible 500 Hz pointer path, including non-flat filters and compensation.
         self.tap(33, 92)?;
         self.tap(515, 104)?;
-        self.tap(414, 501)?;
-        self.edit(411, 461)?;
+        self.tap(667, 501)?;
+        self.edit(667, 461)?;
         self.edit(1027, 500)?;
         ensure!(
             self.state.profile.speakers[6].bands.len() == 31,
             "31-band test setup"
         );
-        self.point(WM_MOUSEMOVE, 704, 334, 0)?;
-        self.point(WM_LBUTTONDOWN, 704, 334, 1)?;
+        self.point(WM_MOUSEMOVE, 826, 334, 0)?;
+        self.point(WM_LBUTTONDOWN, 826, 334, 1)?;
         let dpi = self.dpi as i32;
         let coord = |v: i32| (v * dpi + 48) / 96;
         let pos = |x, y| (coord(x) + 65536 * coord(y)) as isize;
@@ -450,7 +450,7 @@ impl Ui {
             self.post(
                 WM_MOUSEMOVE,
                 1,
-                pos(236 + (k * 17) % 770, 284 + (k * 13) % 100),
+                pos(476 + (k * 17) % 610, 268 + (k * 13) % 122),
             )?;
             ingest(self)?;
             let at = begin + Duration::from_millis((k + 1) as u64 * 2);
@@ -459,8 +459,8 @@ impl Ui {
             }
         }
         let end = Instant::now();
-        self.post(WM_MOUSEMOVE, 1, pos(1050, 253))?;
-        self.post(WM_LBUTTONUP, 0, pos(1050, 253))?;
+        self.post(WM_MOUSEMOVE, 1, pos(1050, 247))?;
+        self.post(WM_LBUTTONUP, 0, pos(1050, 247))?;
         while !ingest(self)? {
             ensure!(
                 end.elapsed() < Duration::from_secs(8),
@@ -497,7 +497,7 @@ impl Ui {
             "create node"
         );
         self.shot("added")?;
-        self.edit(214, 500)?;
+        self.edit(486, 500)?;
         ensure!(
             self.state.profile.speakers[6].bands[10].kind == flow_contracts::Kind::HighShelf,
             "switch kind"
@@ -583,12 +583,12 @@ impl Ui {
         pause(85);
         self.change()?;
         ensure!(self.state.profile.speakers[6].bands.len() == 10, "delete");
-        self.tap(414, 501)?;
+        self.tap(667, 501)?;
         self.shot("layouts")?;
-        self.edit(411, 461)?;
+        self.edit(667, 461)?;
         ensure!(self.state.profile.speakers[6].bands.len() == 31, "31 bands");
         self.shot("full")?;
-        self.drag(704, 334, 911, &[302, 265, 329, 380, 280])?;
+        self.drag(826, 334, 1011, &[302, 265, 329, 380, 276])?;
         self.point(WM_MOUSEMOVE, 914, 199, 0)?;
         pause(270);
         while !self.rx.is_empty() {
@@ -607,9 +607,9 @@ impl Ui {
             flat.len() == 31 && flat[17].freq == old[17].freq && flat[17].gain == 0.,
             "left click must preserve custom centers"
         );
-        self.point(WM_MOUSEMOVE, 171, 334, 0)?;
-        self.point(WM_RBUTTONDOWN, 171, 334, 2)?;
-        self.point(WM_RBUTTONUP, 171, 334, 0)?;
+        self.point(WM_MOUSEMOVE, 455, 334, 0)?;
+        self.point(WM_RBUTTONDOWN, 455, 334, 2)?;
+        self.point(WM_RBUTTONUP, 455, 334, 0)?;
         self.change()?;
         ensure!(
             self.state.profile.speakers[6].bands.len() == 30
@@ -713,14 +713,14 @@ impl Ui {
         self.shot("applied")?;
         let selected = p.stars[0].clone();
         let active = p.bands.clone();
-        self.edit(244, 588)?;
+        self.edit(248, 235)?;
         self.shot("strength-active")?;
         ensure!(
             self.state.profile.speakers[0].rack.intensity == 5
                 && self.state.profile.speakers[0].stars[0] == selected,
             "changing intensity modified the saved slot"
         );
-        self.edit(314, 588)?;
+        self.edit(339, 235)?;
         self.shot("strength-restored")?;
         ensure!(
             self.state.profile.speakers[0].rack.intensity == 10,
@@ -741,7 +741,7 @@ impl Ui {
         );
         self.shot("moved")?;
         let effects = p.rack;
-        self.edit(684, 588)?;
+        self.edit(201, 500)?;
         self.tap(1005, 179)?;
         self.tap(811, 207)?;
         self.tap(262, 376)?;
@@ -773,21 +773,21 @@ impl Ui {
             row.rack == flow_contracts::Rack::default() && !row.smart_volume,
             "unexpected defaults"
         );
-        self.tap(519, 588)?;
+        self.tap(273, 278)?;
         ensure!(self.rx.is_empty(), "disabled EQ allowed enhancements");
         self.edit(140, 179)?;
         for (x, y) in [
-            (246, 588),
-            (519, 588),
-            (254, 638),
-            (490, 638),
-            (267, 688),
-            (529, 688),
+            (248, 235),
+            (273, 278),
+            (263, 321),
+            (272, 363),
+            (266, 405),
+            (275, 448),
         ] {
             self.edit(x, y)?;
         }
-        self.edit(684, 588)?;
-        self.edit(980, 641)?;
+        self.edit(201, 500)?;
+        self.edit(307, 500)?;
         let row = &self.state.profile.speakers[0];
         let current = row.rack;
         ensure!(
@@ -806,9 +806,9 @@ impl Ui {
         self.shot("app-volume-enabled")?;
         self.edit(140, 179)?;
         self.shot("eq-off")?;
-        self.tap(515, 588)?;
-        self.tap(245, 638)?;
-        self.tap(245, 688)?;
+        self.tap(262, 278)?;
+        self.tap(262, 321)?;
+        self.tap(262, 405)?;
         ensure!(
             self.rx.is_empty()
                 && !self.state.profile.speakers[0].eq
@@ -819,7 +819,7 @@ impl Ui {
         self.edit(140, 179)?;
         self.shot("eq-restored")?;
         self.tap(222, 104)?;
-        self.edit(684, 588)?;
+        self.edit(201, 500)?;
         ensure!(
             self.state.profile.speakers[1].smart_volume
                 && self.state.profile.speakers[1].rack == Default::default(),
@@ -830,13 +830,14 @@ impl Ui {
             self.state.profile.speakers[0].rack == current,
             "rack retained"
         );
-        self.edit(440, 588)?;
+        self.edit(193, 278)?;
         ensure!(
             self.state.profile.speakers[0].rack.effective()[0] == 0,
             "zero disables clarity"
         );
         self.tap(520, 104)?;
         self.shot("volume-mic")?;
+        self.edit(201, 500)?;
         self.edit(684, 588)?;
         self.edit(1069, 688)?;
         for t in [-47, -24] {
@@ -852,8 +853,8 @@ impl Ui {
         self.shot("gate-manual")?;
         ensure!(
             self.state.profile.speakers[6].rack == Default::default()
-                && !self.state.profile.speakers[6].smart_volume,
-            "mic unaffected"
+                && self.state.profile.speakers[6].smart_volume,
+            "independent microphone smart volume"
         );
         Ok(())
     }
@@ -1072,6 +1073,12 @@ impl Ui {
     fn voice(&mut self) -> Result<()> {
         self.tap(33, 92)?;
         self.shot("app-eq")?;
+        self.edit(142,588)?;
+        self.edit(684,588)?;
+        self.edit(555,588)?;
+        let r=&self.state.profile.speakers[0];
+        ensure!(r.ai && r.gate && r.denoise_mode=="quality" && !r.echo,"app AI and gate");
+        self.shot("app-voice-enabled")?;
         self.tap(515, 104)?;
         self.shot("voice-modes")?;
         for (x, mode) in [(555, "quality"), (485, "performance")] {
@@ -1084,6 +1091,14 @@ impl Ui {
         }
         self.edit(142, 588)?;
         ensure!(self.state.profile.speakers[6].ai, "AI control");
+        self.edit(142,688)?;
+        self.edit(201,500)?;
+        self.edit(140,179)?;
+        self.edit(273,278)?;
+        self.edit(684,588)?;
+        let r=&self.state.profile.speakers[6];
+        ensure!(r.echo && r.ai && r.gate && r.smart_volume && r.rack.effective()[0]>0,"combined mic controls");
+        self.shot("mic-combined")?;
         Ok(())
     }
     fn display(&mut self) -> Result<()> {

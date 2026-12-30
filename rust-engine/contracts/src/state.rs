@@ -499,16 +499,13 @@ impl Profile {
             r.mirror &= r.mic();
             if !r.mic() {
                 r.echo_device.clear();
+                r.echo = false;
             }
             ensure!(valid_echo_device(&r.echo_device), "回声参考设备标识无效");
             r.volume = r.volume.clamp(0, 100);
             r.strength = r.strength.clamp(0, 100);
             ensure!(r.rack.valid(), "音效增强参数无效");
             r.smart_strength = r.smart_strength.clamp(0, 100);
-            if r.mic() {
-                r.rack = Rack::default();
-                r.smart_volume = false;
-            }
             r.threshold = r.threshold.clamp(-60, -10);
             r.denoise_mode = mode(&r.denoise_mode).into();
             // Older profiles did not record the selected layout. Only infer once.
@@ -741,13 +738,13 @@ impl Profile {
                     "mute" => r.mute = flag()?,
                     "eq" => r.eq = flag()?,
                     "fx" => r.fx = flag()?,
-                    "rack" if !r.mic() => {
+                    "rack" => {
                         let rack: Rack = serde_json::from_value(v.clone())?;
                         ensure!(rack.valid(), "音效增强参数无效");
                         r.rack = rack;
                     }
-                    "smartVolume" if !r.mic() => r.smart_volume = flag()?,
-                    "smartStrength" if !r.mic() => r.smart_strength = level()?,
+                    "smartVolume" => r.smart_volume = flag()?,
+                    "smartStrength" => r.smart_strength = level()?,
                     "ai" => r.ai = flag()?,
                     "auto" => r.auto = flag()?,
                     "gate" => r.gate = flag()?,
@@ -761,7 +758,7 @@ impl Profile {
                             .context("回声参考设备标识无效")?;
                         r.echo_device = id.into();
                     }
-                    "denoiseMode" if r.physical() => {
+                    "denoiseMode" => {
                         r.denoise_mode = mode(v.as_str().context("无效的降噪档位")?).into()
                     }
                     "autoGain" => r.auto_gain = flag()?,

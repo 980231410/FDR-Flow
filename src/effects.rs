@@ -257,7 +257,7 @@ fn refresh<T: 'static + Clone + PartialEq>(
 pub fn sync_live_threshold(ui: &AppWindow, levels: &Value) {
     let fx = ui.global::<EffectsData>();
     let index = fx.get_active_index();
-    if index < 0 || !fx.get_mic() {
+    if index < 0 {
         return;
     }
     let value = if fx.get_fx_on() && fx.get_gate_on() && fx.get_auto_on() {
@@ -302,11 +302,7 @@ pub fn sync(
     if channel_changed {
         fx.set_selected_band(-1);
     }
-    let rack = if mic(s) {
-        flow_contracts::Rack::default()
-    } else {
-        rack(s)
-    };
+    let rack = rack(s);
     let trim_changed = fx.get_intensity() != rack.intensity as i32
         || fx.get_auto_gain() != (s["autoGain"] == true)
         || fx.get_eq_on() != (s["eq"] == true)
@@ -325,7 +321,7 @@ pub fn sync(
         rack.steps().map(i32::from).to_vec(),
         |v| fx.set_effect_steps(v),
     );
-    fx.set_smart_on(!mic(s) && s["smartVolume"] == true);
+    fx.set_smart_on(s["smartVolume"] == true);
     fx.set_smart_strength(s["smartStrength"].as_i64().unwrap_or(50).clamp(0, 100) as i32);
     fx.set_mode(
         (if s["denoiseMode"] == "quality" {
@@ -335,7 +331,7 @@ pub fn sync(
         })
         .into(),
     );
-    fx.set_ai_on(mic(s) && s["ai"] == true);
+    fx.set_ai_on(s["ai"] == true);
     fx.set_echo_on(mic(s) && s["echo"] == true);
     if mic(s) {
         let item = |id: &str, title: &str| SettingsItem {
@@ -363,7 +359,7 @@ pub fn sync(
         );
         refresh(fx.get_echo_outputs(), outputs, |v| fx.set_echo_outputs(v));
     }
-    fx.set_gate_on(mic(s) && s["gate"] == true);
+    fx.set_gate_on(s["gate"] == true);
     fx.set_auto_on(s["auto"] == true);
     fx.set_strength(
         s["strength"]
@@ -478,9 +474,6 @@ pub(super) enum Favorite {
 // A curve-only preset owns zero enhancements, including legacy favourites.
 // Keep separate channel controls (strength and smart volume) untouched.
 fn apply_preset_rack(row: &mut Value, settings: Option<flow_contracts::Rack>) {
-    if mic(row) {
-        return;
-    }
     if let Some(settings) = settings {
         row["rack"] = json!(settings);
         row["smartVolume"] = json!(false);
@@ -504,7 +497,7 @@ pub(super) fn import(row: &mut Value, name: &str, eq: &crate::eq_file::EqFile) -
     let eq_on = eq.eq_on.unwrap_or(true);
     row["eq"] = json!(eq_on);
     row["fx"] = json!(true);
-    let imported_rack = eq.rack.filter(|_| !mic(row));
+    let imported_rack = eq.rack;
     apply_preset_rack(row, imported_rack);
     let current_rack = rack(row);
     if !row["stars"].is_array() {
@@ -552,15 +545,7 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
     };
     let row = &mut state["speakers"][index];
     let (action, idx) = key.split_once(':').unwrap_or((key, ""));
-    if mic(row) && matches!(action, "enhance" | "smartVolume" | "smartStrength") {
-        return;
-    }
-    if !mic(row)
-        && matches!(
-            action,
-            "ai" | "gate" | "auto" | "echo" | "strength" | "threshold" | "denoiseMode"
-        )
-    {
+    if !mic(row) && matches!(action,"echo" | "echoDevice") {
         return;
     }
     match action {
@@ -624,7 +609,7 @@ pub fn apply(state: &mut Value, selected: &str, key: &str, value: &str) {
                         row["stars"][slot]["name"] = json!(name);
                     } else {
                         row["stars"][slot] = json!({"name":name,"bands":row["bands"],"autoGain":row["autoGain"]==true,
-                          "rack":if mic(row){None}else{Some(rack(row))},"eqOn":row["eq"]==true});
+                          "rack":rack(row),"eqOn":row["eq"]==true});
                     }
                     return;
                 }
@@ -776,7 +761,7 @@ mod tests {
         let mic = &mut s["speakers"][1];
         mic["gate"] = json!(true);
         assert!(import(mic, "测试", &eq).is_some());
-        assert!(mic.get("rack").is_none());
+        assert_eq!(rack(mic).effective(),[0;5]);
         assert_eq!(mic["gate"], true);
     }
     #[test]
@@ -922,9 +907,9 @@ mod tests {
         }
     }
     #[test]
-    fn app_level_controls_are_independent_of_eq_mics_and_mixer_volume() {
+    fn all_channels_have_independent_enhancements_and_smart_volume() {
         let mut s = state();
-        let mic = s["speakers"][1].clone();
+        apply(&mut s,"Mic1","eq","");
         apply(&mut s, "game", "eq", "");
         for (action, value) in [
             ("enhance:1", "5"),
@@ -935,7 +920,8 @@ mod tests {
             apply(&mut s, "game", action, value);
             apply(&mut s, "Mic1", action, value);
         }
-        assert_eq!(s["speakers"][1], mic);
+        assert_eq!(rack(&s["speakers"][1]).steps()[3],7);
+        assert_eq!(s["speakers"][1]["smartStrength"],65);
         apply(&mut s, "game", "reset", "");
         let r = &s["speakers"][0];
         assert_eq!(r["fx"], true);
@@ -964,18 +950,13 @@ mod tests {
     fn mode_does_not_enable_processing() {
         let mut s = state();
         let before = s.clone();
-        for action in [
-            "ai",
-            "strength",
-            "auto",
-            "threshold",
-            "gate",
-            "echo",
-            "denoiseMode",
-        ] {
-            apply(&mut s, "game", action, "70");
+        apply(&mut s,"game","denoiseMode","quality");
+        assert_eq!(s["speakers"][0]["denoiseMode"],"quality");
+        assert_eq!(s["speakers"][0]["ai"],before["speakers"][0]["ai"]);
+        for action in ["ai","gate","auto"] {
+            apply(&mut s,"game",action,"");
+            assert_eq!(s["speakers"][0][action],true);
         }
-        assert_eq!(s, before);
         apply(&mut s, "Mic1", "denoiseMode", "quality");
         assert_eq!(s["speakers"][1]["denoiseMode"], "quality");
         assert_eq!(s["speakers"][1]["ai"], before["speakers"][1]["ai"]);

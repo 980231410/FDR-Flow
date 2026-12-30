@@ -84,7 +84,7 @@ fn managed_eq_and_gate_trajectory() {
     );
 }
 #[test]
-fn unaffected_mic_and_disabled_paths() {
+fn app_gate_and_disabled_paths() {
     let mut proc = Simple::default();
     let mut v = [0.001; SAMPLES];
     proc.apply(
@@ -96,7 +96,8 @@ fn unaffected_mic_and_disabled_paths() {
             ..Default::default()
         },
     );
-    assert_eq!(v, [0.001; SAMPLES]);
+    assert!(v[SAMPLES - 1] < 0.001);
+    let mut v = [0.001; SAMPLES];
     for f in [
         Fx::default(),
         Fx {

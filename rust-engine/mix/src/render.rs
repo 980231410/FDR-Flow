@@ -9,8 +9,10 @@ pub struct Matrix {
     pub last_playback: Block,
     pub meter: Meter,
     processors: [Simple; 8],
-    volume: [PlaybackVolume; 6],
-    source: [Source; 8],
+    volume: [PlaybackVolume; 8],
+    guards: [flow_voice::PeakGuard; 8],
+    bus_guards: [flow_voice::PeakGuard; 5],
+    pub(crate) source: [Source; 8],
     effects: [EffectTimes; 8],
     other: [f64; 8],
     peak: [f32; 8],
@@ -34,6 +36,8 @@ impl Default for Matrix {
             meter: Meter::default(),
             processors: std::array::from_fn(|_| Simple::default()),
             volume: std::array::from_fn(|_| PlaybackVolume::default()),
+            guards: Default::default(),
+            bus_guards: Default::default(),
             source: [Source::default(); 8],
             effects: [EffectTimes::default(); 8],
             other: [0.; 8],
@@ -91,9 +95,9 @@ impl Matrix {
     // The live clock receives these already allocated in its patch. Old AGCs go
     // back to the control thread for destruction, including on a source change.
     pub(crate) fn prepare_states<T: Default>(
-        old: [Option<u64>; 6],
-        new: [Option<u64>; 6],
-    ) -> [Swap<T>; 6] {
+        old: [Option<u64>; 8],
+        new: [Option<u64>; 8],
+    ) -> [Swap<T>; 8] {
         std::array::from_fn(|i| {
             if old[i] == new[i] {
                 Swap::Keep
@@ -111,8 +115,8 @@ impl Matrix {
     pub(crate) fn transition_prepared(
         &mut self,
         g: &Graph,
-        smart: &mut [Swap<SmartVolume>; 6],
-        plates: &mut [Swap<Plate>; 6],
+        smart: &mut [Swap<SmartVolume>; 8],
+        plates: &mut [Swap<Plate>; 8],
     ) {
         for (change, volume) in plates.iter_mut().zip(&mut self.volume) {
             change.apply(&mut volume.plate);
@@ -126,8 +130,10 @@ impl Matrix {
                 if row.generation != last.generation
                     || row.active != last.active
                     || row.needed() != last.needed()
+                    || row.fx.worker() != last.fx.worker()
                 {
                     self.processors[i].reset();
+                    self.guards[i] = Default::default();
                     if let Some(volume) = self.volume.get_mut(i) {
                         volume.reset();
                     }
@@ -229,10 +235,20 @@ impl Matrix {
                 let echo_ms = src.effects.web;
                 (src.effects, src.threshold) = self.processors[i].process_row(block, &row.fx);
                 src.effects.web = echo_ms;
-                if let Some(volume) = self.volume.get_mut(i) {
-                    volume.process(block, &row.fx, &mut src.effects);
-                }
                 src.other += (ms(t) - src.effects.total() + echo_ms).max(0.);
+            }
+            if !src.fault && !src.late && (src.processed || !row.fx.worker()) {
+                self.volume[i].process(block, &row.fx, &mut src.effects);
+                if row.fx.enabled() && (row.fx.mic || row.fx.worker()) {
+                    let t = Instant::now();
+                    self.guards[i].apply(block);
+                    src.other += ms(t);
+                } else {
+                    self.guards[i] = Default::default();
+                }
+            } else {
+                // A late or invalid block must not cause a full-level restart.
+                self.fades[i] = true;
             }
             if row.fx.auto && src.threshold != 0 {
                 self.meter.levels.thresholds[i] = src.threshold
@@ -280,6 +296,13 @@ impl Matrix {
         }
         for j in 0..5 {
             if g.virtual_out[j] || g.listen == Some(j) {
+                if g.rows.iter().any(|r| {
+                    r.needed() && r.sends_to(j) && r.fx.enabled() && (r.fx.mic || r.fx.worker())
+                }) {
+                    self.bus_guards[j].apply(&mut self.outputs[j]);
+                } else {
+                    self.bus_guards[j] = Default::default();
+                }
                 for v in &mut self.outputs[j] {
                     *v = limit(*v)
                 }

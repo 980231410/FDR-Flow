@@ -188,48 +188,70 @@ component Hint inherits Flyout {
 }
 
 // The six controls share a single card and the original two-column footprint.
-component EnhancementCard inherits Card {
-    property <length> pad: root.width<430px ? 13px : 21px;
-    property <length> gap: root.width<430px ? 20px : 32px;
-    property <length> column-width: (root.width - 2*root.pad - root.gap)/2;
-    Rectangle { width:1px; height:root.height*0.68; background:#ffffff15; }
+component ChannelEffects inherits Rectangle {
+    in property <length> chart-height;
+    in property <length> toolbar-y;
+    property <length> rail: root.width < 235px ? 57px : 66px;
+    property <length> readout: root.width < 235px ? 35px : 40px;
     for label[i] in ["强度","清晰度","环境","环绕声","动态增强","低音增强"] : Rectangle {
         property <int> amount:i==0 ? EffectsData.intensity : EffectsData.effect-steps.length>=5 ? EffectsData.effect-steps[i - 1] : 0;
-        width:root.column-width; height:30px;
-        x:root.pad + Math.mod(i,2)*(root.column-width + root.gap);
-        y:round((root.height*(0.21 + floor(i/2)*0.295) - self.height/2)/1px)*1px;
-        Label {x:0; width:56px; text:label; color:EffectsData.eq-on ? #e3e9f2 : #939cac;font-size:13px;}
+        width:root.width; height:min(30px, root.chart-height / 6);
+        x:0; y:round((root.chart-height * (i + 0.5) / 6 - self.height/2)/1px)*1px;
+        Label {x:0;width:56px;text:label;color:EffectsData.eq-on ? #e3e9f2 : #939cac;font-size:13px;}
         EffectSlider {
-            x:root.width<430px ? 56px:61px; width:parent.width - self.x - 25px;
+            x:root.rail;width:parent.width - self.x - root.readout;height:min(28px,parent.height);
             field:"enhance:"+i;caption: i==0 ? "均衡器强度" : label;
-            minimum:i==0 ? 1 : 0; maximum:10;value:parent.amount;compact:true; locked:!EffectsData.eq-on;
+            minimum:i==0 ? 1 : 0;maximum:10;value:parent.amount;compact:true;locked:!EffectsData.eq-on;
         }
-        Label { x:parent.width - 24px;width:24px; text:""+parent.amount;horizontal-alignment:right;
-            color:parent.amount>0 && EffectsData.fx-on && EffectsData.eq-on ? #9acbff : #939cac; font-weight:600;}
+        Label { x:parent.width - root.readout; width:root.readout; text:""+parent.amount;horizontal-alignment:right;
+            color:parent.amount>0 && EffectsData.fx-on && EffectsData.eq-on ? #9acbff : #939cac;font-weight:600;}
         title:=TouchArea {x:0;width:54px;}
         if title.has-hover:Hint {
-            x: i==0 || i==2 || i==4 ? 0px : min(0px, parent.width - self.width);
-            y:-29px;
+            x:0px;y:-29px;
             message:!EffectsData.eq-on ? "开启均衡器后可调节" : ["调整 EQ 整体强度，保留节点原值","增加高频细节","加入轻微空间混响","拓宽左右声场","提升响度并控制峰值","增强 90 Hz 附近的低频"][i];
         }
+    }
+    Rectangle {x:0; width:root.width; y:root.chart-height + 4px;height:1px;background:#ffffff15;}
+    Rectangle {
+        x:0;y:root.toolbar-y;width:root.width;height:32px;
+        Label {x:0;width:55px;text:"智能音量";font-size:13px;color:#e3e9f2;}
+        power:=Rectangle {
+            x:root.rail; width:30px; height:16px; border-radius:8px;
+            background:EffectsData.smart-on ? #87beff:power-hit.has-hover ? #ffffff14:#ffffff05;
+            border-width:EffectsData.smart-on ? 0px:1px;border-color:#b5bbc6;
+            Rectangle { width:10px;height:10px;border-radius:5px;x:EffectsData.smart-on ? 17px:3px;
+                background:EffectsData.smart-on ? #1a2738:#eff3fc;}
+            accessible-role:switch;accessible-label:"智能音量";accessible-checked:EffectsData.smart-on;
+            accessible-action-default=>{EffectsData.change("smartVolume","");}
+            power-hit:=TouchArea {mouse-cursor:pointer;clicked=>{EffectsData.change("smartVolume","");}}
+        }
+        EffectSlider {
+            x:power.x + power.width + 7px; width:parent.width - self.x - root.readout;
+            field:"smartStrength";caption:"智能音量";minimum:0;maximum:100;unit:"%";
+            value:EffectsData.smart-strength;compact:true;
+        }
+        Label {x:parent.width - root.readout;width:root.readout;text:"\{EffectsData.smart-strength}%";
+            font-size:12px;font-weight:600;horizontal-alignment:right;
+            color:EffectsData.smart-on && EffectsData.fx-on ? #9acbff:#939cac;}
+        help:=TouchArea {x:0;width:55px;}
+        if help.has-hover:Hint {x:0;y:-32px;message:"抬高轻声，压低突发响声。可能放大背景人声。";}
     }
 }
 
 component LowerEffect inherits Card {
-    in property <bool> right-card;
-    property <bool> ai: EffectsData.mic && !root.right-card;
-    property <bool> gate: EffectsData.mic && root.right-card;
+    in property <bool> ai;
+    property <bool> gate: !root.ai;
     property <length> inset: self.width < 420px ? 17px : 23px;
     property <length> top: root.height * 0.21;
     property <length> center-line: root.height * 0.53;
     property <length> bottom-line: root.height * 0.80;
-    property <string> title: root.ai ? "AI 降噪" : root.gate ? "噪声门" : "智能音量";
-    property <bool> checked: root.ai ? EffectsData.ai-on : root.gate ? EffectsData.gate-on : EffectsData.smart-on;
-    property <int> amount: root.ai ? EffectsData.strength : root.gate ? EffectsData.threshold : EffectsData.smart-strength;
+    property <string> title: root.ai ? "AI 降噪" : "噪声门";
+    property <bool> checked: root.ai ? EffectsData.ai-on : EffectsData.gate-on;
+    property <int> amount: root.ai ? EffectsData.strength : EffectsData.threshold;
     Toggle {
         x:root.inset; y:root.top - self.height/2;
         label:root.title; checked:root.checked;
-        field:root.ai ? "ai" : root.gate ? "gate" : "smartVolume";
+        field:root.ai ? "ai" : "gate";
     }
     if !root.ai: Label {
         x:parent.width - root.inset - self.width; y:root.top - self.height/2;
@@ -262,12 +284,12 @@ component LowerEffect inherits Card {
             text:root.gate ? "−10 dB" : "100%"; }
         EffectSlider {
             x:55px; width:parent.width - 110px; caption:root.title;
-            field:root.ai ? "strength" : root.gate ? "threshold" : "smartStrength";
+            field:root.ai ? "strength" : "threshold";
             minimum:root.gate ? -60 : 0; maximum:root.gate ? -10 : 100;
             value:root.amount; locked:root.gate && EffectsData.auto-on; unit:root.gate ? " dB" : "%";
         }
     }
-    if root.ai: Rectangle {
+    if root.ai && EffectsData.mic: Rectangle {
         x:root.inset; width:root.width - self.x*2; height:26px; y:root.bottom-line - self.height/2;
         Toggle { x:0; label:"回声消除"; small:true; field:"echo"; checked:EffectsData.echo-on; }
         Selector {
@@ -275,10 +297,11 @@ component LowerEffect inherits Card {
             current:EffectsData.echo-current; options:EffectsData.echo-outputs; command:"echoDevice";
         }
     }
-    if !root.ai: Label {
+    if !root.ai || !EffectsData.mic: Label {
         x:root.inset; width:parent.width - self.x*2 - (root.gate ? 96px : 0px);
         y:root.bottom-line - self.height/2; height:22px; font-size:12px; color:#aeb8c8;
-        text:root.gate ? "声音低于阈值时，减弱背景噪声。" : "抬高轻声，压低突发响声，减小音量起伏。";
+        text:root.ai ? "保留人声，可能削弱音乐和游戏音效。" :
+            EffectsData.ai-on && EffectsData.strength>0 ? "降噪前后衰减低于阈值的声音。" : "衰减低于阈值的声音。";
     }
     if root.gate : Rectangle {
         x: root.width - root.inset - self.width; width: 83px; height: 26px;
@@ -730,9 +753,9 @@ component EqToolbar inherits Rectangle {
         Image {x:parent.width - 22px;width:12px;height:12px;source:@image-url("../assets/icons/ChevronDown.svg");colorize:#c0cada;}
         accessible-role:AccessibleRole.button;accessible-label:"频段数量";accessible-action-default=>{root.counts();}
         choose := TouchArea {mouse-cursor:pointer;clicked=>{root.counts();}}
-        if choose.has-hover : Hint {y:-36px;message:"当前 \{EffectsData.band-count} 个节点 · 切换布局可撤销";}
+        if choose.has-hover : Hint {y:-36px;message:"当前 \{EffectsData.band-count} 个节点 · 切换布局会重置节点";}
     }
-    if EffectsData.auto-gain:Label {
+    if EffectsData.auto-gain && root.width>=530px:Label {
         x:parent.width - 228px;width:78px; color:#87cfca;
         text:EffectsData.gain-text; horizontal-alignment:right; font-size:12px;
     }
@@ -769,6 +792,9 @@ export component EffectsPage inherits Rectangle {
     property <bool> compact: self.height < 650px;
     property <length> pad: self.compact ? 12px : 18px;
     property <length> lower-height: clamp(self.height * 0.228, 122px, 172px);
+    property <length> rack-width: clamp(round((root.width - 64px)*0.247/1px)*1px,205px,310px);
+    property <length> chart-offset:root.rack-width + (root.width<960px ? 14px : 20px);
+    property <length> chart-width:root.width - 64px - root.panel-inset*2 - root.chart-offset;
     property <int> menu: -1;
     property <int> editor: -1;
     property <bool> rename;
@@ -890,13 +916,17 @@ export component EffectsPage inherits Rectangle {
                     Timer { running: root.full; interval: 2300ms; triggered => { root.full = false; } }
                 }
             }
-            CurveEditor {
-                x: parent.inset; width: parent.width - self.x*2;
+            ChannelEffects {
+                x:parent.inset; y:chart.y; width:root.rack-width; height:toolbar.y + toolbar.height - chart.y;
+                chart-height:chart.height;toolbar-y:toolbar.y - chart.y;
+            }
+            chart:=CurveEditor {
+                x: parent.inset + root.chart-offset; width:root.chart-width;
                 y: root.compact ? 53px : 70px;
                 height: parent.height - self.y - (root.compact ? 52px : 65px);
             }
-            EqToolbar {
-                x: parent.inset; width: parent.width - self.x*2;
+            toolbar:=EqToolbar {
+                x: chart.x; width:chart.width;
                 y: parent.height - (root.compact ? 43px : 51px);
                 height: 32px; compact:root.compact;
                 counts=>{root.counts=true;}
@@ -904,9 +934,9 @@ export component EffectsPage inherits Rectangle {
         }
         Rectangle {
             y: parent.height - self.height - root.pad; height: root.lower-height;
-            if EffectsData.mic: LowerEffect { x:0; width:(parent.width - root.pad)/2; }
-            if !EffectsData.mic: EnhancementCard { x:0; width:(parent.width - root.pad)/2; }
-            LowerEffect { x:parent.width - self.width; width:(parent.width - root.pad)/2; right-card:true; }
+            property <length> half: (self.width - root.pad)/2;
+            LowerEffect { x:0;y:0;width:parent.half;height:parent.height;ai:true; }
+            LowerEffect { x:parent.width - self.width;y:0;width:parent.half;height:parent.height; }
         }
     }
     if EffectsData.notice!="": Flyout {
@@ -918,9 +948,9 @@ export component EffectsPage inherits Rectangle {
     if root.counts: Rectangle {
         TouchArea {clicked=>{root.counts=false;}}
         Flyout {
-            x: 32px + root.panel-inset + (root.width - 64px - root.panel-inset*2 < 813px ? 226px : 250px);
+            x: 32px + root.panel-inset + root.chart-offset + (root.chart-width < 813px ? 226px : 250px);
             y:root.toolbar-top - self.height - 4px;
-            width: root.width - 64px - root.panel-inset*2 < 813px ? 73px:80px;
+            width: root.chart-width < 813px ? 73px:80px;
             height:168px;
             for n[i] in [5,10,15,20,31]:Rectangle {
                 height:30px;width:parent.width - 8px;x:4px;y:5px + i*32px;

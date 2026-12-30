@@ -61,8 +61,10 @@ pub struct Assets {
     pub(crate) root: PathBuf,
     apm: OnceLock<Arc<ApmApi>>,
     rn: OnceLock<Arc<RnApi>>,
-    model: OnceLock<Arc<Model>>,
-    loading: [Mutex<()>; 3],
+    // The loader and control thread own the cache. Frame processing holds
+    // its own Arc and never takes this lock.
+    model: Mutex<(Option<Arc<Model>>, Option<std::time::Instant>)>,
+    loading: [Mutex<()>; 2],
 }
 impl Assets {
     pub fn new(root: PathBuf) -> Self {
@@ -70,7 +72,7 @@ impl Assets {
             root,
             apm: OnceLock::new(),
             rn: OnceLock::new(),
-            model: OnceLock::new(),
+            model: Mutex::new((None, None)),
             loading: std::array::from_fn(|_| Mutex::new(())),
         }
     }
@@ -95,12 +97,42 @@ impl Assets {
         Ok(next)
     }
     pub(crate) fn model(&self) -> Result<Arc<Model>> {
-        self.get(2, &self.model, Model::open)
+        let mut slot = self
+            .model
+            .lock()
+            .map_err(|_| anyhow::anyhow!("降噪模型加载器异常"))?;
+        slot.1 = None;
+        if let Some(model) = slot.0.as_ref() {
+            return Ok(model.clone());
+        }
+        let model = Arc::new(Model::open(&self.root)?);
+        slot.0 = Some(model.clone());
+        Ok(model)
+    }
+    /// Called once per second by the control loop. Never unload a session
+    /// during processing, a crossfade, or another channel's warm-up.
+    pub fn retire_unused(&self, now: std::time::Instant) -> bool {
+        let Ok(mut slot) = self.model.try_lock() else {
+            return false;
+        };
+        if !slot.0.as_ref().is_some_and(|m| Arc::strong_count(m) == 1) {
+            slot.1 = None;
+            return false;
+        }
+        let idle = *slot.1.get_or_insert(now);
+        if now.saturating_duration_since(idle) < std::time::Duration::from_secs(45) {
+            return false;
+        }
+        let model = slot.0.take();
+        slot.1 = None;
+        drop(slot);
+        drop(model);
+        true
     }
     /// Explicit warm-up. Each immutable CPU session is shared, but no recurrent state is.
     pub fn prewarm(&self, fx: &crate::Fx) -> Result<()> {
-        if fx.on && fx.mic {
-            if fx.echo {
+        if fx.on {
+            if fx.mic && fx.echo {
                 self.get(0, &self.apm, ApmApi::open)?;
             }
             if fx.ai && fx.strength > 0 {
@@ -117,7 +149,7 @@ impl Assets {
         [
             self.apm.get().is_some(),
             self.rn.get().is_some(),
-            self.model.get().is_some(),
+            self.model.lock().is_ok_and(|cache| cache.0.is_some()),
         ]
     }
 }

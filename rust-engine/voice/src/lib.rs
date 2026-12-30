@@ -7,7 +7,7 @@ mod eq;
 mod volume;
 pub use enhance::Plate;
 pub use eq::{Equalizer, Gate};
-pub use volume::{PlaybackVolume, SmartVolume};
+pub use volume::{PeakGuard, PlaybackVolume, SmartVolume};
 
 pub const RATE: usize = 48_000;
 pub const FRAMES: usize = 480;
@@ -109,26 +109,22 @@ impl From<&Speaker> for Fx {
         Self {
             on: s.fx,
             eq: s.eq,
-            intensity: if !s.mic() {
-                s.rack.intensity.clamp(1, 10)
-            } else {
-                10
-            },
-            effects: if s.fx && s.eq && !s.mic() {
+            intensity: s.rack.intensity.clamp(1, 10),
+            effects: if s.fx && s.eq {
                 s.rack.effective()
             } else {
                 [0; 5]
             },
-            smart_strength: if !s.mic() && s.fx && s.smart_volume {
+            smart_strength: if s.fx && s.smart_volume {
                 s.smart_strength.clamp(0, 100) as u8
             } else {
                 0
             },
             mic,
-            ai: mic && s.ai,
+            ai: s.ai,
             echo: mic && s.echo,
-            gate: mic && s.gate,
-            auto: mic && s.auto,
+            gate: s.gate,
+            auto: s.auto,
             strength: s.strength.clamp(0, 100) as u8,
             threshold: s.threshold,
             quality: s.denoise_mode == "quality",
@@ -143,8 +139,7 @@ impl From<&Speaker> for Fx {
             // Calculated once on the control side. Never scan a response on the audio thread.
             eq_scale: if s.eq && s.fx && s.auto_gain {
                 10f64.powf(
-                    Response::with_strength(&s.bands, if s.mic() { 10 } else { s.rack.intensity })
-                        .compensation(&s.bands)
+                    Response::with_strength(&s.bands, s.rack.intensity).compensation(&s.bands)
                         / 20.,
                 )
             } else {
@@ -155,13 +150,15 @@ impl From<&Speaker> for Fx {
 }
 impl Fx {
     pub fn worker(self) -> bool {
-        self.on && self.mic && self.ai
+        self.on && self.ai && self.strength > 0
     }
     pub fn enabled(self) -> bool {
         self.on
             && (self.eq
-                || self.mic && (self.gate || self.echo || self.ai)
-                || !self.mic && self.smart_strength != 0)
+                || self.gate
+                || (self.mic && self.echo)
+                || self.worker()
+                || self.smart_strength != 0)
     }
 }
 pub fn ms(s: Instant) -> f64 {
@@ -224,9 +221,6 @@ impl Simple {
             if fx.eq {
                 times.eq = ms(start)
             }
-        }
-        if !fx.mic {
-            return (times, fx.threshold);
         }
         let start = Instant::now();
         self.gate.process(block, fx);

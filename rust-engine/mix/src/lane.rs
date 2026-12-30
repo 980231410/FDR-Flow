@@ -1,4 +1,4 @@
-//! Two independent mic workers. Commands carry PCM copies and a bounded future sequence.
+//! Independent voice workers for microphones and software channels. Commands carry PCM copies and a bounded future sequence.
 //! Nothing in the clock waits for inference, config loading or worker shutdown.
 use crate::{
     runtime::{InputPort, VoiceRequest},
@@ -89,7 +89,7 @@ impl WorkerInfo {
     }
 }
 pub struct Microphone {
-    reader: PcmReader,
+    reader: Option<PcmReader>,
     capture_ms: u32,
     echo_us: Option<Arc<AtomicU64>>,
     send: Option<Sender<Box<Frame>>>,
@@ -106,10 +106,13 @@ pub struct Microphone {
 }
 impl Microphone {
     pub fn new(reader: PcmReader, ms: u32, mono: bool, assets: Arc<Assets>) -> Result<Self> {
-        Self::open(reader, ms, mono, assets, Duration::ZERO)
+        Self::open(Some(reader), ms, mono, assets, Duration::ZERO)
+    }
+    pub fn software(assets: Arc<Assets>) -> Result<Self> {
+        Self::open(None, 0, false, assets, Duration::ZERO)
     }
     fn open(
-        reader: PcmReader,
+        reader: Option<PcmReader>,
         ms: u32,
         mono: bool,
         assets: Arc<Assets>,
@@ -132,7 +135,23 @@ impl Microphone {
                 });
                 let mut failure: Option<(bool, bool, bool, bool)> = None;
                 let mut had_warning = false;
-                while let Ok(mut frame) = jobs.recv() {
+                loop {
+                    let mut frame = match jobs.recv_timeout(Duration::from_secs(1)) {
+                        Ok(f) => f,
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                            // Bypassing the worker stops new jobs. Release its model Arc
+                            // even if the physical capture itself remains connected.
+                            if last_epoch != counters.epoch.load(Acquire) {
+                                processor = Processor::new(assets.clone(), mono);
+                                last_epoch = counters.epoch.load(Acquire);
+                                failure = None;
+                                had_warning = false;
+                                *counters.warning.lock().unwrap() = None;
+                            }
+                            continue;
+                        }
+                    };
                     let key = (
                         frame.fx.ai,
                         frame.fx.strength > 0,
@@ -278,15 +297,18 @@ impl Microphone {
         None
     }
 }
-impl InputPort for Microphone {
-    fn queued(&self) -> usize {
-        self.reader.queued()
+impl Microphone {
+    pub(crate) fn process_software(
+        &mut self,
+        block: &mut Block,
+        source: Source,
+        r: &VoiceRequest<'_>,
+        now: u64,
+    ) -> Source {
+        self.submit(r, Some((block, source)));
+        self.pull(block, r.sequence, r.route, r.fx, r.mode, now)
     }
-    fn reset(&mut self) {
-        self.invalidate();
-        self.reader.clear()
-    }
-    fn prepare(&mut self, r: &VoiceRequest<'_>) {
+    fn submit(&mut self, r: &VoiceRequest<'_>, software: Option<(&Block, Source)>) {
         let depth = r.depth.min(3);
         if self.first == 0 || self.route != r.route || self.depth != depth {
             self.invalidate();
@@ -305,16 +327,23 @@ impl InputPort for Microphone {
         frame.fx = *r.fx;
         frame.deadline = r.deadline + Duration::from_millis(depth as u64 * 10);
         frame.sequence = r.sequence + depth as u64;
-        let transfer = self
-            .reader
-            .pull(&mut frame.audio, r.mode, unsafe { GetTickCount64() });
-        frame.source = Source {
-            transfer,
-            port: self.reader.info(r.mode),
-            capture: self.capture_ms,
-            frame: (r.lead + depth as u64 * 10) as f64,
-            ..Default::default()
-        };
+        if let Some((data, source)) = software {
+            frame.audio.copy_from_slice(data);
+            frame.source = Source {
+                frame: source.frame.max(5.) + depth as f64 * 10.,
+                ..source
+            };
+        } else {
+            let reader = self.reader.as_mut().expect("capture input");
+            let transfer = reader.pull(&mut frame.audio, r.mode, unsafe { GetTickCount64() });
+            frame.source = Source {
+                transfer,
+                port: reader.info(r.mode),
+                capture: self.capture_ms,
+                frame: (r.lead + depth as u64 * 10) as f64,
+                ..Default::default()
+            };
+        }
         match self.send.as_ref().unwrap().try_send(frame) {
             Ok(()) => {
                 self.info.0.prepared.fetch_add(1, Relaxed);
@@ -324,6 +353,20 @@ impl InputPort for Microphone {
                 self.info.0.skipped.fetch_add(1, Relaxed);
             }
         }
+    }
+}
+impl InputPort for Microphone {
+    fn queued(&self) -> usize {
+        self.reader.as_ref().map_or(0, |r| r.queued())
+    }
+    fn reset(&mut self) {
+        self.invalidate();
+        if let Some(r) = &mut self.reader {
+            r.clear()
+        }
+    }
+    fn prepare(&mut self, r: &VoiceRequest<'_>) {
+        self.submit(r, None)
     }
     fn pull(
         &mut self,
@@ -335,14 +378,16 @@ impl InputPort for Microphone {
         now: u64,
     ) -> Source {
         if !params.worker() {
-            let t = self.reader.pull(block, mode, now);
+            let web = self.echo_ms();
+            let reader = self.reader.as_mut().expect("capture input");
+            let t = reader.pull(block, mode, now);
             return Source {
                 effects: flow_voice::EffectTimes {
-                    web: self.echo_ms(),
+                    web,
                     ..Default::default()
                 },
                 transfer: t,
-                port: self.reader.info(mode),
+                port: reader.info(mode),
                 capture: self.capture_ms,
                 ..Default::default()
             };
@@ -386,7 +431,7 @@ mod tests {
     fn expired_voice_does_not_wait_or_leak() {
         let (mut tx, reader) = flow_rt::pcm_pair();
         let mut m = Microphone::open(
-            reader,
+            Some(reader),
             10,
             false,
             Arc::new(Assets::new("missing".into())),
@@ -417,9 +462,157 @@ mod tests {
         assert_eq!(output, [0.; SAMPLES]);
         m.reset();
         thread::sleep(Duration::from_millis(105));
-        assert_eq!(m.reader.queued(), 0);
+        assert_eq!(m.queued(), 0);
         let old = m.pull(&mut output, 2, 2, &fx, -10, 100);
         assert!(!old.late);
         assert_eq!(output, [0.; SAMPLES]);
+    }
+}
+
+#[cfg(test)]
+mod full_rack {
+    use super::*;
+    use crate::{Graph, Matrix};
+    use flow_contracts::{Profile, SendLevel, MIXES};
+    #[test]
+    #[ignore = "real voice models, generated PCM, no audio devices"]
+    fn combined_eight_channel_rack() {
+        // Run on the normal render stack size. This exercises the two real
+        // capture queues and six application frame queues without a device.
+        thread::Builder::new()
+            .stack_size(6 * 1024 * 1024)
+            .spawn(|| {
+                let assets = Arc::new(Assets::new(
+                    std::env::var_os("FLOW_TEST_PACKAGE").unwrap().into(),
+                ));
+                let mut p = Profile::default();
+                for m in &mut p.mixes {
+                    m.enabled = true;
+                }
+                for i in 0..8 {
+                    let row = p.speaker_mut(i);
+                    row.enabled = true;
+                    row.fx = true;
+                    row.ai = true;
+                    row.gate = true;
+                    row.strength = 65;
+                    row.threshold = -55;
+                    row.eq = true;
+                    row.smart_volume = true;
+                    row.smart_strength = 15;
+                    row.denoise_mode = if i % 2 == 0 { "performance" } else { "quality" }.into();
+                    row.device = if i >= 6 {
+                        format!("mic{i}")
+                    } else {
+                        String::new()
+                    };
+                    row.rack.intensity = 7;
+                    for k in 0..5 {
+                        row.rack.set_step(k, 3);
+                    }
+                    row.sends.clear();
+                    for id in MIXES {
+                        row.sends.insert(id.into(), SendLevel::default());
+                    }
+                }
+                let g = Graph::offline(&p);
+                let mut matrix = Matrix::default();
+                matrix.transition(&g);
+                let mut workers = Vec::new();
+                let mut feeds = Vec::new();
+                for (i, row) in g.rows.iter().enumerate() {
+                    assert!(
+                        row.needed()
+                            && row.fx.worker()
+                            && row.fx.gate
+                            && row.fx.smart_strength == 15
+                            && row.fx.effects.iter().all(|&v| v > 0)
+                    );
+                    assets.prewarm(&row.fx).unwrap();
+                    let w = if i < 6 {
+                        Microphone::software(assets.clone()).unwrap()
+                    } else {
+                        let (mut tx, rx) = flow_rt::pcm_pair();
+                        for _ in 0..4 {
+                            tx.write(&[0.03; SAMPLES]);
+                        }
+                        feeds.push(tx);
+                        Microphone::new(rx, 10, true, assets.clone()).unwrap()
+                    };
+                    workers.push(w);
+                }
+                let mut active = [0; 8];
+                let mut late = [0; 8];
+                let mut observed = [false; 8];
+                let mut timer = Instant::now();
+                for k in 0..320 {
+                    matrix.begin();
+                    for i in 0..8 {
+                        let fx = &g.rows[i].fx;
+                        let r = VoiceRequest {
+                            fx,
+                            sequence: matrix.meter.sequence,
+                            route: g.rows[i].generation,
+                            deadline: Instant::now(),
+                            depth: 2,
+                            mode: -10,
+                            lead: 5,
+                        };
+                        let mut b = std::array::from_fn(|j| {
+                            let ch = if j % 2 == 0 { 1. } else { 0.78 };
+                            ((k * 480 + j / 2) as f32 * (0.029 + i as f32 * 0.013)).sin()
+                                * 0.12
+                                * ch
+                        });
+                        let src = if i < 6 {
+                            workers[i].process_software(
+                                &mut b,
+                                Source::default(),
+                                &r,
+                                k as u64 * 10,
+                            )
+                        } else {
+                            feeds[i - 6].write(&b);
+                            workers[i].prepare(&r);
+                            workers[i].pull(&mut b, r.sequence, r.route, fx, r.mode, k as u64 * 10)
+                        };
+                        if k > 35 {
+                            assert!(!src.fault, "worker {i} fault");
+                            if src.late {
+                                late[i] += 1;
+                            }
+                            if src.effects.denoise > 0.
+                                && src.effects.gate > 0.
+                                && src.effects.eq > 0.
+                            {
+                                observed[i] = true;
+                            }
+                        }
+                        matrix.rows[i] = b;
+                        matrix.input(i, src);
+                    }
+                    matrix.render(&g, k as u64 * 10);
+                    for (i, buf) in matrix.rows.iter().enumerate() {
+                        assert!(buf.iter().all(|x| x.is_finite() && x.abs() < 0.892));
+                        if buf.iter().any(|x| x.abs() > 0.000001) {
+                            active[i] += 1;
+                        }
+                    }
+                    assert!(matrix
+                        .outputs
+                        .iter()
+                        .all(|b| b.iter().all(|x| x.is_finite() && x.abs() < 0.892)));
+                    timer += Duration::from_millis(10);
+                    thread::sleep(timer.saturating_duration_since(Instant::now()));
+                }
+                println!(
+                    "8 channels nonzero={active:?} lateAfterWarmup={late:?} stages={observed:?}"
+                );
+                assert!(active.iter().all(|n| *n > 200) && observed.iter().all(|x| *x));
+                assert!(late.iter().all(|n| *n < 8));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

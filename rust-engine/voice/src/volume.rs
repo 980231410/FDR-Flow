@@ -85,7 +85,7 @@ impl PlaybackVolume {
         self.silent = true;
     }
     pub fn process(&mut self, block: &mut Block, fx: &Fx, times: &mut EffectTimes) {
-        if !fx.on || fx.mic {
+        if !fx.on {
             self.reset();
             return;
         }
@@ -159,5 +159,81 @@ fn frame_peak(frame: &mut [f32; 2]) -> f64 {
 fn apply(frame: &mut [f32; 2], gain: f64) {
     for s in frame {
         *s = (*s as f64 * gain) as f32;
+    }
+}
+
+/// Linked, downward-only sample peak protection. Use the remainder of the
+/// existing 10 ms block for attack; no future block or extra latency.
+#[derive(Clone, Copy)]
+pub struct PeakGuard {
+    gain: f32,
+}
+impl Default for PeakGuard {
+    fn default() -> Self {
+        Self { gain: 1. }
+    }
+}
+impl PeakGuard {
+    pub fn apply(&mut self, block: &mut Block) {
+        const CEILING: f32 = 0.8912509; // -1 dBFS
+        const RELEASE: f32 = 0.00020831; // 100 ms at 48 kHz
+        let mut envelope = [1.0f32; crate::FRAMES];
+        let mut allowed = 1.0f32;
+        for (pair, g) in block
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(&mut envelope)
+            .rev()
+        {
+            for x in &mut *pair {
+                if !x.is_finite() {
+                    *x = 0.;
+                }
+            }
+            let peak = pair[0].abs().max(pair[1].abs());
+            allowed = (allowed + 1. / 144.).min(1.);
+            if peak > CEILING {
+                allowed = allowed.min(CEILING / peak);
+            }
+            *g = allowed;
+        }
+        if self.gain == 1. && allowed == 1. && envelope.iter().all(|g| *g == 1.) {
+            return;
+        }
+        for (pair, g) in block.as_chunks_mut::<2>().0.iter_mut().zip(envelope) {
+            self.gain = (self.gain + (1. - self.gain) * RELEASE).min(g);
+            if self.gain > 0.99985 && g == 1. {
+                self.gain = 1.;
+            }
+            for x in pair {
+                *x *= self.gain;
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    #[test]
+    fn clean_audio_is_untouched_and_stereo_spikes_keep_balance() {
+        let mut guard = PeakGuard::default();
+        let mut b = [0.03; crate::SAMPLES];
+        guard.apply(&mut b);
+        assert_eq!(b, [0.03; crate::SAMPLES]);
+        for at in [0, 224, 479] {
+            let mut b = [0.; crate::SAMPLES];
+            b[2 * at] = 2.5;
+            b[2 * at + 1] = -1.25;
+            guard.apply(&mut b);
+            assert!(b[2 * at] > 0. && b[2 * at] <= 0.89126);
+            assert_eq!(b[2 * at + 1], -0.5 * b[2 * at]);
+        }
+        for _ in 0..130 {
+            guard.apply(&mut [0.; crate::SAMPLES]);
+        }
+        let mut b = [0.02; crate::SAMPLES];
+        guard.apply(&mut b);
+        assert_eq!(b, [0.02; crate::SAMPLES]);
     }
 }

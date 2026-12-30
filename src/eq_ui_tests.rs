@@ -201,7 +201,7 @@ fn preset_editor_replaces_selection_during_composition_and_dialog_stays_opaque()
     lib.invoke_action("close".into(), "".into());
     // Check the same double-click gesture without involving Windows pointer capture.
     let node = flow_contracts::Band {
-        freq: flow_contracts::equalizer::frequency((652. - 171.) / 939.),
+        freq: flow_contracts::equalizer::frequency((652. - 455.) / 655.),
         gain: 5.7,
         ..Default::default()
     };

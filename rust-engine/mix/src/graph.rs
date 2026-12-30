@@ -54,14 +54,14 @@ impl Default for Graph {
     }
 }
 impl Graph {
-    pub(crate) fn plate_sources(&self) -> [Option<u64>; 6] {
+    pub(crate) fn plate_sources(&self) -> [Option<u64>; 8] {
         std::array::from_fn(|i| {
             let row = &self.rows[i];
             (row.needed() && row.fx.on && row.fx.eq && row.fx.effects[1] != 0)
                 .then_some(row.generation)
         })
     }
-    pub(crate) fn smart_sources(&self) -> [Option<u64>; 6] {
+    pub(crate) fn smart_sources(&self) -> [Option<u64>; 8] {
         std::array::from_fn(|i| {
             let row = &self.rows[i];
             (row.needed() && row.fx.on && row.fx.smart_strength > 0).then_some(row.generation)

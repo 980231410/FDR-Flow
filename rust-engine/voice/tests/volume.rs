@@ -134,7 +134,7 @@ fn off_zero_bypass_mic_silence_and_invalid_samples() {
             dry
         )
     );
-    assert_eq!(
+    assert_ne!(
         dry,
         pass(
             &mut v,

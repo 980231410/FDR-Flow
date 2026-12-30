@@ -234,7 +234,7 @@ fn unassigned_solo_does_not_create_sends() {
     }
 }
 #[test]
-fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
+fn playback_volume_precedes_the_fader_fans_out_once_and_also_levels_mics() {
     let mut p = Profile::default();
     for b in &mut p.mixes {
         b.enabled = true;
@@ -274,8 +274,8 @@ fn playback_volume_precedes_the_fader_fans_out_once_and_leaves_mics_alone() {
         assert!(out.iter().all(|s| (*s - expected).abs() < 1e-6));
     }
     assert_eq!(m.last_playback, m.outputs[0]);
-    assert_eq!(m.rows[6], [0.96; SAMPLES]);
-    assert_eq!(m.rows[7], [-0.87; SAMPLES]);
+    assert!(m.rows[6].iter().all(|v| *v > 0. && *v < 0.89));
+    assert!(m.rows[7].iter().all(|v| *v < 0. && *v > -0.87));
     let s = p.speaker_mut(0);
     s.smart_volume = true;
     s.smart_strength = 100;

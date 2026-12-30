@@ -33,11 +33,7 @@ impl EqFile {
             version: 1,
             bands,
             auto_gain: row["autoGain"] == true,
-            rack: if row["id"].as_str().unwrap_or("").starts_with("Mic") {
-                None
-            } else {
-                Some(crate::effects::rack(row))
-            },
+            rack: Some(crate::effects::rack(row)),
             eq_on: Some(row["eq"] == true),
         };
         v.validate()?;

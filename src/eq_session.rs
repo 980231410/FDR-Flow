@@ -136,7 +136,6 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
     data.save();
     let operation = mode.to_string();
     let auto_gain = fx.get_auto_gain();
-    let mic = fx.get_mic();
     let weak = ui.as_weak();
     fx.set_file_busy(true);
     let task = thread::Builder::new()
@@ -148,7 +147,7 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
                 };
                 if operation == "import" {
                     let (mut preset, sonar, name) = EqFile::read_for_channel(&path, auto_gain)?;
-                    if (mic || only_eq) && preset.rack.is_some() {
+                    if only_eq && preset.rack.is_some() {
                         preset.rack = None;
                         preset.auto_gain = auto_gain;
                     }
@@ -158,7 +157,7 @@ fn file_dialog(ui: &AppWindow, data: &mut Session, mode: &str) {
                     let msg = if sonar {
                         format!("已导入 Sonar 的 {} 个 EQ 频段", preset.bands.len())
                     } else if is_fac {
-                        if mic || only_eq {
+                        if only_eq {
                             format!("已导入 FxSound 的 {} 个 EQ 频段", preset.bands.len())
                         } else {
                             format!("已导入 FxSound 的 {} 个频段及音效", preset.bands.len())

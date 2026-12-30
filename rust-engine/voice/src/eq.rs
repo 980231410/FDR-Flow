@@ -150,7 +150,19 @@ impl Default for Gate {
     }
 }
 impl Gate {
+    pub(crate) fn closed() -> Self {
+        Self {
+            gain: 0.,
+            ..Self::default()
+        }
+    }
+    pub(crate) fn process_input(&mut self, block: &mut Block, p: &Fx) {
+        self.expand(block, p, true)
+    }
     pub fn process(&mut self, block: &mut Block, p: &Fx) {
+        self.expand(block, p, false)
+    }
+    fn expand(&mut self, block: &mut Block, p: &Fx, input: bool) {
         if !p.gate && !p.auto {
             self.gain = 1.;
             self.threshold = p.threshold;
@@ -173,8 +185,18 @@ impl Gate {
             self.gain = 1.;
             return;
         }
-        let target = 10f64.powf((2. * (level - self.threshold as f64)).clamp(-65., 0.) / 20.);
-        let slew = if target > self.gain { 0.007 } else { 0.00026 };
+        // A gentler pre-stage and a fast attack preserve the first consonant.
+        let slope = if input { 1.0 } else { 2.0 };
+        let target = 10f64.powf((slope * (level - self.threshold as f64)).clamp(-65., 0.) / 20.);
+        let slew = if target > self.gain {
+            if input {
+                0.026
+            } else {
+                0.007
+            }
+        } else {
+            0.00026
+        };
         for pair in block.as_chunks_mut::<2>().0 {
             self.gain += (target - self.gain) * slew;
             for x in pair {

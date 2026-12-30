@@ -228,6 +228,7 @@ pub struct Ports {
     sessions: crate::managed::Sessions,
     managed: bool,
     assets: Arc<Assets>,
+    software: [Option<WorkerInfo>; 6],
     next: u64,
     graph: Graph,
     configured: bool,
@@ -242,6 +243,7 @@ impl Ports {
             sessions: Default::default(),
             managed: false,
             assets: Arc::new(Assets::new(root.to_owned())),
+            software: Default::default(),
             next: 0,
             graph: Graph::default(),
             configured: false,
@@ -250,6 +252,17 @@ impl Ports {
             host_pid: 0,
             audition: None,
         }
+    }
+    pub fn maintain_voice(&self) {
+        self.assets.retire_unused(std::time::Instant::now());
+    }
+    pub fn app_voice_warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.software.iter().enumerate().filter_map(|(i, s)| {
+            s.as_ref()?
+                .stats()
+                .warning
+                .map(|w| format!("{} · {w}", flow_contracts::INPUTS[i]))
+        })
     }
     pub fn monitor(&self) -> Option<(u64, &PlaybackInfo)> {
         match &self.ports[0].current {
@@ -448,9 +461,26 @@ impl Ports {
             || sessions_changed
             || managed != self.managed
         {
-            self.managed = managed;
+            let mut software = self.software.clone();
+            for (i, slot) in software.iter_mut().enumerate() {
+                let row = &g.rows[i];
+                if row.needed() && row.fx.worker() {
+                    if slot.is_none()
+                        || self.graph.rows[i].generation != row.generation
+                        || managed != self.managed
+                    {
+                        let worker = Box::new(Microphone::software(self.assets.clone())?);
+                        *slot = Some(worker.observer());
+                        patch.software[i] = Swap::Set(Some(worker));
+                    }
+                } else if slot.take().is_some() {
+                    patch.software[i] = Swap::Set(None);
+                }
+            }
             patch.graph = g;
             clock.publish(Box::new(patch))?;
+            self.managed = managed;
+            self.software = software;
             self.graph = g;
             self.configured = true;
         }

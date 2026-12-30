@@ -58,10 +58,11 @@ impl<T> Swap<T> {
 #[derive(Default)]
 pub struct Patch {
     pub graph: Graph,
-    pub smart: [Swap<flow_voice::SmartVolume>; 6],
-    pub plates: [Swap<flow_voice::Plate>; 6],
+    pub smart: [Swap<flow_voice::SmartVolume>; 8],
+    pub plates: [Swap<flow_voice::Plate>; 8],
     pub output: Swap<Playback>,
     pub inputs: [Swap<Box<dyn InputPort>>; 2],
+    pub software: [Swap<Box<Microphone>>; 6],
     pub mirrors: [Swap<PcmWriter>; 2],
     pub managed: bool,
     pub sessions: [Swap<managed::ManagedInput>; managed::CAPACITY],
@@ -74,8 +75,8 @@ pub struct Clock {
     worker: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     outstanding: bool,
-    smart_sources: [Option<u64>; 6],
-    plate_sources: [Option<u64>; 6],
+    smart_sources: [Option<u64>; 8],
+    plate_sources: [Option<u64>; 8],
 }
 impl Clock {
     pub fn start(io: EngineIo) -> Result<Self> {
@@ -98,8 +99,8 @@ impl Clock {
             worker: Some(worker),
             stop,
             outstanding: false,
-            smart_sources: [None; 6],
-            plate_sources: [None; 6],
+            smart_sources: [None; 8],
+            plate_sources: [None; 8],
         })
     }
     pub fn ready(&mut self) -> bool {
@@ -148,6 +149,7 @@ struct Render {
     graph: Graph,
     monitor: Option<Playback>,
     inputs: [Option<Box<dyn InputPort>>; 2],
+    software: [Option<Box<Microphone>>; 6],
     mirrors: [Option<PcmWriter>; 2],
     managed: bool,
     sessions: [Option<managed::ManagedInput>; managed::CAPACITY],
@@ -161,6 +163,7 @@ impl Render {
             graph: Graph::default(),
             monitor: None,
             inputs: Default::default(),
+            software: Default::default(),
             mirrors: Default::default(),
             managed: false,
             sessions: Default::default(),
@@ -190,6 +193,7 @@ impl Render {
             }
         }
         for i in 0..6 {
+            patch.software[i].apply(&mut self.software[i]);
             if prior.rows[i].active != g.rows[i].active
                 || prior.rows[i].generation != g.rows[i].generation
             {
@@ -308,6 +312,32 @@ impl Render {
             };
             source.other += flow_voice::ms(start);
             self.matrix.input(i, source);
+        }
+        // The bus is already mixed from its process streams. Submit it once;
+        // all sends and OS mirrors share the same completed frame.
+        for (i, lane) in self.software.iter_mut().enumerate() {
+            let row = &g.rows[i];
+            if !row.needed() || !row.fx.worker() {
+                continue;
+            }
+            if let Some(lane) = lane {
+                let req = VoiceRequest {
+                    sequence: self.matrix.meter.sequence,
+                    route: row.generation,
+                    deadline: Instant::now(),
+                    fx: &row.fx,
+                    mode: 0,
+                    depth: g.worker_depth.max(1),
+                    lead: 5,
+                };
+                let source = lane.process_software(
+                    &mut self.matrix.rows[i],
+                    self.matrix.source[i],
+                    &req,
+                    now,
+                );
+                self.matrix.input(i, source);
+            }
         }
         self.matrix.render(g, now);
         if self.managed {

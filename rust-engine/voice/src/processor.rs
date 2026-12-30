@@ -279,6 +279,7 @@ pub struct Processor {
     assets: Arc<Assets>,
     mono: bool,
     high_pass: HighPass,
+    pre_gate: crate::Gate,
     bank: Option<Switch>,
     simple: Simple,
     idle: u16,
@@ -290,6 +291,7 @@ impl Processor {
             assets,
             mono,
             high_pass: HighPass::default(),
+            pre_gate: crate::Gate::closed(),
             bank: None,
             simple: Default::default(),
             idle: 0,
@@ -300,7 +302,10 @@ impl Processor {
         self.bank.as_ref().and_then(|b| b.error.clone())
     }
     pub fn prepare(&mut self, p: &Fx) -> Result<()> {
-        let high = p.on && p.mic && p.ai;
+        let high = p.worker();
+        if !high || !p.gate {
+            self.pre_gate = crate::Gate::closed();
+        }
         if !high {
             self.high_pass = HighPass::default();
         }
@@ -331,13 +336,20 @@ impl Processor {
                 ..self.last
             });
         }
-        let mut signal: Plane =
-            std::array::from_fn(|ch| std::array::from_fn(|i| audio[2 * i + ch]));
         let mut result = Processed {
             threshold: p.threshold,
             ..Default::default()
         };
-        if p.on && p.mic && p.ai {
+        // AEC runs in capture. The first detector sees the original level,
+        // before the denoiser or EQ can change the relative speech level.
+        if p.worker() && p.gate {
+            let t = Instant::now();
+            self.pre_gate.process_input(audio, p);
+            result.times.gate = ms(t);
+        }
+        let mut signal: Plane =
+            std::array::from_fn(|ch| std::array::from_fn(|i| audio[2 * i + ch]));
+        if p.worker() {
             let now = Instant::now();
             self.high_pass.apply(&mut signal);
             result.times.high_pass = ms(now);
@@ -361,8 +373,12 @@ impl Processor {
         }
         let (t, threshold) = self.simple.apply(audio, p);
         result.times.eq = t.eq;
-        result.times.gate = t.gate;
-        result.threshold = threshold;
+        result.times.gate += t.gate;
+        result.threshold = if p.worker() && p.gate {
+            self.pre_gate.threshold
+        } else {
+            threshold
+        };
         ensure!(
             audio.iter().all(|x| x.is_finite()),
             "音效输出出现非有限数值"

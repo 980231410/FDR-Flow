@@ -183,6 +183,7 @@ impl Stats {
             }
         }
         self.errors.clear();
+        self.errors.extend(ports.app_voice_warnings());
         for (i, lane, w) in ports.microphones() {
             let stat = lane.stats();
             let cap = w.observer().stats();
@@ -429,6 +430,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<()>, init: Launch) -> Result<()> {
                 }
             }
             if time >= next_report {
+                ports.maintain_voice();
                 stats.report(log, &hub, &ports, &meter);
                 next_report = time + 1000;
                 update = true;

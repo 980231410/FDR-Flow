@@ -289,7 +289,7 @@ pub(crate) fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
         }
         Ok((name, source, mut eq)) => {
             let n = eq.bands.iter().filter(|b| b.enabled).count();
-            let full = eq.rack.is_some() && !fx.get_mic();
+            let full = eq.rack.is_some();
             lib.set_eq_only(!full);
             if !full {
                 eq.auto_gain = fx.get_auto_gain();
@@ -308,15 +308,9 @@ pub(crate) fn finish(ui: &AppWindow, id: i32, result: Result<Loaded>) {
                     "清晰度 {c}    环境 {a}    环绕声 {w}    动态增强 {d}    低音增强 {b}\n将应用到「{}」，并关闭智能音量。仅应用均衡器将清零五项增强。",
                     lib.get_channel_label()
                 )
-            } else if !fx.get_mic() {
-                format!(
-                    "{} 个节点，已启用 {n} 个。应用后将清零「{}」的五项增强，保留强度。",
-                    eq.bands.len(),
-                    lib.get_channel_label()
-                )
             } else {
                 format!(
-                    "{} 个节点，已启用 {n} 个。仅替换「{}」的均衡器曲线。",
+                    "{} 个节点，已启用 {n} 个。应用后将清零「{}」的五项增强，保留强度。",
                     eq.bands.len(),
                     lib.get_channel_label()
                 )
