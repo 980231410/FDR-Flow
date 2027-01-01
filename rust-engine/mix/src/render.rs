@@ -55,6 +55,18 @@ impl Default for Matrix {
         }
     }
 }
+// Post-effects only. Unity is an explicit pass-through. A send is
+// applied once per destination, never folded back into its input.
+#[inline]
+fn attenuate(sample: f32, gain: f32) -> f32 {
+    if gain >= 1. {
+        sample
+    } else if gain > 0. {
+        sample * gain
+    } else {
+        0.
+    }
+}
 fn limit(v: f32) -> f32 {
     if v.is_finite() {
         v.clamp(-1., 1.)
@@ -271,7 +283,7 @@ impl Matrix {
             let mut peak = [0f32; 2];
             for v in block.as_chunks_mut::<2>().0 {
                 for side in 0..2 {
-                    v[side] = limit(v[side] * row.gain);
+                    v[side] = limit(attenuate(v[side], row.gain));
                     peak[side] = peak[side].max(v[side].abs())
                 }
             }
@@ -289,8 +301,8 @@ impl Matrix {
                     .iter_mut()
                     .zip(block.as_chunks::<2>().0)
                 {
-                    out[0] += x[0] * gain[0];
-                    out[1] += x[1] * gain[1];
+                    out[0] += attenuate(x[0], gain[0]);
+                    out[1] += attenuate(x[1], gain[1]);
                 }
             }
         }

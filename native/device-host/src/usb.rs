@@ -75,8 +75,10 @@ fn identity(n: u8, bus: &str, name: &str) -> Vec<u8> {
         0x24,
         2,
         1,
-        1,
-        if mic { 2 } else { 1 },
+        // UAC1: line connector (0x0603) for an already mixed digital signal.
+        // The generic microphone type (0x0201) adds a Windows +30 dB preamp.
+        if mic { 3 } else { 1 },
+        if mic { 6 } else { 1 },
         0,
         2,
         3,
@@ -433,5 +435,24 @@ fn mic_product_is_stable_across_personal_aliases() {
         assert!(data.windows(product.len()).any(|p| p == product));
         let custom = descriptor("自定义");
         assert!(data.windows(custom.len()).any(|p| p == custom));
+    }
+}
+
+#[test]
+fn only_mixed_capture_ports_use_line_level() {
+    for n in 1..=14 {
+        let data = identity(n, "7-11223344556677889900", "test");
+        let config = 320 + 2 + 18 + 2;
+        let terminal = config + 9 + 9 + 9;
+        assert_eq!(&data[terminal..terminal + 4], &[12, 0x24, 2, 1]);
+        let kind = u16::from_le_bytes([data[terminal + 4], data[terminal + 5]]);
+        assert_eq!(
+            kind,
+            if (9..=13).contains(&n) {
+                0x0603
+            } else {
+                0x0101
+            }
+        );
     }
 }

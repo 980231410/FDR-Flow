@@ -158,17 +158,19 @@ impl Default for SendLevel {
         }
     }
 }
+/// One scale for input, send and L/R faders. Clamp even a hand-built
+/// profile before it reaches the real-time graph.
+fn fader(percent: i32) -> f32 {
+    match percent {
+        ..=0 => 0.,
+        100.. => 1.,
+        value => value as f32 / 100.,
+    }
+}
 impl SendLevel {
     pub fn gains(&self) -> [f32; 2] {
-        let g = if self.mute {
-            0.0
-        } else {
-            self.volume as f32 / 100.0
-        };
-        [
-            g * (self.left as f32 / 100.0),
-            g * (self.right as f32 / 100.0),
-        ]
+        let gain = if self.mute { 0. } else { fader(self.volume) };
+        [gain * fader(self.left), gain * fader(self.right)]
     }
     pub fn audible(&self) -> bool {
         !self.mute && self.volume > 0 && (self.left > 0 || self.right > 0)
@@ -268,7 +270,7 @@ impl Speaker {
         if self.mute {
             0.0
         } else {
-            self.volume as f32 / 100.0
+            fader(self.volume)
         }
     }
 }

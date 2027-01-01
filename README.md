@@ -7,7 +7,7 @@
   <a href="https://space.bilibili.com/1715323977">作者 x2603</a>
 </p>
 
-**1.4.3** 八个通道均支持 AI 降噪、噪声门、智能音量和五项增强。Windows 显示名保留自定义通道名称，镜像设备内部型号使用 Mic1、Mic2。[查看本次更新](CHANGELOG.md)
+**1.4.4** 将五路虚拟录音设备的 Windows 音量上限调整为 0 dB。100% 保留音效处理后的电平。升级后如果应用仍绑定旧设备，请重新选择对应录音输入。[查看本次更新](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/images/compact-volume.png" width="272" alt="小窗的音量与设备页，切换均衡器收藏预设">　<img src="docs/images/compact-routes.png" width="272" alt="小窗的通道路由页，8 路输入与 5 路混音">
